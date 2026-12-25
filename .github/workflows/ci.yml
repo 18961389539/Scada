@@ -28,6 +28,8 @@ jobs:
         id: migration-baseline
         continue-on-error: true
         run: python tools/migration-baseline/analyze.py --warn 80
+      - name: 迁移兼容矩阵校验
+        run: python tools/migration-baseline/check_compatibility.py
       - name: 汇总独立检查结果
         if: always()
         shell: bash
@@ -49,6 +51,49 @@ jobs:
         run: python tools/industry-pack/validate.py --all --check-built
       - name: 运行行业模板验证器测试
         run: python -m unittest discover -s tools/industry-pack -p "test_*.py" -v
+
+  secret-scan:
+    name: 密钥与脱敏配置扫描
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 扫描仓库中的明文密钥
+        run: node tools/security/scan-secrets.mjs
+      - name: 运行密钥扫描器自测
+        run: node --test tools/security/scan-secrets.test.mjs
+
+  history-postgres-contract:
+    name: 历史后端契约（PostgreSQL）
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: scada_test_password
+          POSTGRES_DB: scada_history
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d scada_history"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SCADA_TEST_POSTGRES: "Host=localhost;Port=5432;Database=scada_history;Username=postgres;Password=scada_test_password"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.302
+      - name: 运行 SQLite 与 PostgreSQL 共用历史契约
+        run: >-
+          dotnet test tests/Scada.Engine.Tests/Scada.Engine.Tests.csproj -c Release --nologo
+          --filter "FullyQualifiedName~HistoryBackendContractTests|FullyQualifiedName~PostgresHistoryMigrationTests"
+          --logger "console;verbosity=normal"
 
   dependency-audit:
     name: 依赖审计（NuGet / npm）
@@ -217,6 +262,17 @@ jobs:
           exit $failed
       - name: 服务器安装、升级与回退演练
         run: bash tools/deployment/server/test-install-rollback.sh
+      - name: Linux Gateway 发布与部署脚本演练
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/gateway-linux-stage"
+          rm -rf "$STAGE"; mkdir -p "$STAGE"
+          bash tools/deployment/gateway/build-linux-package.sh "$STAGE"
+          test -f "$STAGE/Scada.Gateway.Host.dll"
+          test -f "$STAGE/gateway.service"
+          test -f "$STAGE/install.sh"
+          bash -n tools/deployment/gateway/linux/*.sh
+          bash tools/deployment/gateway/linux/test-install-rollback.sh
       - name: 上传测试结果
         if: always()
         uses: actions/upload-artifact@v4

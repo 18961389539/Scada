@@ -1,0 +1,30 @@
+# SCADA Gateway Linux systemd 单元。安装/升级脚本会替换占位符后写入 /etc/systemd/system/。
+[Unit]
+Description=SCADA Gateway
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@PROGRAM@
+ExecStart=/usr/bin/env dotnet @PROGRAM@/Scada.Gateway.Host.dll --GatewayConfig=@CONFIG@
+Restart=always
+RestartSec=5
+TimeoutStopSec=45
+KillSignal=SIGINT
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=@DATA@ @LOG@
+StandardOutput=append:@LOG@/gateway.log
+StandardError=append:@LOG@/gateway.log
+
+[Install]
+WantedBy=multi-user.target

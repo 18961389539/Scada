@@ -1,0 +1,85 @@
+{
+  "generatedAt": "2026-12-24T19:07:07.6562899+00:00",
+  "commit": "5bca037\u002Bworking-tree",
+  "backend": "postgresql",
+  "capabilities": {
+    "providerId": "postgresql",
+    "supportsRaw": true,
+    "supportsFiveMinuteAggregates": true,
+    "supportsHourAggregates": true,
+    "supportsRetentionPreview": true,
+    "supportsArchive": false,
+    "supportsBackupPacking": false,
+    "supportsReplication": false,
+    "supportsIdempotentBatchWrite": true,
+    "supportsCompression": false,
+    "supportsPartitioning": false,
+    "supportsConcurrentQueries": true
+  },
+  "machine": {
+    "name": "\u767D\u65E5\u4F9D\u5C71\u5C3D",
+    "os": "Microsoft Windows 10.0.26300",
+    "architecture": "X64",
+    "logicalProcessors": 16,
+    "runtime": ".NET 10.0.10",
+    "serverVersion": "PostgreSQL 16.9 (local benchmark instance)"
+  },
+  "workload": {
+    "rawRows": 50000,
+    "aggregateRows": 2500,
+    "tags": 100,
+    "batchSize": 500,
+    "queryCount": 20,
+    "queryTags": 20,
+    "querySpanMs": 500000,
+    "returnedPointsPerQuery": 500
+  },
+  "rawWrite": {
+    "operations": 100,
+    "rows": 50000,
+    "elapsedSeconds": 1.722,
+    "rowsPerSecond": 29042.9,
+    "p50Ms": 15.758,
+    "p95Ms": 26.291,
+    "p99Ms": 49.693,
+    "maxMs": 175.816
+  },
+  "aggregateWrite": {
+    "operations": 5,
+    "rows": 2500,
+    "elapsedSeconds": 0.067,
+    "rowsPerSecond": 37312.8,
+    "p50Ms": 13.746,
+    "p95Ms": 24.973,
+    "p99Ms": 24.973,
+    "maxMs": 24.973
+  },
+  "rawQuery": {
+    "operations": 20,
+    "rows": 500,
+    "elapsedSeconds": null,
+    "rowsPerSecond": null,
+    "p50Ms": 13.762,
+    "p95Ms": 19.97,
+    "p99Ms": 76.206,
+    "maxMs": 76.206
+  },
+  "lastBefore": {
+    "operations": 20,
+    "rows": 20,
+    "elapsedSeconds": null,
+    "rowsPerSecond": null,
+    "p50Ms": 3.533,
+    "p95Ms": 6.042,
+    "p99Ms": 7.55,
+    "maxMs": 7.55
+  },
+  "storage": {
+    "rawBytes": 5398528,
+    "aggregateBytes": 417792,
+    "journalBytes": 16384,
+    "otherBytes": 0,
+    "rawFiles": 1,
+    "aggregateFiles": 2
+  }
+}

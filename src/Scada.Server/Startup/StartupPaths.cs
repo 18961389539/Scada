@@ -102,9 +102,16 @@ internal static class StartupPaths
                 ["ReportsRoot"] = Path.Combine(dataRoot, "reports"),
                 ["LogRoot"] = Path.Combine(dataRoot, "logs")
             },
+            // 便携首启没有证书，仍只监听本机回环 HTTP；把风险开关显式写进站点文件，
+            // 与生产环境“默认阻断、显式放行”的策略保持一致。
+            ["Security"] = new Dictionary<string, object>
+            {
+                ["AllowInsecureHttp"] = true
+            },
             ["Jwt"] = new Dictionary<string, object>
             {
-                ["Key"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))
+                ["Key"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)),
+                ["RequireSecureCookies"] = false
             }
         };
         var json = System.Text.Json.JsonSerializer.Serialize(payload, new System.Text.Json.JsonSerializerOptions
@@ -116,9 +123,13 @@ internal static class StartupPaths
         // 先写临时文件再原子改名：两个进程同时首次启动时不会读到写了一半的配置。
         var temp = Path.Combine(dataRoot, $".appsettings.Site.{Environment.ProcessId}.tmp");
         File.WriteAllText(temp, json, new UTF8Encoding(false));
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         try
         {
             File.Move(temp, path, overwrite: false);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             Console.WriteLine($"[startup] 已生成便携站点配置 {path}（含随机 JWT 密钥，请与数据目录一起备份）");
         }
         catch (IOException) when (File.Exists(path))

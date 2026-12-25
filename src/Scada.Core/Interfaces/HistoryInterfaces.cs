@@ -17,6 +17,28 @@ public interface IHistoryBatchWriter
     Task WriteRawBatchAsync(string batchId, IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// 历史后端能力声明。调用方按能力降级，不根据数据库产品或文件布局做类型判断。
+/// 未声明的能力一律按不支持处理；默认实现仅承诺基础写入与查询契约。
+/// </summary>
+public sealed record HistoryBackendCapabilities(
+    string ProviderId,
+    bool SupportsRaw,
+    bool SupportsFiveMinuteAggregates,
+    bool SupportsHourAggregates,
+    bool SupportsRetentionPreview,
+    bool SupportsArchive,
+    bool SupportsBackupPacking,
+    bool SupportsReplication,
+    bool SupportsIdempotentBatchWrite,
+    bool SupportsCompression,
+    bool SupportsPartitioning,
+    bool SupportsConcurrentQueries)
+{
+    public static readonly HistoryBackendCapabilities Minimal = new(
+        "unknown", true, true, true, false, false, false, false, false, false, false, false);
+}
+
 public interface IHistoryStreamReader
 {
     /// <summary>按时间区间读取样本：闭区间 [from, to]，两个端点上的样本都返回（原始与聚合分辨率一致）。</summary>
@@ -70,6 +92,9 @@ public interface IHistoryStore
 /// </summary>
 public interface IHistoryBackend : IHistoryStore, IHistoryStreamReader, IGatewayHistoryWriter
 {
+    /// <summary>后端能力声明；旧实现不覆盖时按最小能力处理。</summary>
+    HistoryBackendCapabilities Capabilities => HistoryBackendCapabilities.Minimal;
+
     Task CleanupRetentionAsync(CancellationToken cancellationToken);
 
     /// <summary>

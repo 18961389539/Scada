@@ -1,0 +1,103 @@
+using Microsoft.Extensions.Options;
+using Npgsql;
+using Scada.Core.Enums;
+using Scada.Core.Models;
+using Scada.Core.Options;
+using Scada.Data.Infrastructure;
+using Scada.Engine.History;
+using HistoryValue = Scada.Core.Models.HistoryValue;
+
+namespace Scada.Engine.Tests;
+
+/// <summary>仅在 CI 的 PostgreSQL 服务容器（SCADA_TEST_POSTGRES）中执行。</summary>
+public sealed class PostgresHistoryMigrationTests
+{
+    [Fact]
+    public async Task PreviewMigrateVerifyAndRollbackPrototypeAgainstPostgres()
+    {
+        var connection = Environment.GetEnvironmentVariable("SCADA_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        using var dir = new TempDir();
+        var settings = Options.Create(new ScadaSettings { HistoryRoot = dir.Path, ShiftTimeZone = "UTC" });
+        var sqlite = new HistoryStore(new HistoryDbFactory(settings), settings);
+        var ts = new DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        await sqlite.WriteRawAsync([
+            new HistoryValue(1, ts, 10.5, TagQuality.Good),
+            new HistoryValue(1, ts + 300_000, 11.5, TagQuality.Good),
+            new HistoryValue(2, ts, 0, TagQuality.Good, "LOT-X")
+        ], default);
+        await sqlite.WriteAggregate5MinAsync([new AggregateValue(1, ts, 10.5, 10.5, 10.5, 1, 0, 0)], default);
+        await sqlite.WriteAggregateHourAsync([new AggregateValue(1, ts, 10.5, 10.5, 10.5, 1, 0, 0)], default);
+
+        await using (var db = new NpgsqlConnection(connection))
+        {
+            await db.OpenAsync();
+            await using var reset = new NpgsqlCommand("""
+                DROP TABLE IF EXISTS "HistoryMigrationRun", "HistoryMigrationProgress";
+                DROP TABLE IF EXISTS "HistoryValue", "Agg5Min", "AggHour", "HistoryAppliedBatch", "PendingAggregation", "AggregateState";
+                """, db);
+            await reset.ExecuteNonQueryAsync();
+        }
+
+        var migration = new HistoryMigrationService(dir.Path, connection, settings);
+        var preview = await migration.PreviewAsync();
+        Assert.True(preview.CanStart, preview.EmptyReason);
+        Assert.Equal(3, preview.RawRows);
+        Assert.Equal(1, preview.Agg5MinRows);
+        Assert.Equal(1, preview.AggHourRows);
+        Assert.Equal(1, preview.RawShards);
+
+        var runId = "ci-" + Guid.NewGuid().ToString("N")[..8];
+        var report = await migration.MigrateAsync(runId);
+        Assert.True(report.Status == "Completed", report.Error);
+        Assert.True(report.Verified);
+
+        var verify = await migration.VerifyAsync(runId);
+        Assert.True(verify.Verified, verify.Error);
+
+        // 目标库已有数据时普通新运行必须拒绝，避免覆盖现场历史。
+        await Assert.ThrowsAsync<InvalidOperationException>(() => migration.MigrateAsync(runId + "b"));
+
+        // 断点恢复：模拟首行已写入目标、进度停在第一条后中断；--resume 必须从游标继续并最终通过校验。
+        await using (var db = new NpgsqlConnection(connection))
+        {
+            await db.OpenAsync();
+            await using var seedPartial = new NpgsqlCommand("""
+                TRUNCATE TABLE "HistoryValue", "Agg5Min", "AggHour", "PendingAggregation", "AggregateState", "HistoryAppliedBatch";
+                INSERT INTO "HistoryValue" ("TagId","Ts","Value","Quality","Text","Simulated") VALUES (1,@ts,10.5,0,NULL,false);
+                INSERT INTO "HistoryMigrationRun" ("RunId","SourceRoot","Fingerprint","Status","StartedAt","FinishedAt","Error")
+                VALUES ('resume-test', @src, @fp, 'Running', 0, NULL, 'simulated interruption');
+                INSERT INTO "HistoryMigrationProgress" ("RunId","Shard","TableName","LastTagId","LastTs","Completed","UpdatedAt")
+                VALUES ('resume-test', 'raw_202603.db', 'HistoryValue', 1, @ts, false, 0);
+                """, db);
+            seedPartial.Parameters.AddWithValue("ts", ts);
+            seedPartial.Parameters.AddWithValue("src", dir.Path);
+            seedPartial.Parameters.AddWithValue("fp", preview.Fingerprint);
+            await seedPartial.ExecuteNonQueryAsync();
+        }
+        var resumed = await migration.MigrateAsync("resume-test", resume: true);
+        Assert.True(resumed.Status == "Completed" && resumed.Verified, resumed.Error);
+        Assert.True((await migration.VerifyAsync("resume-test")).Verified);
+
+        // 未完成运行可以回滚清理目标；已完成运行不得被工具自动清除。
+        await using (var db = new NpgsqlConnection(connection))
+        {
+            await db.OpenAsync();
+            await using var rollbackRun = new NpgsqlCommand("""
+                INSERT INTO "HistoryMigrationRun" ("RunId","SourceRoot","Fingerprint","Status","StartedAt","FinishedAt","Error")
+                VALUES ('rollback-test', @src, @fp, 'Failed', 0, NULL, 'simulated') ON CONFLICT ("RunId") DO NOTHING
+                """, db);
+            rollbackRun.Parameters.AddWithValue("src", dir.Path);
+            rollbackRun.Parameters.AddWithValue("fp", preview.Fingerprint);
+            await rollbackRun.ExecuteNonQueryAsync();
+        }
+        await migration.RollbackAsync("rollback-test");
+        await using (var db = new NpgsqlConnection(connection))
+        {
+            await db.OpenAsync();
+            await using var count = new NpgsqlCommand("""SELECT count(*) FROM "HistoryValue" """, db);
+            Assert.Equal(0L, Convert.ToInt64(await count.ExecuteScalarAsync()));
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => migration.RollbackAsync(runId));
+    }
+}

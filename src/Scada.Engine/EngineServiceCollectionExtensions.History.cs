@@ -36,10 +36,23 @@ public static partial class EngineServiceCollectionExtensions
             services: sp,
             archive: sp.GetRequiredService<IHistoryArchive>(),
             policy: sp.GetRequiredService<IHistoryRetentionPolicy>()));
-        services.AddSingleton<IHistoryBackend>(sp => sp.GetRequiredService<HistoryStore>());
-        services.AddSingleton<IHistoryStore>(sp => sp.GetRequiredService<HistoryStore>());
-        services.AddSingleton<IGatewayHistoryWriter>(sp => sp.GetRequiredService<HistoryStore>());
-        services.AddSingleton<IHistoryStreamReader>(sp => sp.GetRequiredService<HistoryStore>());
+        // 默认 SQLite 月库；History:Backend=postgresql 时显式切换到可选后端，保持原接口不变。
+        // 连接串属于部署密钥：由 Secret Provider 注入 History:PostgresConnectionString，不写进仓库。
+        services.AddSingleton<IHistoryBackend>(sp =>
+        {
+            var configuration = sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+            if (!string.Equals(configuration["History:Backend"], "postgresql", StringComparison.OrdinalIgnoreCase))
+                return sp.GetRequiredService<HistoryStore>();
+            const string connectionKey = "History:PostgresConnectionString";
+            var connectionString = configuration[connectionKey];
+            if (string.IsNullOrWhiteSpace(connectionString))
+                throw new InvalidOperationException("History:Backend=postgresql 时必须配置 History:PostgresConnectionString（建议经 Secret Provider 提供）");
+            return new PostgresHistoryBackend(connectionString, sp.GetRequiredService<IOptions<ScadaSettings>>(),
+                sp.GetService<ILogger<PostgresHistoryBackend>>());
+        });
+        services.AddSingleton<IHistoryStore>(sp => sp.GetRequiredService<IHistoryBackend>());
+        services.AddSingleton<IGatewayHistoryWriter>(sp => sp.GetRequiredService<IHistoryBackend>());
+        services.AddSingleton<IHistoryStreamReader>(sp => sp.GetRequiredService<IHistoryBackend>());
         services.AddSingleton(sp =>
         {
             var s = sp.GetRequiredService<IOptions<ScadaSettings>>().Value;

@@ -167,7 +167,13 @@ public sealed class HaClusterTests : IAsyncLifetime
             try
             {
                 using var attempt = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                last = await _http.PostAsJsonAsync(node.Url + "api/auth/login", new { userName = "admin", password = "admin123" }, attempt.Token);
+                using var login = new HttpRequestMessage(HttpMethod.Post, node.Url + "api/auth/login")
+                {
+                    Content = JsonContent.Create(new { userName = "admin", password = "admin123" })
+                };
+                // 自动化客户端走桌面原生会话，不签发浏览器 Cookie；后续 Bearer 写请求无需 CSRF。
+                login.Headers.Add("X-Scada-Client", "desktop");
+                last = await _http.SendAsync(login, attempt.Token);
                 if (last.IsSuccessStatusCode)
                     return (await last.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
                 var code = (int)last.StatusCode;

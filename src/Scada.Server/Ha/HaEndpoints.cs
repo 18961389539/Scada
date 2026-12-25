@@ -92,8 +92,14 @@ public static class HaEndpoints
         var peer = app.MapGroup("/api/ha/peer").AllowAnonymous().AddEndpointFilter(async (context, next) =>
         {
             var options = context.HttpContext.RequestServices.GetRequiredService<IOptions<HaOptions>>().Value;
+            // 生产环境密钥环/设备凭据同步只允许 HTTPS（或同机回环开发实例）；证书由部署方在 Kestrel 终结。
+            var environment = context.HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>();
+            var remote = context.HttpContext.Connection.RemoteIpAddress;
+            var loopback = remote is not null && System.Net.IPAddress.IsLoopback(remote);
+            if (!environment.IsDevelopment() && !context.HttpContext.Request.IsHttps && !loopback)
+                return ApiProblem.FromStatus(403, "主备对等接口要求 HTTPS");
             var key = context.HttpContext.Request.Headers[HaPeerClient.KeyHeader].ToString();
-            if (!options.Enabled || string.IsNullOrEmpty(key) || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(options.SharedKey)))
+            if (!options.Enabled || !HaPeerKey.Matches(options, key))
                 return ApiProblem.FromStatus(401, "节点密钥无效");
             return await next(context);
         });

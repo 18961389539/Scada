@@ -45,6 +45,8 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     private HaLease? _lease;
     private string? _witnessError;
     private bool _initialized;
+    // 曾被自动/对端降级的旧主机不得在仲裁恢复后抢跑，必须观察到新主机或由授权人员显式接管/交接。
+    private volatile bool _fencedFromPrimary;
 
     private readonly LivenessRegistry? _liveness;
     private readonly HistoryLossLog? _historyLoss;
@@ -67,6 +69,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         _takeover = takeoverJournal ?? new HaTakeoverJournal(_stateDir, logger).Load();
         if (!_options.Enabled) { _primary = true; return; }
         Directory.CreateDirectory(_stateDir);
+        HaDataProtection.RestrictDirectory(_stateDir);
         _state = LoadState();
         _runtimeSessionsTrusted = RuntimeSessionTrust.Initial(_state.RuntimeSessionsTrusted) ? 1 : 0;
         if (!string.IsNullOrWhiteSpace(_options.WitnessPath)) _witness = new FileHaWitness(Path.GetFullPath(_options.WitnessPath));
@@ -274,7 +277,11 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             var now = ScadaTime.NowMs();
             _peer = peer;
             _peerSeenTs = now;
-            if (peer.Role == "Primary") _peerPrimarySeenTs = now;
+            if (peer.Role == "Primary")
+            {
+                _peerPrimarySeenTs = now;
+                _fencedFromPrimary = false;
+            }
             _peerClockSkew = PeerClockSkewWarning(peer, now, _options.ClockSkewMs);
         }
         else if (ScadaTime.NowMs() - _peerSeenTs > _options.LeaseMs)
@@ -330,11 +337,11 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _witnessError = ex.Message; return; }
 
         (string Reason, HaTakeoverKind Kind)? takeover = null;
+        if (_fencedFromPrimary) return; // 旧主机恢复后保持备机，待新主机确认或人工显式接管
         if (current is null)
         {
             if (_options.PreferPrimary || Environment.TickCount64 - _startedTick > _options.LeaseMs) takeover = ("初始选主", HaTakeoverKind.InitialElection);
         }
-        else if (current.Holder == me && current.HandoverTo is null && current.ExpiresTs > now) takeover = ("重启后恢复（租约仍由本节点持有）", HaTakeoverKind.RestartRecovery);
         else if (current.HandoverTo == me) { if (now > current.ExpiresTs + _options.LeaseMs) takeover = ("交接未完成，按交接目标接管", HaTakeoverKind.HandoverTimeout); }
         else if (current.HandoverTo is not null && now <= current.ExpiresTs + _options.LeaseMs * 2) takeover = null; // 正在交接给对端
         else if (now > current.ExpiresTs + _options.ClockSkewMs)
@@ -479,6 +486,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         if (!_primary) return;
         await AuditAsync(actor?.Id, actor?.Name ?? "system", "主备切换：本机降为备机", reason, ct);
         _primary = false;
+        _fencedFromPrimary = true;
         _demotedTs = ScadaTime.NowMs();
         Interlocked.Increment(ref _generation);
         Record("demote", $"本机降为备机：{reason}", actor?.Name);
@@ -524,6 +532,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
                 if (recovered)
                 {
                     _localLeaseDeadline = Environment.TickCount64 + _options.LeaseMs - _options.ClockSkewMs;
+                    _fencedFromPrimary = false;
                     await PromoteAsync(term, $"切换失败（{ex.Message}），恢复本机为主机", (userId, actor), ct, HaTakeoverKind.SwitchoverRecovered);
                 }
                 throw new HaException($"切换失败：{ex.Message}" + (recovered ? "；已恢复本机为主机" : ""), 502);
@@ -570,6 +579,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     private async Task AcceptHandoverCoreAsync(HaHandoverRequest request, CancellationToken ct)
     {
         await _replication.SyncAsync(_peerClient!, _state, SaveStateAsync, true, true, true, true, ct);
+        _fencedFromPrimary = false;
         var reason = $"手动切换：{request.Actor} 在 {request.From} 发起；原因：{request.Reason}";
         if (_witness is not null)
         {
@@ -593,6 +603,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         try
         {
             if (_primary) return;
+            _fencedFromPrimary = false; // 授权人员显式接管，可解除旧主机隔离标记
             if (_witness is not null)
             {
                 var lease = await _witness.ReadAsync(ct);

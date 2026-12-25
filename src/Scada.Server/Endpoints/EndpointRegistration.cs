@@ -29,6 +29,7 @@ public static class EndpointRegistration
         root.MapSpcEndpoints();
         root.MapQualityEndpoints();
         root.MapGatewayEndpoints();
+        root.MapGatewayCertificateEndpoints();
         root.MapCollectorDiagnosticEndpoints();
         root.MapDeviceStateEndpoints();
         root.MapStateMachineEndpoints();
@@ -80,6 +81,7 @@ public static class EndpointRegistration
         root.MapCostControlEndpoints();
         root.MapUserEndpoints();
         root.MapAccessEndpoints();
+        root.MapSecurityEndpoints();
         root.MapScreenEndpoints();
         root.MapHmiLibraryEndpoints();
         root.MapHmiLayoutEndpoints();

@@ -54,6 +54,7 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 - `node tools/ci/check-test-projects.mjs`：测试项目清单与解决方案一致
 - `node tools/ci/check-dotnet-version.mjs`：README / CI 声明的 .NET SDK 版本与 `global.json` 一致
 - `node tools/ci/check-architecture.mjs`：项目引用白名单 + Core/Data/Engine 不使用本地时间
+- `node tools/security/scan-secrets.mjs`：仓库、日志与诊断包密钥扫描（配套 `node --test tools/security/scan-secrets.test.mjs`）
 - `node tools/ci/...` 与 `tools/config-doc/generate.py --check`、`tools/migration-baseline/analyze.py`、依赖漏洞门禁等
 
 前端常用检查：`npm run lint`、`npm run api:types:check`（API 契约漂移）、`npm run test:unit`、`npm run test:e2e`。
@@ -84,9 +85,14 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 | [docs/architecture.md](docs/architecture.md) | 模块职责、依赖规则、数据流、部署形态与质量门禁 |
 | [docs/roadmap.md](docs/roadmap.md) | 裁剪后的演进路线图（里程碑、任务包、工作量） |
 | [docs/configuration.md](docs/configuration.md) | 配置项参考（由 `ScadaSettings.cs` 生成） |
+| [docs/security-configuration.md](docs/security-configuration.md) | 生产安全启动门、Secret Provider、密钥迁移与脱敏诊断 |
 | [docs/configuration-planes.md](docs/configuration-planes.md) | 部署平面 / 厂级组态 / 运行时三层配置 |
 | [docs/high-availability.md](docs/high-availability.md) | 主备高可用：密钥、报警、在途控制与历史对齐 |
+| [docs/high-availability-fencing.md](docs/high-availability-fencing.md) | 主备仲裁与外部 fencing 评估、自动切换前置约束 |
+| [docs/linux-gateway-deployment.md](docs/linux-gateway-deployment.md) | Linux x64 Gateway 发布、systemd 安装、升级回滚与 ARM64 评估 |
 | [docs/history-capacity.md](docs/history-capacity.md) | 历史库容量规划与保留策略 |
+| [docs/history-backends.md](docs/history-backends.md) | 历史后端能力声明、PostgreSQL 原型与迁移工具 |
+| [docs/quality/history-backend-benchmark-2026-12-25.md](docs/quality/history-backend-benchmark-2026-12-25.md) | SQLite / PostgreSQL 历史后端容量与性能微基准 |
 | [docs/production-loss-cost.md](docs/production-loss-cost.md) | 生产损失金额自动分析：成本口径、收益对比、维修恢复与月度改善报告 |
 | [docs/cost-control.md](docs/cost-control.md) | AI / 脚本 / 历史查询 / 报表导出的成本限制：并发、优先级、预算、配额、后台作业与错误码 |
 | [docs/quality/migration-baseline.md](docs/quality/migration-baseline.md) | 迁移链基线与 squash 操作说明 |
@@ -95,6 +101,7 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 | [docs/quality/desktop-self-healing.md](docs/quality/desktop-self-healing.md) | 桌面 WebView2/本地服务监督、配置恢复、签名升级与启动诊断页 |
 | [docs/quality/delivery-checklist.md](docs/quality/delivery-checklist.md) | 16 项标准交付检查单、纯文本复制、签收门禁与离线校验 |
 | [docs/quality/baseline-2026-12.md](docs/quality/baseline-2026-12.md) | 2026-12 构建/测试基线快照 |
+| [docs/quality/p0-acceptance-record-2026-12-24.md](docs/quality/p0-acceptance-record-2026-12-24.md) | P0 阶段实施与验收证据、剩余硬门槛 |
 
 ## 约定
 

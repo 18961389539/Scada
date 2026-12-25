@@ -3,7 +3,7 @@
 // rehearsal：在本机用临时数据目录启动真实服务，执行离线部署 → SAT 签收归档 → 断电重启 → 空白目录恢复 → 备用机启动，产出可复核证据。
 // field：对真实站点/客户见证演练产物做离线复核与证据归档（归档校验、备份校验/演练/还原、断电重启见证与运行态核对）。
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
 } from 'node:fs'
@@ -249,12 +249,17 @@ function startServerProcess({ serverDir, dataRoot, baseUrl, logFile }) {
     '--Scada:RequirePasswordChangeOnFirstLogin=false',
     '--Scada:OpenBrowserOnStart=false',
     '--Scada:ReportSchedulerEnabled=false',
-    '--Scada:FullBackupIntervalHours=0',
-    '--Jwt:Key=b5-field-drill-rehearsal-signing-key-0123456789abcdef'
+    '--Scada:FullBackupIntervalHours=0'
   ]
   const child = spawn(exe, args, {
     cwd: serverDir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, SCADA_NO_BROWSER: '1', SCADA_NO_TRAY: '1' }
+    env: {
+      ...process.env, SCADA_NO_BROWSER: '1', SCADA_NO_TRAY: '1',
+      // 演练机只监听本机回环 HTTP：密钥经环境变量注入，明文传输风险开关显式打开。
+      SCADA_SECRET_JWT_KEY: randomBytes(48).toString('base64'),
+      Security__AllowInsecureHttp: 'true',
+      Jwt__RequireSecureCookies: 'false'
+    }
   })
   let output = ''
   const append = chunk => { output = (output + chunk.toString('utf8')).slice(-262144) }

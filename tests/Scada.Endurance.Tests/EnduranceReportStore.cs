@@ -454,12 +454,14 @@ public sealed class EnduranceReportStore
 
     private EnduranceMetrics NormalizeMetadata(EnduranceMetrics metrics)
     {
-        var commit = string.IsNullOrWhiteSpace(metrics.Commit) || string.Equals(metrics.Commit, "unknown", StringComparison.OrdinalIgnoreCase)
-            ? Context.Commit
-            : metrics.Commit;
-        var runId = string.IsNullOrWhiteSpace(metrics.RunId) || string.Equals(metrics.RunId, "local", StringComparison.Ordinal)
-            ? Context.RunId
-            : metrics.RunId;
+        // 存储上下文由脚本/工作流显式创建时是本次归档的权威提交与运行号；环境变量默认值只在上下文未指定时兜底，
+        // 避免同一进程里残留的 SCADA_ENDURANCE_COMMIT 把自检/子场景报告写成错误的提交号。
+        var contextCommitValid = !string.IsNullOrWhiteSpace(Context.Commit) && !string.Equals(Context.Commit, "unknown", StringComparison.OrdinalIgnoreCase);
+        var commit = contextCommitValid ? Context.Commit
+            : !string.IsNullOrWhiteSpace(metrics.Commit) && !string.Equals(metrics.Commit, "unknown", StringComparison.OrdinalIgnoreCase) ? metrics.Commit : Context.Commit;
+        var contextRunValid = !string.IsNullOrWhiteSpace(Context.RunId) && !string.Equals(Context.RunId, "local", StringComparison.Ordinal);
+        var runId = contextRunValid ? Context.RunId
+            : !string.IsNullOrWhiteSpace(metrics.RunId) && !string.Equals(metrics.RunId, "local", StringComparison.Ordinal) ? metrics.RunId : Context.RunId;
         return metrics with { Commit = commit, RunId = runId };
     }
 

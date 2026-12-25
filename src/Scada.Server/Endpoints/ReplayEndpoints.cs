@@ -82,7 +82,9 @@ public static class ReplayEndpoints
             })
             .Produces<byte[]>(200, "application/json")
             .RequireAuthorization(AccessPolicies.Configure)
-            .WithSummary("Export a sanitized field capture package for deterministic offline replay");
+            .WithSummary("Export a sanitized field capture package for deterministic offline replay")
+            // 只读取录制器并导出脱敏文件，不修改配置、控制或业务状态；显式声明便于统一审计/授权策略分类。
+            .MarkReadOnlyQuery();
     }
 
     private static string ShortHash(string text) =>

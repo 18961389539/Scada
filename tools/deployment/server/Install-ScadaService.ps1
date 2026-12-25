@@ -37,8 +37,10 @@ if ($PSCmdlet.ShouldProcess($release, '复制程序')) {
     $key = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
     @{
       Kestrel = @{ Endpoints = @{ Http = @{ Url = "http://0.0.0.0:$Port" } } }
+      # 默认安装由反向代理提供 HTTPS；无代理的内网 HTTP 属于显式风险，上线前应改 HTTPS。
+      Security = @{ AllowInsecureHttp = $true }
       Scada = @{ ConfigDbPath = "$DataPath\scada.db"; HistoryRoot = "$DataPath\history"; BackupRoot = "$DataPath\backups"; LogRoot = "$DataPath\logs" }
-      Jwt = @{ Key = $key }
+      Jwt = @{ Key = $key; RequireSecureCookies = $false }
       Ha = @{ Enabled = $false }
     } | ConvertTo-Json -Depth 6 | Set-Content -Path $settings -Encoding utf8
   }

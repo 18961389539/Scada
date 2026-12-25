@@ -33,6 +33,7 @@
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
     <PackageVersion Include="NModbus" Version="3.0.83" />
     <PackageVersion Include="NModbus.Serial" Version="3.0.83" />
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
     <!-- 可观测性：AspNetCore/Http 自动埋点 + OTLP 导出。EF Core 埋点刻意不加——
          其 instrumentation 仍是 beta，与本仓 net10.0 + EF 10 的组合无稳定版本；
          数据库耗时先靠 Scaffold 的日志与 MetricsReport 的容量指标观察。 -->

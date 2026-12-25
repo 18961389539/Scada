@@ -47,7 +47,7 @@ public sealed class DiagnosticService(
     private const int MaxCalcJobErrors = 50;
 
     private static readonly Regex SensitiveKeyValue = new(
-        @"(?i)(?<key>(?<![A-Za-z0-9_])(?:passwordhash|opcpasswordprotected|password|passwd|pwd|secret|token|api[_-]?key|apikey|credential|authorization|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret|connectionstring|密码|口令|令牌|密钥)""?\s*[:=：]\s*)(?<val>""(?:[^""\\]|\\.)*""|[^\s,;}\]\r\n""]+)",
+        @"(?i)(?<key>(?<![A-Za-z0-9_])(?:scada[:_-]?secret[:_-]?(?:jwt[:_-]?key|ha[:_-]?shared[:_-]?key)|jwt[:_-]?key|(?:ha[:_-]?)?shared[:_-]?key|passwordhash|opcpasswordprotected|password|passwd|pwd|secret|token|api[_-]?key|apikey|credential|authorization|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret|connectionstring|密码|口令|令牌|密钥)""?\s*[:=：]\s*)(?<val>""(?:[^""\\]|\\.)*""|[^\s,;}\]\r\n""]+)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex AuthorizationHeader = new(@"(?i)\b(authorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?[^\s,;}\]""]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex BearerToken = new(@"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);

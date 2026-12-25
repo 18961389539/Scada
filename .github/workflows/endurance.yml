@@ -124,6 +124,38 @@ jobs:
             "未成功发起（见上方步骤日志）。" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
+  browser-latency:
+    name: 真实浏览器端到端延迟（与长稳同提交归档）
+    needs: small-medium
+    # 长稳作业结束后再构建，避免同一自托管机覆盖正在运行的二进制；大型持久化 worker 另行运行时不并发构建。
+    if: always() && (github.event_name == 'schedule' || (inputs.operation == 'start' && inputs.scale != 'large'))
+    runs-on: [self-hosted, windows, scada-endurance]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 构建真实页面与服务端
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:e2e:build
+      - name: 测量推送、渲染与端到端 P95
+        working-directory: web
+        env:
+          SCADA_ENDURANCE_SCALE: ${{ inputs.scale || 'small' }}
+          SCADA_ENDURANCE_REPORT_DIR: ${{ github.workspace }}/TestResults/browser-latency
+        run: npx playwright test tests/endurance-latency.spec.ts
+      - name: 上传浏览器延迟报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-latency-${{ inputs.scale || 'small' }}-${{ github.sha }}-${{ github.run_id }}
+          path: TestResults/browser-latency
+          retention-days: 90
+          if-no-files-found: error
+
   status:
     name: 查询长时测试状态
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'status'

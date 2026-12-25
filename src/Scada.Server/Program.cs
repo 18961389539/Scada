@@ -4,6 +4,7 @@ using Serilog;
 using Serilog.Events;
 using Scada.Core.Options;
 using Scada.Data;
+using Scada.Server.Security;
 using Scada.Server.Services;
 using Scada.Server.Startup;
 
@@ -25,6 +26,19 @@ if (siteSettingsPath is not null)
     builder.Configuration.AddCommandLine(args);
 }
 StartupPaths.ApplyDataRoot(builder.Configuration, dataRoot);
+
+// 部署期密钥统一从 Secret Provider 链解析：外部 Provider → 环境变量 → 受限权限密钥文件 →
+// 站点文件 → 旧配置/命令行。解析结果回填到内存配置，原有消费方无需改动；值不进入日志或诊断。
+var securityOptions = builder.Configuration.GetSection(SecurityOptions.SectionName).Get<SecurityOptions>() ?? new SecurityOptions();
+var secretsDirectory = SecretResolver.ResolveDirectory(builder.Configuration, dataRoot, securityOptions);
+var windowsCertificateSecrets = builder.Configuration.GetSection("Security:WindowsCertificateThumbprints").GetChildren()
+    .Where(x => !string.IsNullOrWhiteSpace(x.Value))
+    .ToDictionary(x => x.Key, x => x.Value!, StringComparer.OrdinalIgnoreCase);
+var secretResolver = SecretResolver.Create(builder.Configuration, secretsDirectory, siteSettingsPath,
+    windowsCertificateThumbprints: windowsCertificateSecrets,
+    windowsCertificateStore: builder.Configuration["Security:WindowsCertificateStore"]);
+var secretOverrides = secretResolver.ValueOverrides();
+if (secretOverrides.Count > 0) builder.Configuration.AddInMemoryCollection(secretOverrides);
 
 // 配置只在这里绑定一次，后续消费方（日志目录、凭据密钥、启动选项、对外接口策略）共用同一份快照，
 // 避免同一个 section 被反复 Get<T>() 绑定时各处出现不一致的默认值。
@@ -112,7 +126,7 @@ builder.Host.UseSerilog((context, _, configuration) =>
 
 builder.AddScadaServer();
 builder.AddScadaResilience(scadaOptions);
-var security = builder.AddScadaSecurity(scadaOptions, externalRest);
+var security = builder.AddScadaSecurity(scadaOptions, externalRest, securityOptions, secretResolver, siteSettingsPath);
 
 var app = builder.Build();
 
@@ -120,6 +134,12 @@ var app = builder.Build();
 // 必须放在 Build() 之后：Serilog 在 Build 时才接管 ILogger，之前的 Console 输出在服务模式下会丢。
 ScadaStartupLog.NonDefaultSettings(app.Logger, scadaOptions);
 Scada.Engine.Maintenance.BackupSecurity.WarnIfUnencrypted(builder.Environment.IsDevelopment(), scadaOptions, app.Logger);
+var securityReport = app.Services.GetRequiredService<Scada.Server.Security.SecurityConfigurationReport>();
+app.Logger.LogInformation("安全配置诊断：{Status}，{Errors} 项错误，{Warnings} 项告警；密钥来源 {Secrets}",
+    securityReport.Ready ? "通过" : "未通过", securityReport.ErrorCount, securityReport.WarningCount,
+    string.Join(", ", securityReport.Secrets.Where(x => x.Configured).Select(x => $"{x.Name}={x.Source}")));
+foreach (var warning in securityReport.Checks.Where(x => x.Severity == Scada.Server.Security.SecuritySeverity.Warning))
+    app.Logger.LogWarning("安全告警 [{Code}] {Message} {Remediation}", warning.Code, warning.Message, warning.Remediation);
 
 await DatabaseInitializer.InitializeAsync(app.Services);
 

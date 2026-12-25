@@ -152,7 +152,7 @@ Prometheus `/metrics` 新增 `scada_history_storage_bytes`、`scada_history_raw_
 
 上层（查询服务、写入服务、维护任务、健康检查、完整备份、HA 复制）不再直接打开这些文件或使用 SQLite 
 owid。
-Timescale 等可选后端尚未接入；未配置时行为与原先 SQLite 一致，HTTP 查询接口不变。
+默认仍为 SQLite；`History:Backend=postgresql` 可启用可选 PostgreSQL 原型（见 [history-backends.md](history-backends.md)），未配置时行为与原先 SQLite 一致，HTTP 查询接口不变。
 
 ## 保留与空间回收
 
@@ -180,7 +180,7 @@ SQLite 删除聚合行一般只产生可复用页，不保证 `.db` 立刻缩小
 精确分析窗口与代码一致：`/api/history/analysis` 最多 20 个测点、24 小时。
 趋势仍按区间选择分辨率（不超过 6 小时读原始，不超过 7 天读 5 分钟聚合，更长读小时聚合）。
 
-本版本只有 SQLite 月库，不提供 Timescale 或 PostgreSQL 后端。主备历史复制行为不变。
+生产默认仍使用 SQLite 月库；PostgreSQL 仅作为显式开关的可选原型，尚不包含 SQLite 文件式主备复制与打包备份，不能直接替换本页的现场容量结论。
 
 **小现场**继续走开箱 SQLite。产品默认原始保留 6 个月，适合几百个测点、归档周期在数秒、
 原始历史落在数十到约两百 GB 的单机。推荐合并片段见

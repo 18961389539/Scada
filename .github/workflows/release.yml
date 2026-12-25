@@ -44,6 +44,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.302'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 发布前迁移门禁（迁移链体检、模型漂移、三库升级与恢复演练）
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/migration-baseline/analyze.py --warn 80
+          python tools/migration-baseline/check_compatibility.py
+          dotnet tool install --global dotnet-ef --version 10.0.13
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          dotnet build src/Scada.Data/Scada.Data.csproj -c Release --nologo
+          for context in ConfigDbContext RuntimeDbContext HistoryDbContext; do
+            dotnet ef migrations has-pending-model-changes --project src/Scada.Data --startup-project src/Scada.Data \
+              --context "$context" --configuration Release --no-build
+          done
+          dotnet test tests/Scada.Engine.Tests/Scada.Engine.Tests.csproj -c Release --nologo \
+            --filter "FullyQualifiedName~DatabaseUpgradeDrillTests|FullyQualifiedName~UpgradeSafetyTests|FullyQualifiedName~PreMigrationBackupTests"
       - name: 从发布密钥派生验签公钥
         env:
           SCADA_RELEASE_PRIVATE_KEY: ${{ secrets.SCADA_RELEASE_PRIVATE_KEY }}
@@ -299,6 +320,21 @@ jobs:
             --require 'Scada.Server.dll,wwwroot/index.html,tools/Scada.BackupTool,install.sh,upgrade.sh,rollback.sh,verify-release.sh,scada.service,verify-release-package.mjs' \
             --zip "$OUT/scada-server-linux-x64-$SCADA_VERSION.zip" \
             --metadata-out "$OUT/metadata"
+      - name: 构建 Gateway Linux 包（含 systemd 安装、升级、回滚脚本）
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/scada-release/gateway-linux"
+          OUT="$RUNNER_TEMP/scada-release-out"
+          rm -rf "$STAGE"; mkdir -p "$STAGE"
+          bash tools/deployment/gateway/build-linux-package.sh "$STAGE"
+          node tools/release/finalize-package.mjs "$STAGE" \
+            --product Scada.Gateway --version "$SCADA_VERSION" --commit "$SCADA_COMMIT" \
+            --runtime linux-x64 --build "$SCADA_BUILD" \
+            --private-key "$RUNNER_TEMP/release-private.pem" \
+            --require 'Scada.Gateway.Host.dll,Scada.Gateway.Host.runtimeconfig.json,install.sh,upgrade.sh,rollback.sh,verify-release.sh,gateway.service,verify-release-package.mjs' \
+            --zip "$OUT/scada-gateway-linux-x64-$SCADA_VERSION.zip" \
+            --metadata-out "$OUT/metadata"
       - name: 上传 Linux 发布包
         uses: actions/upload-artifact@v4
         with:
@@ -516,6 +552,12 @@ jobs:
       SCADA_SERVICE: scada-release-verify
       SCADA_USER: scada-release-verify
       SCADA_PORT: '15080'
+      SCADA_GATEWAY_PREFIX: /tmp/scada-release-verify/opt/scada-gateway
+      SCADA_GATEWAY_DATA: /tmp/scada-release-verify/var/lib/scada-gateway
+      SCADA_GATEWAY_ETC: /tmp/scada-release-verify/etc/scada-gateway
+      SCADA_GATEWAY_LOG: /tmp/scada-release-verify/var/log/scada-gateway
+      SCADA_GATEWAY_SERVICE: scada-gateway-release-verify
+      SCADA_GATEWAY_USER: scada-gateway-release-verify
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -603,6 +645,92 @@ jobs:
           sudo systemctl is-active --quiet "$SCADA_SERVICE"
           curl -fsS "http://127.0.0.1:$SCADA_PORT/health" >/dev/null
           echo "自动回滚完成：$ACTUAL（配置库快照已恢复，服务健康）"
+      - name: 干净 Linux 验签并安装 Gateway 通过 systemd 启动
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="$RUNNER_TEMP/scada-release-verify"
+          ZIP="$BASE/scada-gateway-linux-x64-$SCADA_VERSION.zip"
+          PKG="$RUNNER_TEMP/scada-release-pkg/gateway"
+          rm -rf "$PKG"; mkdir -p "$PKG"
+          unzip -q "$ZIP" -d "$PKG"
+          node "$PKG/verify-release-package.mjs" "$ZIP" --public-key "$BASE/release-public.pem" \
+            --product Scada.Gateway --version "$SCADA_VERSION" --commit "$SCADA_COMMIT"
+          # 在真实 Server 上完成首登改密并登记网关，签发真实身份后再安装，避免“进程活着但从未握手”的假验收。
+          python3 - "$SCADA_PORT" "$RUNNER_TEMP/gateway-identity.json" "$RUNNER_TEMP/server-token.txt" <<'PY'
+          import json, sys, urllib.request
+          port, identity_path, token_path = sys.argv[1:4]
+          base = f"http://127.0.0.1:{port}"
+          def call(method, path, body=None, token=None, desktop=False):
+              data = None if body is None else json.dumps(body).encode()
+              headers = {"Content-Type": "application/json"}
+              if token: headers["Authorization"] = "Bearer " + token
+              if desktop: headers["X-Scada-Client"] = "desktop"
+              req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=10) as response:
+                  raw = response.read()
+                  return json.loads(raw) if raw else None
+          login = call("POST", "/api/auth/login", {"userName": "admin", "password": "admin123"}, desktop=True)
+          changed = call("POST", "/api/auth/password",
+                         {"currentPassword": "admin123", "newPassword": "ReleaseVerify-2026!"}, login["token"], desktop=True)
+          created = call("POST", "/api/gateways", {"name": "release-linux-gateway"}, changed["token"])
+          json.dump({"gatewayId": created["id"], "serverUrl": base + "/", "token": created["token"]},
+                    open(identity_path, "w", encoding="utf-8"))
+          open(token_path, "w", encoding="utf-8").write(changed["token"])
+          PY
+          sudo env SCADA_GATEWAY_PREFIX="$SCADA_GATEWAY_PREFIX" SCADA_GATEWAY_DATA="$SCADA_GATEWAY_DATA" \
+            SCADA_GATEWAY_ETC="$SCADA_GATEWAY_ETC" SCADA_GATEWAY_LOG="$SCADA_GATEWAY_LOG" \
+            SCADA_GATEWAY_SERVICE="$SCADA_GATEWAY_SERVICE" SCADA_GATEWAY_USER="$SCADA_GATEWAY_USER" \
+            SCADA_GATEWAY_ALLOW_LOOPBACK_HTTP=1 SCADA_REQUIRE_SIGNATURE=1 SCADA_PUBLIC_KEY="$BASE/release-public.pem" \
+            bash "$PKG/install.sh" "$PKG" "$RUNNER_TEMP/gateway-identity.json" "$SCADA_VERSION"
+          sudo systemctl is-active --quiet "$SCADA_GATEWAY_SERVICE"
+          test -f "$SCADA_GATEWAY_DATA/status.json"
+          python3 - "$SCADA_GATEWAY_DATA/status.json" <<'PY'
+          import json, sys, time
+          deadline = time.time() + 45
+          while True:
+              try:
+                  data = json.load(open(sys.argv[1], encoding="utf-8"))
+                  if data.get("gatewayId", 0) > 0 and data.get("centerReachable") is True and data.get("state") == "Running":
+                      print("Gateway 已与中心完成真实握手并进入 Running")
+                      break
+              except Exception:
+                  pass
+              if time.time() > deadline: raise SystemExit("Gateway 未在 45 秒内连接中心进入 Running")
+              time.sleep(1)
+          PY
+          # 停中心确认本地离线态；恢复中心后确认自动重连。队列数据面仍由 mTLS/断网专项现场或独立环境验收覆盖。
+          sudo systemctl stop "$SCADA_SERVICE"
+          python3 - "$SCADA_GATEWAY_DATA/status.json" <<'PY'
+          import json, sys, time
+          deadline = time.time() + 45
+          while True:
+              try:
+                  data = json.load(open(sys.argv[1], encoding="utf-8"))
+                  if data.get("centerReachable") is False and data.get("state") == "OfflineCollecting":
+                      print("中心停止后 Gateway 进入 OfflineCollecting")
+                      break
+              except Exception:
+                  pass
+              if time.time() > deadline: raise SystemExit("Gateway 未在 45 秒内进入 OfflineCollecting")
+              time.sleep(1)
+          PY
+          sudo systemctl start "$SCADA_SERVICE"
+          python3 - "$SCADA_GATEWAY_DATA/status.json" <<'PY'
+          import json, sys, time
+          deadline = time.time() + 45
+          while True:
+              try:
+                  data = json.load(open(sys.argv[1], encoding="utf-8"))
+                  if data.get("centerReachable") is True and data.get("state") == "Running":
+                      print("中心恢复后 Gateway 自动重连进入 Running")
+                      break
+              except Exception:
+                  pass
+              if time.time() > deadline: raise SystemExit("Gateway 未在 45 秒内自动重连")
+              time.sleep(1)
+          PY
+          echo "Gateway 安装成功：独立目录、systemd active、真实中心握手、离线采集态与自动重连均通过"
       - name: 清理 Linux 演练服务与账户
         if: always()
         shell: bash
@@ -610,8 +738,12 @@ jobs:
           sudo systemctl stop "$SCADA_SERVICE" 2>/dev/null || true
           sudo systemctl disable "$SCADA_SERVICE" 2>/dev/null || true
           sudo rm -f "/etc/systemd/system/$SCADA_SERVICE.service"
+          sudo systemctl stop "$SCADA_GATEWAY_SERVICE" 2>/dev/null || true
+          sudo systemctl disable "$SCADA_GATEWAY_SERVICE" 2>/dev/null || true
+          sudo rm -f "/etc/systemd/system/$SCADA_GATEWAY_SERVICE.service"
           sudo systemctl daemon-reload || true
           sudo userdel "$SCADA_USER" 2>/dev/null || true
+          sudo userdel "$SCADA_GATEWAY_USER" 2>/dev/null || true
           sudo rm -rf /tmp/scada-release-verify
 
   publish-release:

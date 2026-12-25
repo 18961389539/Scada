@@ -1,5 +1,6 @@
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Server.Auth;
 using Scada.Server.Services;
 
@@ -33,8 +34,10 @@ public static class DeviceStateEndpoints
     {
         var group = root.MapGroup("/api/devices").RequireAuthorization(AccessPolicies.View);
 
-        group.MapGet("/{id:int}/state-history", async (int id, int? limit, ICollectorControl collector, DeviceStateHistoryService history, CancellationToken ct) =>
+        group.MapGet("/{id:int}/state-history", async (int id, int? limit, ICollectorControl collector, DeviceStateHistoryService history, HttpContext http, CancellationToken ct) =>
         {
+            var access = await http.GetAccessAsync();
+            if (!access.CanDevice(Permission.View, id)) return Results.NotFound();
             var status = collector.GetStatuses().FirstOrDefault(x => x.DeviceId == id);
             var items = await history.GetHistoryAsync(id, limit ?? 100, ct);
             var state = status is null ? (DeviceState?)null : DeviceStateProjection.Resolve(status);

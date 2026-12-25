@@ -25,6 +25,8 @@ public static class ExternalRestEndpoints
 
     public static void MapExternalRestEndpoints(this IEndpointRouteBuilder app)
     {
+        // 独立开关必须真正决定路由是否注册；关闭后连 401/403 都不暴露，统一落到 404。
+        if (app.ServiceProvider.GetService<IOptionsMonitor<ExternalIntegrationOptions>>()?.CurrentValue.Rest.Enabled == false) return;
         var v1 = app.MapGroup("/api/v1")
             .RequireAuthorization(Policy)
             .AddEndpointFilter<ExternalRateLimitFilter>()

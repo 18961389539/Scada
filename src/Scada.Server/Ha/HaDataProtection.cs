@@ -23,14 +23,14 @@ public static class HaDataProtection
 
     public static bool UseMachineDpapi(bool haEnabled) => !haEnabled && OperatingSystem.IsWindows();
 
-    public static void Configure(IDataProtectionBuilder builder, DirectoryInfo keysDir, bool haEnabled, string? sharedKey)
+    public static void Configure(IDataProtectionBuilder builder, DirectoryInfo keysDir, bool haEnabled, string? sharedKey, string? sharedKeyPrevious = null)
     {
         Directory.CreateDirectory(keysDir.FullName);
         builder.SetApplicationName("Scada").PersistKeysToFileSystem(keysDir);
         if (haEnabled)
         {
             RestrictDirectory(keysDir.FullName);
-            var cert = GetOrCreateCertificate(keysDir.FullName, sharedKey);
+            var cert = GetOrCreateCertificate(keysDir.FullName, sharedKey, sharedKeyPrevious);
             TryMigrateDpapiKeys(keysDir.FullName, cert);
             if (cert is not null)
             {
@@ -48,23 +48,86 @@ public static class HaDataProtection
         }
     }
 
-    public static X509Certificate2? GetOrCreateCertificate(string keysDir, string? sharedKey)
+    public static X509Certificate2? GetOrCreateCertificate(string keysDir, string? sharedKey, string? sharedKeyPrevious = null)
     {
         if (string.IsNullOrEmpty(sharedKey) || sharedKey.Length < 32) return null;
         Directory.CreateDirectory(keysDir);
         var path = Path.Combine(keysDir, CertificateFileName);
         if (File.Exists(path))
         {
-            try { return X509CertificateLoader.LoadPkcs12FromFile(path, sharedKey, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable); }
-            catch (CryptographicException) { return null; }
+            if (TryLoad(path, sharedKey, out var current)) return current;
+            // 密钥轮换过渡：上一把密钥仍能打开旧 PFX 时，用当前密钥原子重加密同一张证书。
+            // 证书公私钥不变，历史 DataProtection key-*.xml 仍可解密；完成后旧密钥自然无法再打开。
+            if (!string.IsNullOrEmpty(sharedKeyPrevious) && sharedKeyPrevious.Length >= 32
+                && TryLoadExportable(path, sharedKeyPrevious, out var carried))
+            {
+                using (carried!)
+                {
+                    var temp = path + ".rotate-" + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        File.WriteAllBytes(temp, carried!.Export(X509ContentType.Pfx, sharedKey));
+                        RestrictFile(temp);
+                        File.Move(temp, path, overwrite: true);
+                    }
+                    finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
+                }
+                if (TryLoad(path, sharedKey, out var rotated)) return rotated;
+            }
+            return null;
         }
 
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest(CertificateSubject, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(10));
         File.WriteAllBytes(path, cert.Export(X509ContentType.Pfx, sharedKey));
+        RestrictFile(path);
         RestrictDirectory(keysDir);
         return cert;
+    }
+
+    public static bool CanOpenCertificate(string keysDir, string? sharedKey, string? sharedKeyPrevious = null)
+    {
+        var path = Path.Combine(keysDir, CertificateFileName);
+        if (!File.Exists(path)) return false;
+        if (TryLoad(path, sharedKey, out var current)) { current!.Dispose(); return true; }
+        if (!string.IsNullOrEmpty(sharedKeyPrevious) && TryLoad(path, sharedKeyPrevious, out var previous))
+        {
+            previous!.Dispose();
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryLoad(string path, string? password, out X509Certificate2? certificate)
+    {
+        certificate = null;
+        if (string.IsNullOrEmpty(password) || password.Length < 32) return false;
+        try
+        {
+            certificate = X509CertificateLoader.LoadPkcs12FromFile(path, password,
+                X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
+            return true;
+        }
+        catch (CryptographicException) { return false; }
+    }
+
+    private static bool TryLoadExportable(string path, string password, out X509Certificate2? certificate)
+    {
+        certificate = null;
+        try
+        {
+            certificate = X509CertificateLoader.LoadPkcs12FromFile(path, password,
+                X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable);
+            return true;
+        }
+        catch (CryptographicException) { return false; }
+    }
+
+    private static void RestrictFile(string path)
+    {
+        if (!OperatingSystem.IsWindows() && File.Exists(path))
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     /// <summary>

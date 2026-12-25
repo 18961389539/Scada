@@ -16,7 +16,7 @@ public sealed class HaPeerClient : IDisposable
     public HaPeerClient(HaOptions options, HttpMessageHandler? handler = null)
     {
         _options = options;
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(options.PeerUrl.TrimEnd('/') + "/"), Timeout = Timeout.InfiniteTimeSpan };
+        _http = new HttpClient(handler ?? HaPeerTls.CreateHandler(options)) { BaseAddress = new Uri(options.PeerUrl.TrimEnd('/') + "/"), Timeout = Timeout.InfiniteTimeSpan };
         _http.DefaultRequestHeaders.Add(KeyHeader, options.SharedKey);
     }
 

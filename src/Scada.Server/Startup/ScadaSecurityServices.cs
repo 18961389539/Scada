@@ -14,6 +14,8 @@ using Scada.Server.Auth;
 using Scada.Server.External;
 using Scada.Server.External.Rest;
 using Scada.Server.Hubs;
+using Scada.Server.Mcp;
+using Scada.Server.Security;
 using Scada.Server.Services;
 
 namespace Scada.Server.Startup;
@@ -24,34 +26,52 @@ internal sealed record ScadaSecuritySetup(JwtOptions Jwt, bool TemporaryKey);
 // 业务服务注册在 ScadaServerServices；本方法返回 JWT 结果供启动日志与管道使用。
 internal static class ScadaSecurityServices
 {
-    public static ScadaSecuritySetup AddScadaSecurity(this WebApplicationBuilder builder, ScadaSettings scadaOptions, ExternalRestOptions externalRest)
+    public static ScadaSecuritySetup AddScadaSecurity(this WebApplicationBuilder builder, ScadaSettings scadaOptions,
+        ExternalRestOptions externalRest, SecurityOptions securityOptions, SecretResolver secretResolver, string? siteSettingsPath)
     {
         builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection("Jwt"));
         builder.Services.Configure<Scada.Server.Auth.MobileOptions>(builder.Configuration.GetSection("Mobile"));
 
-        var credentialKeys = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(scadaOptions.ConfigDbPath))!, "keys"));
         var ha = builder.Configuration.GetSection("Ha").Get<Scada.Server.Ha.HaOptions>() ?? new Scada.Server.Ha.HaOptions();
-        Scada.Server.Ha.HaDataProtection.Configure(builder.Services.AddDataProtection(), credentialKeys, ha.Enabled, ha.SharedKey);
-        builder.Services.AddSingleton<IDeviceCredentials, DeviceCredentials>();
-
         var jwtOptions = builder.Configuration.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
         var jwtKeyIsTemporary = false;
         if (string.IsNullOrWhiteSpace(jwtOptions.Key))
         {
-            if (!builder.Environment.IsDevelopment())
+            if (builder.Environment.IsDevelopment())
             {
-                throw new InvalidOperationException("未配置 Jwt:Key，请通过环境变量 Jwt__Key 提供签名密钥");
+                // 仓库里不保留固定密钥，开发环境改用临时密钥；代价是重启后已签发的令牌失效。
+                jwtOptions.Key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+                jwtKeyIsTemporary = true;
             }
+        }
 
-            // 仓库里不保留固定密钥，开发环境改用临时密钥；代价是重启后已签发的令牌失效。
-            jwtOptions.Key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            builder.Services.Configure<JwtOptions>(options => options.Key = jwtOptions.Key);
-            jwtKeyIsTemporary = true;
-        }
-        else if (Encoding.UTF8.GetByteCount(jwtOptions.Key) < 32)
+        // 生产环境默认强制 Secure Cookie；只有显式配置值才覆盖默认，开发环境保持兼容的 false。
+        var configuredSecureCookie = builder.Configuration["Jwt:RequireSecureCookies"];
+        jwtOptions.RequireSecureCookies = bool.TryParse(configuredSecureCookie, out var parsedSecure)
+            ? parsedSecure
+            : !builder.Environment.IsDevelopment();
+
+        var mcpOptions = builder.Configuration.GetSection("Mcp").Get<McpOptions>() ?? new McpOptions();
+        var aiOptions = builder.Configuration.GetSection("Scada:Ai").Get<Scada.Server.Ai.AiOptions>() ?? new Scada.Server.Ai.AiOptions();
+        var externalOptions = builder.Configuration.GetSection("External").Get<ExternalIntegrationOptions>() ?? new ExternalIntegrationOptions();
+        var securityReport = SecurityConfigurationEvaluator.Evaluate(
+            builder.Environment.IsDevelopment(), builder.Environment.EnvironmentName, builder.Configuration, secretResolver, scadaOptions, securityOptions,
+            jwtOptions, ha, mcpOptions, aiOptions, externalOptions, jwtKeyIsTemporary);
+        if (!securityReport.Ready)
         {
-            throw new InvalidOperationException("Jwt:Key 长度不足，签名密钥至少需要 32 字节");
+            throw new SecurityConfigurationException(securityReport.Checks.Where(x => x.Severity == SecuritySeverity.Error).ToArray());
         }
+        builder.Services.AddSingleton(securityReport);
+        builder.Services.AddSingleton(secretResolver);
+        builder.Services.Configure<JwtOptions>(options =>
+        {
+            options.Key = jwtOptions.Key;
+            options.RequireSecureCookies = jwtOptions.RequireSecureCookies;
+        });
+
+        var credentialKeys = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(scadaOptions.ConfigDbPath))!, "keys"));
+        Scada.Server.Ha.HaDataProtection.Configure(builder.Services.AddDataProtection(), credentialKeys, ha.Enabled, ha.SharedKey, ha.SharedKeyPrevious);
+        builder.Services.AddSingleton<IDeviceCredentials, DeviceCredentials>();
 
         builder.Services.AddSingleton<JwtTokenService>();
         builder.Services.AddSingleton<TokenUserCache>();

@@ -130,7 +130,9 @@ internal static class TempCleanup
     private static bool IsProcessAlive(int pid)
     {
         try { using var process = System.Diagnostics.Process.GetProcessById(pid); return !process.HasExited; }
-        catch (ArgumentException) { return false; }
+        // PID 已被系统进程复用时 OpenProcess 可能抛出 Win32Exception（拒绝访问）；它不是本测试遗留的存活
+        // testhost，应按不可访问处理，否则整个测试程序集的 ModuleInitializer 会被一个陈旧登记项拖垮。
+        catch (Exception ex) when (ex is ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
     }
 
     /// <summary>只清理指定登记项。测试用它验证兜底逻辑，不能顺带删掉同进程其他仍在使用的临时目录。</summary>

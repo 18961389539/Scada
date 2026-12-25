@@ -20,6 +20,10 @@ if [ ! -f "$ETC/scada.env" ]; then
   cat > "$ETC/scada.env" <<ENV
 ASPNETCORE_ENVIRONMENT=Production
 Kestrel__Endpoints__Http__Url=http://0.0.0.0:$PORT
+# 默认安装只监听 HTTP 供现场反向代理终结 TLS；以下两项是明确的内网明文风险开关。
+# 配置 HTTPS 或可信反向代理后删除/改为 false，并恢复 Jwt__RequireSecureCookies=true。
+Security__AllowInsecureHttp=true
+Jwt__RequireSecureCookies=false
 Scada__ConfigDbPath=$DATA/scada.db
 Scada__HistoryRoot=$DATA/history
 Scada__BackupRoot=$DATA/backups

@@ -10,6 +10,12 @@ public sealed class HaOptions
     // 本节点对外地址：备机拒绝网关和写请求时告诉对方去哪里。
     public string SelfUrl { get; set; } = "";
     public string SharedKey { get; set; } = "";
+    // 轮换过渡期的上一把节点共享密钥：仅用于验收对端请求与解开旧口令保护的密钥环证书。
+    // 轮换完成后必须清空并重启，旧密钥即失效；出站请求始终只用 SharedKey。
+    public string? SharedKeyPrevious { get; set; }
+    // 生产环境 PeerUrl 为 HTTPS 时的服务端证书信任：可使用内部 CA PEM 文件或固定 SHA-256 指纹（二选一/同时配置更严格）。
+    public string? PeerCaCertificatePath { get; set; }
+    public string? PeerCertificateSha256 { get; set; }
     // 仲裁目录（第三台机器上的共享目录）。配置后才允许自动切换；未配置时只支持手动/强制切换。
     public string? WitnessPath { get; set; }
     public bool AutoFailover { get; set; } = true;
@@ -35,11 +41,22 @@ public sealed class HaOptions
             throw new InvalidOperationException("Ha:NodeId 无效（1～40 位字母、数字、- 或 _）");
         if (!Uri.TryCreate(PeerUrl, UriKind.Absolute, out var peer) || peer.Scheme is not ("http" or "https")) throw new InvalidOperationException("Ha:PeerUrl 无效");
         if (string.IsNullOrEmpty(SharedKey) || SharedKey.Length < 32) throw new InvalidOperationException("Ha:SharedKey 至少 32 个字符");
+        if (!string.IsNullOrEmpty(SharedKeyPrevious) && SharedKeyPrevious.Length < 32)
+            throw new InvalidOperationException("Ha:SharedKeyPrevious 至少 32 个字符");
+        if (peer.Scheme == Uri.UriSchemeHttps && !string.IsNullOrWhiteSpace(PeerCertificateSha256))
+        {
+            var pin = NormalizeThumbprint(PeerCertificateSha256);
+            if (pin.Length != 64 || !pin.All(Uri.IsHexDigit))
+                throw new InvalidOperationException("Ha:PeerCertificateSha256 必须是 SHA-256 十六进制指纹（64 位）");
+        }
         if (HeartbeatMs is < 100 or > 10000 || LeaseMs < HeartbeatMs * 3 || LeaseMs > 120000 || PeerTimeoutMs is < 100 or > 30000 || ClockSkewMs is < 0 or > 30000
             || ConfigSyncMs is < 500 or > 3600000 || HistorySyncMs is < 200 or > 3600000 || RuntimeSyncMs is < 200 or > 3600000
             || HistoryBatchRows is < 100 or > 100000 || RuntimeBatchRows is < 100 or > 100000)
             throw new InvalidOperationException("Ha 时间参数无效：心跳 100～10000 毫秒，租约至少为心跳的 3 倍且不超过 120 秒");
     }
+
+    public static string NormalizeThumbprint(string? value) =>
+        new string((value ?? "").Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
 }
 
 public sealed class HaException(string message, int status = 409) : Exception(message) { public int Status { get; } = status; }

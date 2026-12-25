@@ -115,38 +115,6 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     public static string TokenHash(string token) => GatewayRules.TokenHash(token);
     private static string NewToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    public Task<(IReadOnlyList<GatewayDeadLetterInfo> Items, bool HasMore)> ListDeadLettersAsync(int gatewayId, CancellationToken ct,
-        long? beforeTs = null, long? beforeSequence = null, Guid? beforeStream = null, int? take = null) =>
-        _deadLetters.ListAsync(gatewayId, ct, beforeTs, beforeSequence, beforeStream, take);
-
-    // 排序是失败时间、序号、数据流。同一时间同一序号时，数据流按文本序接在后面，避免翻页时漏掉或重复。
-
-    public Task<GatewayDeadLetterInfo?> GetDeadLetterAsync(int gatewayId, Guid streamId, long sequence, CancellationToken ct) =>
-        _deadLetters.GetAsync(gatewayId, streamId, sequence, ct);
-
-    public async Task DiscardDeadLetterAsync(int gatewayId, Guid streamId, long sequence, int userId, string userName, CancellationToken ct)
-    {
-        await _mutations.WaitAsync(ct);
-        try
-        {
-            await using var runtime = await OpenRuntimeAsync(ct); await using var runtimeTx = await runtime.Database.BeginTransactionAsync(ct);
-            var row = await runtime.GatewayInbox.FirstOrDefaultAsync(x => x.GatewayId == gatewayId && x.StreamId == streamId && x.Sequence == sequence, ct);
-            if (row is null) throw new GatewayRequestException(404, "死信不存在");
-            if (row.DeadLetteredTs is null) throw new GatewayRequestException(409, "该批次不是死信，不能在此删除");
-            runtime.GatewayInbox.Remove(row);
-            // 死信与审计都在运行库：同一个事务提交，不会出现「已删除但审计没写」，
-            // 也不再为此另开配置库写事务（配置库被锁时会让删除已生效却对调用方报错）。
-            runtime.OperationLogs.Add(new OperationLog
-            {
-                UserId = userId, UserName = userName, Ts = Now, Action = $"删除网关 #{gatewayId} 死信：数据流 {streamId:N} 序号 {sequence}",
-                Result = "成功", TargetType = "GatewayInbox", TargetId = $"{streamId:N}/{sequence}",
-                CorrelationId = Scada.Core.Security.CorrelationContext.Current
-            });
-            await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
-        }
-        finally { _mutations.Release(); }
-    }
-
     public IReadOnlyList<CollectorDeviceStatus> GetStatuses()
     {
         var now = Now;

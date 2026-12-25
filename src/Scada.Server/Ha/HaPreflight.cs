@@ -52,7 +52,7 @@ public sealed class HaPreflightService(
         var configPath = Path.GetFullPath(settings.Value.ConfigDbPath);
         var dataDir = Path.GetDirectoryName(configPath)!;
         var keysDir = Path.Combine(dataDir, "keys");
-        var certificate = CheckCertificate(keysDir, options.SharedKey);
+        var certificate = CheckCertificate(keysDir, options.SharedKey, options.SharedKeyPrevious);
         checks.Add(new(KeyRingCertificateCode, "secrets", certificate.Ok, true, certificate.Message));
         checks.Add(CheckSentinel(keysDir));
 
@@ -75,22 +75,19 @@ public sealed class HaPreflightService(
         return new(true, checks.All(x => !x.Blocking || x.Ok), production, ScadaTime.NowMs(), checks);
     }
 
-    private static (bool Ok, string Message) CheckCertificate(string keysDir, string? sharedKey)
+    private static (bool Ok, string Message) CheckCertificate(string keysDir, string? sharedKey, string? sharedKeyPrevious)
     {
         var path = Path.Combine(keysDir, HaDataProtection.CertificateFileName);
         if (!File.Exists(path))
             return (false, $"未找到 Data Protection 密钥证书 {path}；主备启用后首次启动会生成，请确认 keys/ 已从主机同步");
         if (string.IsNullOrEmpty(sharedKey) || sharedKey.Length < 32)
             return (false, "Ha:SharedKey 无效，无法打开 Data Protection 密钥证书");
-        try
-        {
-            using var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, sharedKey, X509KeyStorageFlags.EphemeralKeySet);
-            return (true, $"密钥证书可用（{certificate.Subject}，有效期至 {certificate.NotAfter:yyyy-MM-dd}）");
-        }
-        catch (Exception ex) when (ex is CryptographicException or IOException or ArgumentException)
-        {
-            return (false, $"无法用 Ha:SharedKey 打开密钥证书 {HaDataProtection.CertificateFileName}：{ex.Message}");
-        }
+        if (!HaDataProtection.CanOpenCertificate(keysDir, sharedKey, sharedKeyPrevious))
+            return (false, $"无法用 Ha:SharedKey（或轮换期 SharedKeyPrevious）打开密钥证书 {HaDataProtection.CertificateFileName}");
+        var rotating = !HaDataProtection.CanOpenCertificate(keysDir, sharedKey) && HaDataProtection.CanOpenCertificate(keysDir, sharedKeyPrevious);
+        return (true, rotating
+            ? "密钥证书可由上一把共享密钥打开，将在启动时用当前密钥原子重加密（轮换过渡）"
+            : "密钥证书可用（当前共享密钥可打开）");
     }
 
     private HaPreflightCheck CheckSentinel(string keysDir)

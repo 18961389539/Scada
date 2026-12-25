@@ -18,8 +18,10 @@
 
 ## TLS 与反向代理
 
-默认只监听明文 HTTP（`http://0.0.0.0:5080`）。局域网内可直接嗅探到 8 小时有效期的 JWT，
-生产环境必须二选一：
+默认模板只监听明文 HTTP（`http://127.0.0.1:5080`）。生产环境（非 Development）启动时会校验传输安全：
+未配置 HTTPS、未声明可信反向代理终止 TLS、也未显式打开 `Security:AllowInsecureHttp` 时**拒绝启动**，
+并把缺少 JWT、错误 Cookie 策略等安全配置错误一次性列出。生产环境默认强制 `Jwt:RequireSecureCookies=true`。
+正式部署推荐二选一：
 
 1. **反向代理终结 TLS**：SCADA 放在 Nginx / IIS ARR 之后，保持 `Kestrel:Endpoints:Http` 不变；
 
@@ -27,7 +29,8 @@
    内部限流按「身份 + 终端地址」分区，几十台终端会被合并成一个配额桶；IP 白名单、审计与日志也都会记成代理 IP。
 
    ```json
-   "Scada": { "ReverseProxy": { "Enabled": true, "KnownProxies": ["10.0.0.5"] } }
+   "Scada": { "ReverseProxy": { "Enabled": true, "KnownProxies": ["10.0.0.5"] } },
+   "Security": { "ReverseProxyTerminatesTls": true }
    ```
 
    只信任这里列出的地址（同机代理填 `127.0.0.1`），伪造的 `X-Forwarded-For` 不会改变限流分区。客户端直连（没有代理）时保持 `Enabled: false`；
@@ -46,9 +49,12 @@
 }
 ```
 
-或用环境变量 `ASPNETCORE_Kestrel__Certificates__Default__Path` / `__Password` 指定 PFX。
+证书路径可用环境变量 `Kestrel__Certificates__Default__Path` 指定；口令经 `SCADA_SECRET_KESTREL_CERTIFICATES_DEFAULT_PASSWORD`
+或受限权限的 `secrets/kestrel-certificates-default-password` 提供，不要写进 JSON。
 两种方式下 HTTPS 请求都会带 HSTS 头（`Middleware/SecurityHeaders.cs`）；
-未检测到 https 端点时，非 Development 环境启动会记录一条告警。
+仅内网明确接受明文风险时才设置 `Security:AllowInsecureHttp=true`（启动诊断保留告警），
+并按需显式设置 `Jwt:RequireSecureCookies=false`，否则浏览器不会在 HTTP 下回送 Secure Cookie。
+完整说明见 [security-configuration.md](security-configuration.md)。
 
 ## 配置平面
 
@@ -117,6 +123,15 @@
 |---|---|---|---|
 | `HistoryRoot` | `"data/history"` | ✓ | — |
 | `HistoryRetentionMonths` | `6` | ✓ | 原始月库保留月数。按 UTC 月删除截止月之前的完整月库；运行时小于 1 时按 1 处理。 |
+| `HistoryArchiveEnabled` | `（无）` | ✓ | 历史分层与容量治理：已结束的原始月库在超过 HistoryArchiveAfterDays 天后打成压缩归档包并移出在线库； 归档库默认关闭（保持既有行为），启用后在线库只保留最近可查数据，更早数据按需从归档包只读解压查询。 |
+| `HistoryArchiveRoot` | `""` | — | 空字符串 = {HistoryRoot}/_archive。可指向更便宜的存储卷。 |
+| `HistoryArchiveGranularity` | `HistoryArchiveGranularity.Month` | ✓ | 归档包粒度：Month = 整月一个包；Day = 按月拆成逐日独立包（按 UTC 日切分）。 |
+| `HistoryArchiveAfterDays` | `30` | ✓ | 已结束月库超过该天数后才允许自动归档/移出在线库（当月与最近 N 天永不移动）。 |
+| `HistoryArchiveRetentionMonths` | `（无）` | ✓ | 归档包保留月数；0 = 永久保留（默认）。到期只清理归档包，不影响在线库。 |
+| `HistoryArchiveSizeWarnGb` | `（无）` | ✓ | 归档库占用达到此 GB 时告警；0 关闭。 |
+| `HistoryCleanupBackupEnabled` | `true` | ✓ | 清理前快照备份：删除任何历史数据前先把受影响库文件打包到归档根目录 cleanup-backups 下。 |
+| `HistoryCleanupBackupKeep` | `3` | ✓ | 清理前快照保留份数（至少保留最近 N 份）。 |
+| `HistoryCleanupPreviewValidMinutes` | `15` | ✓ | 保留清理预演有效期（分钟）：超过后必须重新预演才能执行清理。 |
 | `HistorySynchronous` | `HistorySyncMode.Normal` | — | 历史写入的 SQLite synchronous 级别。默认 NORMAL：进程崩溃最多丢最后一个未提交事务， 主机掉电还可能回滚已提交但未 fsync 的事务；需要更强保证时改 Full。 配置库/运行库固定 FULL（见 SqlitePragmaInterceptor），不受此设置影响。 |
 | `Agg5MinRetentionDays` | `365` | ✓ | — |
 | `AggHourRetentionDays` | `（无）` | ✓ | — |
@@ -309,6 +324,6 @@
 
 ## 需要单独展开的段落
 
-- `Scada:Telemetry`（`TelemetryOptions`）：OTLP 端点、服务名、采样比例、EF Core 埋点开关；服务端与网关宿主共用（网关兼容旧 `Telemetry:*` 键）。
+- `Scada:Telemetry`（`TelemetryOptions`）：OTLP 端点、采样比例、EF Core 埋点开关。
 - `Scada:BackupTargets`（数组）：异地备份目标，`Type` 为 `Directory` 或 `S3`。
 - `Scada:Ai`、`Mcp`、`External:*`、`Ha`、`Jwt`：各有独立段落与校验，见 `appsettings.json`。

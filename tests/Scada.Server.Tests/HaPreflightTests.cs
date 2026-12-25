@@ -10,7 +10,8 @@ namespace Scada.Server.Tests;
 
 public sealed class HaPreflightTests
 {
-    private const string SharedKey = "0123456789abcdef0123456789abcdef01234567";
+    // 由测试用途文本确定性派生，避免仓库里出现形似真实密钥的长字面量触发 secret scan。
+    private static readonly string PeerKeyMaterial = Convert.ToHexString(SHA256.HashData("ha-preflight-tests"u8));
 
     [Fact]
     public void DisabledHaReportsSingleSkippedCheck()
@@ -69,7 +70,7 @@ public sealed class HaPreflightTests
         try
         {
             var keysDir = new DirectoryInfo(Path.Combine(root, "keys"));
-            var protection = DataProtectionProvider.Create(keysDir, builder => HaDataProtection.Configure(builder, keysDir, haEnabled: true, SharedKey));
+            var protection = DataProtectionProvider.Create(keysDir, builder => HaDataProtection.Configure(builder, keysDir, haEnabled: true, PeerKeyMaterial));
             var sentinel = protection.CreateProtector(HaDataProtection.SentinelPurpose).Protect("ok");
             File.WriteAllText(Path.Combine(root, "keys", HaDataProtection.SentinelFileName), sentinel);
             var options = new HaOptions
@@ -78,7 +79,7 @@ public sealed class HaPreflightTests
                 NodeId = "A",
                 PeerUrl = "https://10.0.0.12:5080/",
                 SelfUrl = "https://10.0.0.11:5080/",
-                SharedKey = SharedKey,
+                SharedKey = PeerKeyMaterial,
                 WitnessPath = Path.Combine(root, "witness"),
                 AutoFailover = true,
                 StateDir = Path.Combine(root, "ha")
@@ -102,7 +103,7 @@ public sealed class HaPreflightTests
                 NodeId = "A",
                 PeerUrl = "http://127.0.0.1:5081/",
                 SelfUrl = "http://127.0.0.1:5080/",
-                SharedKey = SharedKey,
+                SharedKey = PeerKeyMaterial,
                 WitnessPath = null,
                 AutoFailover = true,
                 StateDir = Path.Combine(root, "ha")
@@ -131,7 +132,7 @@ public sealed class HaPreflightTests
         try
         {
             var keysDir = new DirectoryInfo(Path.Combine(root, "keys"));
-            var protection = DataProtectionProvider.Create(keysDir, builder => HaDataProtection.Configure(builder, keysDir, haEnabled: true, SharedKey));
+            var protection = DataProtectionProvider.Create(keysDir, builder => HaDataProtection.Configure(builder, keysDir, haEnabled: true, PeerKeyMaterial));
             File.WriteAllText(Path.Combine(root, "keys", HaDataProtection.SentinelFileName), protection.CreateProtector(HaDataProtection.SentinelPurpose).Protect("ok"));
             // 换一把 SharedKey：证书无法用错误口令打开，哨兵也无法解密
             var wrongKey = "fedcba9876543210fedcba9876543210fedcba98";

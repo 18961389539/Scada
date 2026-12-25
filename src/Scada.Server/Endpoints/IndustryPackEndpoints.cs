@@ -113,7 +113,7 @@ public static class IndustryPackEndpoints
             report.Errors, ("errors", report.Errors), ("warnings", report.Warnings), ("checks", report.Checks));
 
     private static IResult Problem(ProjectException ex) =>
-        ApiProblem.FromStatus(ex.Status, ex.Message, null, new[] { ex.Message }, ("errors", new[] { ex.Message }));
+        ApiProblem.FromStatus(ex.Status, ex.Message, ex.Status == 400 ? "bad_request" : null, new[] { ex.Message }, ("errors", new[] { ex.Message }));
 
     private static object View(ProjectApplyResult result) => new
     {

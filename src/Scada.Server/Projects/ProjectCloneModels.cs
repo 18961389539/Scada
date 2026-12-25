@@ -127,7 +127,9 @@ public static class ProjectClonePlanner
         foreach (var section in ProjectFormat.Sections)
         {
             var items = payload.Section(section);
-            var sourceItems = sourceTemplate?.Section(section) ?? [];
+            // 只读取源模板，不能调用 Section()：它会把缺失分区补进源模板，污染内置清单并导致后续校验和变化。
+            var sourceItems = sourceTemplate is not null && sourceTemplate.Sections.TryGetValue(section, out var existingSource)
+                ? existingSource : [];
             if (DefaultExcludedSections.TryGetValue(section, out var exclusionReason))
             {
                 if (items.Count == 0) continue;

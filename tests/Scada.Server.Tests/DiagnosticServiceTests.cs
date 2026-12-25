@@ -19,6 +19,15 @@ namespace Scada.Server.Tests;
 
 public sealed class DiagnosticServiceTests
 {
+    [Theory]
+    [InlineData("Jwt:Key=private-jwt-value", "Jwt:Key=***")]
+    [InlineData("SCADA_SECRET_HA_SHARED_KEY: private-ha-value", "SCADA_SECRET_HA_SHARED_KEY: ***")]
+    [InlineData("sharedKey=\"private-shared-key-value\"", "sharedKey=\"***\"")]
+    public void RedactionCoversDeploymentSecretKeys(string input, string expected)
+    {
+        Assert.Equal(expected, DiagnosticService.Redact(input));
+    }
+
     [Fact]
     public async Task BundleCarriesManifestHealthAndDatabaseCheck()
     {

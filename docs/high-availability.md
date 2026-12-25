@@ -1,6 +1,6 @@
 # 主备高可用
 
-本文说明双机部署时密钥、报警、在途控制和历史数据如何对齐。产品默认（Timescale、AD/OIDC、强制 HTTPS、采集冗余等）不在此变更。
+本文说明双机部署时密钥、报警、在途控制和历史数据如何对齐。生产环境主备对等通信强制 HTTPS（本机回环开发实例除外），并校验受保护来源的主备密钥。
 
 ## 密钥环与 PKI
 
@@ -8,7 +8,23 @@
 
 - **单机（未启用 `Ha`）**：Windows 仍可用本机 DPAPI 保护密钥环。
 - **启用 HA 之后**：两台节点必须能打开同一套密钥环。Windows 双机不再使用本机 DPAPI，否则接管后解密设备口令和通知凭据会失败。改为使用 `keys/ha-dataprotection.pfx`（口令来自 `Ha:SharedKey`）保护新密钥，或把密钥目录放在两台都能访问且受 ACL 限制的位置。若目录里仍有本机 DPAPI 加密的旧密钥，启动时会尝试解包为可在两机读取的主密钥 XML，而不是在线改密产品。
-- **日常复制**仍然只快照 `config.db`。密钥环和 OPC PKI 通过已认证的对等通道同步：`GET /api/ha/peer/secrets`，请求头 `X-Scada-Ha-Key`（`Ha:SharedKey`）。该通道只做认证，**不加密 HTTP**；共享密钥一旦泄露，攻击者可以拉取密钥环。生产环境应为对等连接启用 HTTPS，并限制 `keys/` 与 `opc-pki` 的落盘权限。不要在未认证通道上传密钥。不引入外部 KMS。
+- **日常复制**仍然只快照 `config.db`。密钥环和 OPC PKI 通过已认证的对等通道同步：`GET /api/ha/peer/secrets`，请求头 `X-Scada-Ha-Key`。该通道只做认证，**必须运行在 HTTPS 上**；生产环境 `Ha:PeerUrl` 为非回环 HTTP 时启动失败，对等接口本身也拒绝非回环明文请求。`keys/`、`opc-pki` 与主备状态目录按仅服务账号可访问的权限收紧，密钥来源由 Secret Provider 提供。不引入外部 KMS。
+
+### 生产对等 HTTPS 与证书信任
+
+- `Ha:PeerUrl` 使用 `https://`。默认使用操作系统信任链；内部 CA 可配置 `Ha:PeerCaCertificatePath`（PEM 证书或证书包），自签证书可配置 `Ha:PeerCertificateSha256`（64 位 SHA-256 指纹）。两者都不配置时不做任何跳过校验的例外。
+- 指纹固定模式要求证书在有效期内且 SHA-256 完全一致；内部 CA 模式执行自定义根信任链构建并检查证书名称匹配。证书文件缺失、格式错误或指纹格式错误均在启动安全门阻断。
+- 反向代理终结 TLS 时，对等请求仍需经受信代理转发；伪造的 `X-Forwarded-Proto` 不会被信任。
+
+### 主备密钥轮换
+
+`Ha:SharedKey` 同时用于节点请求认证与 `keys/ha-dataprotection.pfx` 的保护口令。轮换按两阶段执行，期间保持可控过渡：
+
+1. 两台节点都配置 `Ha:SharedKeyPrevious=<旧值>`、`Ha:SharedKey=<新值>`（推荐分别写入 `secrets/ha-shared-key-previous` 与 `secrets/ha-shared-key`），重启两台节点。
+2. 启动时旧 PFX 若只能用上一把密钥打开，会用新密钥对同一张证书原子重加密；历史 DataProtection 密钥材料未更换，所以设备凭据、通知凭据仍可解密。对端认证在过渡期接受新旧两把密钥，出站请求只使用新密钥。
+3. 验证状态、复制、手动切换与密钥环自检正常后，从两台节点移除 `Ha:SharedKeyPrevious` 并再次重启。此后仅新密钥可通过对端认证，旧密钥打开 PFX 失败，按设计失效。
+
+过渡期间不得只更新一台节点的当前密钥后直接删除上一把密钥。旧密钥曾进入仓库、日志或诊断输出时必须视为已泄露并完成上述轮换。
 - 进程会用已有密文或哨兵做一次解密自检，失败时写入健康告警 `ha_keyring_unprotect`。完整备份仍会打进 `keys/` 与 `opc-pki`。
 
 ## 报警引擎
@@ -39,7 +55,7 @@
 - `pending` 未决命令：结果未知命令（未核对 / 已核对）与中断顺控、配方、批次、未释放点动。
 - `historyBacklog` 未回放历史：暂存条数/字节/段数、时间窗与历史缺口窗口数。
 
-`GET /api/ha/preflight` 给出生产部署预检（生产环境启动时也评估一次并写日志，只提醒不阻断）：`peer_transport_protection`（`Ha:PeerUrl` 为非回环 HTTP 判阻断）、`shared_key`、`keyring_certificate`（能否用 `Ha:SharedKey` 打开 `keys/ha-dataprotection.pfx`）、`keyring_sentinel`（哨兵是否可解密）、`witness_directory`（开启自动切换但未配置或不可写判阻断）、`state_dir`。所有 `blocking` 项通过才 `ready=true`。
+`GET /api/ha/preflight` 给出生产部署预检：`peer_transport_protection`（`Ha:PeerUrl` 为非回环 HTTP 判阻断）、`shared_key`、`keyring_certificate`（能否用当前或轮换期上一把密钥打开 `keys/ha-dataprotection.pfx`）、`keyring_sentinel`、`witness_directory`、`state_dir`。生产启动安全门会汇总并阻断以下问题：对等明文、普通配置来源的主备密钥、缺少第三方见证的自动切换、过宽的密钥/状态/仲裁目录权限。详见 [high-availability-fencing.md](high-availability-fencing.md)。
 
 每次升主都会在节点私有目录 `StateDir/takeover-log.json` 追加一条接管记录（保留最近 50 条，重启后仍在）：接管原因分类 `reasonKind`（`initial_election`、`restart_recovery`、`handover_timeout`、`primary_shutdown`、`lease_expired`、`manual_switchover`、`manual_promote`、`forced_promote`、`switchover_recovered`）、`reason` 文本、`actor`、最后同步位置（配置/历史/运行库同步时间、落后行数、配置 SHA、各游标 `syncCursors`、接管时运行库变更水位 `runtimeWatermarkAtTakeover`），以及恢复耗时（`recoveryFromTs`/`recoveryMs`，从最近一次看到对端为主机或本机上次降级算起）。可能缺失时间窗口为 `gapFromTs`（接管前最后一次成功同步，历史/运行库取较早者）到 `gapToTs`；新主机升主后首次向运行库写入**业务数据表**（跳过 `OperationLog` 审计写入）时补记 `firstWriteTs`/`firstWriteTable`/`firstWriteWatermark` 并把 `gapToTs` 闭合到该时间，同时写入一条 `first-write` 主备事件。
 

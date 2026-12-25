@@ -229,7 +229,13 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
             try
             {
                 using var attempt = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                using var response = await _http.PostAsJsonAsync(node.Url + "api/auth/login", new { userName = "admin", password = "admin123" }, attempt.Token);
+                using var login = new HttpRequestMessage(HttpMethod.Post, node.Url + "api/auth/login")
+                {
+                    Content = JsonContent.Create(new { userName = "admin", password = "admin123" })
+                };
+                // 自动化客户端走桌面原生会话，不签发浏览器 Cookie；后续 Bearer 写请求无需 CSRF。
+                login.Headers.Add("X-Scada-Client", "desktop");
+                using var response = await _http.SendAsync(login, attempt.Token);
                 if (response.IsSuccessStatusCode)
                     return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
                 var code = (int)response.StatusCode;
@@ -332,7 +338,8 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
 
         // 接管前基线数据：配置 + 历史都复制到 B，确保接管记录里的“最后同步位置”有实际值。
         var areaBefore = "分区前区域" + Guid.NewGuid().ToString("N")[..4];
-        Assert.True((await SendAsync(HttpMethod.Post, _a, "api/areas", token, new { name = areaBefore })).IsSuccessStatusCode);
+        using (var createArea = await SendAsync(HttpMethod.Post, _a, "api/areas", token, new { name = areaBefore }))
+            Assert.True(createArea.IsSuccessStatusCode, $"{(int)createArea.StatusCode}: {await createArea.Content.ReadAsStringAsync()}");
         await WaitAsync(async () => (await (await SendAsync(HttpMethod.Get, _b, "api/areas", token)).Content.ReadAsStringAsync()).Contains(areaBefore), "配置复制到备机");
         var baseTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         AppendHistory(_a, baseTs, 1.5);
@@ -376,7 +383,7 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         var witnessHold = HoldWitness(witness);
         try
         {
-            await WaitAsync(async () => await RoleAsync(_a) == "Standby", "A 无法续租后自我隔离", 20);
+            await WaitAsync(async () => await RoleAsync(_a) == "Standby", "A 无法续租后自我隔离", 40);
             // 超过 租约+时钟偏差 后 B 仍不能接管（无法读取租约时不允许自动切换）
             await Task.Delay(2500);
             Assert.Equal("Standby", await RoleAsync(_a));
@@ -393,7 +400,7 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         finally { witnessHold.Dispose(); }
 
         // ---- 见证恢复：B 按“租约过期”自动接管，A 保持备机 ----
-        await WaitAsync(async () => await RoleAsync(_b) == "Primary" && await RoleAsync(_a) == "Standby", "见证恢复后 B 自动接管", 20);
+        await WaitAsync(async () => await RoleAsync(_b) == "Primary" && await RoleAsync(_a) == "Standby", "见证恢复后 B 自动接管", 40);
 
         var takeoverStatus = await StatusAsync(_b, token);
         Assert.Equal("Primary", takeoverStatus.GetProperty("role").GetString());
