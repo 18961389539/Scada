@@ -185,6 +185,7 @@ function Test-DesktopPackage {
     if ($relative -eq 'release-manifest.json') { continue }
     if ($relative -eq 'release-manifest.sig') { continue }
     if ($relative -eq 'SHA256SUMS.txt') { continue }
+    if ($relative -eq 'checksums.txt') { continue }
     if (-not $listed.Contains($relative)) {
       throw "更新包包含清单外文件 $relative，已拒绝安装并保留当前可启动版本"
     }

@@ -39,7 +39,9 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     private HaNodeState _state = new();
     private volatile bool _primary;
     private long _generation, _promotedTs, _peerSeenTs, _switchovers, _localLeaseDeadline, _configDue, _historyDue, _runtimeDue;
-    private readonly long _startedTick = Environment.TickCount64;
+    private long _startedTick;
+    private readonly Func<long> _clockMs;
+    private readonly Func<long> _monotonicMs;
     private HaPeerStatus? _peer;
     private SystemWarning? _peerClockSkew;
     private HaLease? _lease;
@@ -56,8 +58,10 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     // 最近一次看到对端自报 Primary 的时间 / 本机最近一次从主机降级的时间：接管记录用它们计算恢复耗时。
     private long _peerPrimarySeenTs, _demotedTs;
 
-    public HaCoordinator(IOptions<HaOptions> options, IOptions<ScadaSettings> settings, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HaReplication replication, ILogger<HaCoordinator> logger, LivenessRegistry? liveness = null, HistoryLossLog? historyLoss = null, HistorySpool? spool = null, HaTakeoverJournal? takeoverJournal = null, TakeoverIntegrityService? integrity = null)
+    public HaCoordinator(IOptions<HaOptions> options, IOptions<ScadaSettings> settings, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HaReplication replication, ILogger<HaCoordinator> logger, LivenessRegistry? liveness = null, HistoryLossLog? historyLoss = null, HistorySpool? spool = null, HaTakeoverJournal? takeoverJournal = null, TakeoverIntegrityService? integrity = null, Func<long>? clockMs = null, Func<long>? monotonicMs = null)
     {
+        _clockMs = clockMs ?? ScadaTime.NowMs;
+        _monotonicMs = monotonicMs ?? (() => Environment.TickCount64);
         _liveness = liveness;
         _historyLoss = historyLoss;
         _spool = spool;
@@ -93,7 +97,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
 
     public bool ConsumeFailoverGap(int gatewayId, Guid streamId) => _options.Enabled && _primary && Interlocked.Read(ref _promotedTs) > 0 && _gapStreams.TryAdd((gatewayId, streamId), true);
 
-    public HaPeerStatus Self() => new(_options.NodeId, _primary ? "Primary" : "Standby", _state.Term, _options.SelfUrl, ScadaTime.NowMs());
+    public HaPeerStatus Self() => new(_options.NodeId, _primary ? "Primary" : "Standby", _state.Term, _options.SelfUrl, _clockMs());
 
     public HaStatus Status()
     {
@@ -138,7 +142,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     {
         if (!_options.Enabled)
             return new(true, "standalone", "单机部署：未启用主备", true, 0, _state.Term, null, null);
-        var now = ScadaTime.NowMs();
+        var now = _clockMs();
         if (!_primary)
         {
             var reason = _witness is null
@@ -174,7 +178,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
 
     private HaReplicationLagFacet BuildReplicationLag()
     {
-        var now = ScadaTime.NowMs();
+        var now = _clockMs();
         long? Age(long ts) => ts > 0 ? Math.Max(0, now - ts) : null;
         return new(
             _replication.LastConfigSyncTs,
@@ -200,7 +204,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     {
         if (!_options.Enabled) yield break;
         if (HaPeerTransport.InsecureWarning(_options) is { } insecure) yield return insecure;
-        var now = ScadaTime.NowMs();
+        var now = _clockMs();
         if (_peerClockSkew is { } skew) yield return skew;
         if (_peer is null) yield return new("ha_peer_down", $"主备对端 {_options.PeerUrl} 不可达" + (_primary ? "，当前无热备" : ""));
         if (_witnessError is not null) yield return new("ha_witness_unreachable", $"仲裁不可用：{_witnessError}");
@@ -224,6 +228,9 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!_options.Enabled) return;
+        // 初始选主的等待时间必须从协调循环真正开始运行算起；若从构造函数算起，
+        // 应用启动/迁移较慢的非首选节点会在首个心跳就误判租约等待已满，抢走首选主机的初始选主。
+        _startedTick = _monotonicMs();
         Record("start", $"节点 {_options.NodeId} 启动为备机，等待选主（仲裁：{_witness?.Name ?? "无，仅手动切换"}）");
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_options.HeartbeatMs));
         do
@@ -274,7 +281,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         var peer = await _peerClient!.StatusAsync(ct);
         if (peer is not null)
         {
-            var now = ScadaTime.NowMs();
+            var now = _clockMs();
             _peer = peer;
             _peerSeenTs = now;
             if (peer.Role == "Primary")
@@ -284,7 +291,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             }
             _peerClockSkew = PeerClockSkewWarning(peer, now, _options.ClockSkewMs);
         }
-        else if (ScadaTime.NowMs() - _peerSeenTs > _options.LeaseMs)
+        else if (_clockMs() - _peerSeenTs > _options.LeaseMs)
         {
             _peer = null;
             _peerClockSkew = null;
@@ -312,7 +319,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
 
     private async Task WitnessTickAsync(HaPeerStatus? peer, CancellationToken ct)
     {
-        var now = ScadaTime.NowMs();
+        var now = _clockMs();
         var me = _options.NodeId;
         if (_primary)
         {
@@ -321,13 +328,13 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             {
                 var lease = await _witness!.UpdateAsync(l => l is not null && l.Holder == me && l.Term == term && l.HandoverTo is null ? l with { ExpiresTs = now + _options.LeaseMs } : l, ct);
                 _lease = lease; _witnessError = null;
-                if (lease is not null && lease.Holder == me && lease.Term == term && lease.HandoverTo is null) _localLeaseDeadline = Environment.TickCount64 + _options.LeaseMs - _options.ClockSkewMs;
+                if (lease is not null && lease.Holder == me && lease.Term == term && lease.HandoverTo is null) _localLeaseDeadline = _monotonicMs() + _options.LeaseMs - _options.ClockSkewMs;
                 else await DemoteAsync($"仲裁租约已由 {lease?.Holder ?? "无"}（任期 {lease?.Term}）持有，本机降为备机", null, ct);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 _witnessError = ex.Message;
-                if (Environment.TickCount64 >= _localLeaseDeadline) await DemoteAsync($"无法续租仲裁（{ex.Message}），租约到期，自我隔离为备机", null, ct);
+                if (_monotonicMs() >= _localLeaseDeadline) await DemoteAsync($"无法续租仲裁（{ex.Message}），租约到期，自我隔离为备机", null, ct);
             }
             return;
         }
@@ -340,7 +347,16 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         if (_fencedFromPrimary) return; // 旧主机恢复后保持备机，待新主机确认或人工显式接管
         if (current is null)
         {
-            if (_options.PreferPrimary || Environment.TickCount64 - _startedTick > _options.LeaseMs) takeover = ("初始选主", HaTakeoverKind.InitialElection);
+            if (_options.PreferPrimary || _monotonicMs() - _startedTick > _options.LeaseMs) takeover = ("初始选主", HaTakeoverKind.InitialElection);
+        }
+        else if (current.Holder == me && current.HandoverTo is null && now <= current.ExpiresTs + _options.ClockSkewMs)
+        {
+            // 本机已拿到租约但上次 Promote 在安装运行库变更流/写接管记录时失败（如数据库暂时断开）：
+            // 不能把租约攥在手里永远停在“有租约但非主机”；在租约有效期内继续完成升主，失败仍保持备机不抖动。
+            // 沿用已取得的任期重试，不能在每次失败时递增任期造成仲裁状态抖动。
+            if (peer?.Role != "Primary")
+                await PromoteAsync(current.Term, "接管未完成，本机继续完成升主", null, ct, HaTakeoverKind.RestartRecovery);
+            return;
         }
         else if (current.HandoverTo == me) { if (now > current.ExpiresTs + _options.LeaseMs) takeover = ("交接未完成，按交接目标接管", HaTakeoverKind.HandoverTimeout); }
         else if (current.HandoverTo is not null && now <= current.ExpiresTs + _options.LeaseMs * 2) takeover = null; // 正在交接给对端
@@ -367,13 +383,13 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
 
     private async Task<bool> AcquireAndPromoteAsync(string reason, int? userId, string? actor, CancellationToken ct, HaTakeoverKind kind = HaTakeoverKind.Unknown)
     {
-        var me = _options.NodeId; var now = ScadaTime.NowMs(); var floor = Math.Max(_state.Term, _peer?.Term ?? 0);
+        var me = _options.NodeId; var now = _clockMs(); var floor = Math.Max(_state.Term, _peer?.Term ?? 0);
         var lease = await _witness!.UpdateAsync(l =>
             l is null || l.HandoverTo == me || l.Holder == me && l.HandoverTo is null || now > l.ExpiresTs + _options.ClockSkewMs || l.ExpiresTs == 0
                 ? new HaLease(me, Math.Max(l?.Term ?? 0, floor) + 1, now + _options.LeaseMs) : l, ct);
         _lease = lease;
         if (lease?.Holder != me || lease.HandoverTo is not null) return false;
-        _localLeaseDeadline = Environment.TickCount64 + _options.LeaseMs - _options.ClockSkewMs;
+        _localLeaseDeadline = _monotonicMs() + _options.LeaseMs - _options.ClockSkewMs;
         await PromoteAsync(lease.Term, reason, (userId, actor), ct, kind);
         return true;
     }
@@ -382,7 +398,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     {
         _state.Term = term; await SaveStateAsync();
         _gapStreams.Clear();
-        var promotedAt = ScadaTime.NowMs();
+        var promotedAt = _clockMs();
         Interlocked.Exchange(ref _promotedTs, promotedAt);
         HaHistoryLagMonitor.RecordPromotionGap(_historyLoss, _replication.HistoryRowsBehind, _replication.LastHistorySyncTs, promotedAt, reason);
         if (_replication.RuntimeRowsBehind > 0)
@@ -476,7 +492,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         if (watermark <= pending.RuntimeWatermarkAtTakeover) return;
         var table = _replication.FirstDataWriteTableAfter(pending.RuntimeWatermarkAtTakeover);
         if (table is null) return;
-        var ts = ScadaTime.NowMs();
+        var ts = _clockMs();
         if (!_takeover.RecordFirstWrite(ts, table, watermark)) return;
         Record("first-write", $"接管后首次写入运行库：表 {table}，水位 {watermark}，距接管 {Math.Max(0, ts - pending.Ts)} 毫秒");
     }
@@ -487,7 +503,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         await AuditAsync(actor?.Id, actor?.Name ?? "system", "主备切换：本机降为备机", reason, ct);
         _primary = false;
         _fencedFromPrimary = true;
-        _demotedTs = ScadaTime.NowMs();
+        _demotedTs = _clockMs();
         Interlocked.Increment(ref _generation);
         Record("demote", $"本机降为备机：{reason}", actor?.Name);
         _logger.LogWarning("主备：节点 {Node} 降为备机：{Reason}", _options.NodeId, reason);
@@ -495,7 +511,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
 
     private async Task ReplicateAsync(bool force, CancellationToken ct)
     {
-        var tick = Environment.TickCount64;
+        var tick = _monotonicMs();
         var config = force || tick >= _configDue; var history = force || tick >= _historyDue; var runtime = force || tick >= _runtimeDue;
         if (!config && !history && !runtime) return;
         if (config) _configDue = tick + _options.ConfigSyncMs;
@@ -519,7 +535,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             await AuditAsync(userId, actor, "主备手动切换：发起", $"交给 {peer.NodeId}；原因：{reason}", ct);
             await DemoteAsync($"手动切换给 {peer.NodeId}（{actor}）", (userId, actor), ct);
             if (_witness is not null)
-                _lease = await _witness.UpdateAsync(l => l is not null && l.Holder == _options.NodeId && l.Term == term ? l with { ExpiresTs = ScadaTime.NowMs(), HandoverTo = peer.NodeId } : l, ct);
+                _lease = await _witness.UpdateAsync(l => l is not null && l.Holder == _options.NodeId && l.Term == term ? l with { ExpiresTs = _clockMs(), HandoverTo = peer.NodeId } : l, ct);
             try
             {
                 await _peerClient.PostAsync("handover", new HaHandoverRequest(_options.NodeId, term, actor, reason), 60000, ct);
@@ -528,10 +544,10 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             catch (Exception ex) when (ex is HaException or HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
             {
                 var recovered = _witness is null || (await _witness.UpdateAsync(l => l is not null && l.Holder == _options.NodeId && l.Term == term && l.HandoverTo is not null
-                    ? new HaLease(_options.NodeId, term, ScadaTime.NowMs() + _options.LeaseMs) : l, ct))?.Holder == _options.NodeId;
+                    ? new HaLease(_options.NodeId, term, _clockMs() + _options.LeaseMs) : l, ct))?.Holder == _options.NodeId;
                 if (recovered)
                 {
-                    _localLeaseDeadline = Environment.TickCount64 + _options.LeaseMs - _options.ClockSkewMs;
+                    _localLeaseDeadline = _monotonicMs() + _options.LeaseMs - _options.ClockSkewMs;
                     _fencedFromPrimary = false;
                     await PromoteAsync(term, $"切换失败（{ex.Message}），恢复本机为主机", (userId, actor), ct, HaTakeoverKind.SwitchoverRecovered);
                 }
@@ -607,7 +623,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             if (_witness is not null)
             {
                 var lease = await _witness.ReadAsync(ct);
-                if (lease is not null && lease.Holder != _options.NodeId && lease.ExpiresTs + _options.ClockSkewMs >= ScadaTime.NowMs() && lease.ExpiresTs != 0)
+                if (lease is not null && lease.Holder != _options.NodeId && lease.ExpiresTs + _options.ClockSkewMs >= _clockMs() && lease.ExpiresTs != 0)
                     throw new HaException($"主机 {lease.Holder} 的租约仍有效，不能接管；请检查主机状态或等待租约过期");
                 if (!await AcquireAndPromoteAsync($"人工接管：{reason}", userId, actor, ct, HaTakeoverKind.ManualPromote)) throw new HaException("未能取得仲裁租约");
             }
@@ -629,7 +645,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
             runtime.OperationLogs.Add(new OperationLog
             {
-                UserId = userId, UserName = actor, Ts = ScadaTime.NowMs(), Action = action, Result = result.Length > 500 ? result[..500] : result,
+                UserId = userId, UserName = actor, Ts = _clockMs(), Action = action, Result = result.Length > 500 ? result[..500] : result,
                 TargetType = "HaNode", TargetId = _options.NodeId, Details = JsonSerializer.Serialize(new { node = _options.NodeId, term = _state.Term, peer = _peer?.NodeId })
             });
             await db.SaveChangesAsync(ct);
@@ -640,7 +656,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
 
     private void Record(string kind, string message, string? actor = null)
     {
-        var e = new HaEvent(ScadaTime.NowMs(), kind, message, _state.Term, actor);
+        var e = new HaEvent(_clockMs(), kind, message, _state.Term, actor);
         lock (_events) { _events.AddLast(e); while (_events.Count > 200) _events.RemoveFirst(); }
         try { File.AppendAllText(Path.Combine(_stateDir, "ha-events.ndjson"), JsonSerializer.Serialize(e, HaReplication.Json) + "\n"); }
         catch (IOException ex) { _logger.LogWarning(ex, "写主备事件日志失败"); }
@@ -699,3 +715,4 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
 
     public override void Dispose() { _peerClient?.Dispose(); base.Dispose(); }
 }
+

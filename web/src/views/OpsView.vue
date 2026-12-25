@@ -130,6 +130,35 @@
         <el-button type="primary" :loading="mcRunBusy" :disabled="mcBusy || mcRunBusy" data-test="mc-run" @click="runFullMaintenance()">{{ $t('opsView.maintenanceCenter.runMaintenance') }}</el-button>
       </div>
       <el-alert v-if="mcError" type="error" :closable="false" show-icon :title="mcError" data-test="mc-error" style="margin-bottom: 8px" />
+      <div v-if="historyBackend" class="history-backend-status" data-test="history-backend-status" style="margin-bottom: 12px">
+        <div class="toolbar" style="align-items: center; gap: 8px; margin-bottom: 6px">
+          <strong class="tiny">{{ $t('opsView.historyBackend.title') }}</strong>
+          <el-tag size="small" :type="historyBackend.experimental ? 'warning' : 'success'" data-test="history-backend-level">{{ historyBackend.displayName }}</el-tag>
+          <el-tag v-if="historyBackend.experimental" size="small" type="warning" effect="dark" data-test="history-backend-experimental">{{ $t('opsView.historyBackend.experimentalTag') }}</el-tag>
+          <span class="tiny muted" data-test="history-backend-summary">{{ $t('opsView.historyBackend.summary', [historyBackend.partitionCount, historyBackend.archiveCount]) }}</span>
+          <span class="spacer" />
+          <template v-if="historyBackend.providerId === 'postgresql'">
+            <el-button size="small" :loading="pgBackupBusy" :disabled="pgBackupBusy || pgDrillBusy" data-test="pg-history-backup" @click="createPgHistoryBackup()">{{ $t('opsView.historyBackend.createBackup') }}</el-button>
+            <el-button v-if="historyBackend.backup?.lastBackupFileName" size="small" :loading="pgDrillBusy" :disabled="pgBackupBusy || pgDrillBusy" data-test="pg-history-drill" @click="drillPgHistoryBackup()">{{ $t('opsView.historyBackend.restoreDrill') }}</el-button>
+          </template>
+        </div>
+        <el-alert v-if="historyBackend.experimental" type="warning" :closable="false" show-icon :title="historyBackend.notice" data-test="history-backend-notice" style="margin-bottom: 8px" />
+        <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px">
+          <el-tag v-for="item in historyBackend.capabilityItems" :key="item.key" size="small"
+                  :type="item.supported ? (item.experimental ? 'warning' : 'success') : 'info'"
+                  :title="item.detail" :data-test="`history-cap-${item.key}`">
+            {{ item.name }} · {{ item.supported ? (item.experimental ? $t('opsView.historyBackend.experimentalTag') : $t('opsView.historyBackend.supported')) : $t('opsView.historyBackend.unsupported') }}
+          </el-tag>
+        </div>
+        <el-descriptions v-if="historyBackend.backup" :column="2" size="small" border data-test="history-backend-backup">
+          <el-descriptions-item :label="$t('opsView.historyBackend.lastBackup')">{{ historyBackend.backup.lastSuccessfulBackupAt ? formatTime(Date.parse(historyBackend.backup.lastSuccessfulBackupAt)) : $t('opsView.historyBackend.neverBackedUp') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.historyBackend.backupAge')">{{ historyBackend.backup.lastBackupAgeHours != null ? $t('opsView.historyBackend.hours', [historyBackend.backup.lastBackupAgeHours]) : '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.historyBackend.replication')">{{ historyBackend.replication.role }} · {{ historyBackend.replication.connectedStandbys }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.historyBackend.drill')">{{ historyBackend.backup.lastRestoreDrillAt ? formatTime(Date.parse(historyBackend.backup.lastRestoreDrillAt)) + ' ' + (historyBackend.backup.lastRestoreDrillOk ? '✓' : '✗') : '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert v-for="w in historyBackend.warnings" :key="w" type="warning" :closable="false" show-icon :title="w" data-test="history-backend-warning" style="margin-top: 6px" />
+      </div>
+      <el-alert v-if="historyBackendError" type="warning" :closable="false" show-icon :title="historyBackendError" data-test="history-backend-error" style="margin-bottom: 8px" />
       <template v-if="maintenance">
         <el-alert v-for="alert in maintenance.alerts" :key="alert.code" :type="alert.severity === 'critical' ? 'error' : 'warning'" :closable="false" show-icon :title="alert.message" data-test="mc-alert" style="margin-bottom: 8px" />
         <el-table :data="maintenanceMetricRows" size="small" border data-test="mc-metrics">
@@ -303,7 +332,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { opsApi } from '../api/ops'
 import { healthApi } from '../api'
 import type { Health } from '../types'
-import type { BackupRun, BackupSecurity, BackupSummary, DesktopClient, DesktopClientList, HaPreflightReport, HaStatus, HaTakeoverRecord, HistoryRetentionPreview, MaintenanceCenterOverview } from '../api/ops'
+import type { BackupRun, BackupSecurity, BackupSummary, DesktopClient, DesktopClientList, HaPreflightReport, HaStatus, HaTakeoverRecord, HistoryBackendStatusView, HistoryRetentionPreview, MaintenanceCenterOverview } from '../api/ops'
 import { errorMessage } from '../api/http'
 import { downloadBlob, formatBytes, formatTime } from '../utils'
 import { usePolling } from '../composables/usePolling'
@@ -348,6 +377,10 @@ const hiddenHealthWarningCount = computed(() => Math.max(0, healthWarnings.value
 const maintenance = ref<MaintenanceCenterOverview | null>(null)
 const mcError = ref('')
 const mcBusy = ref(false)
+const historyBackend = ref<HistoryBackendStatusView | null>(null)
+const historyBackendError = ref('')
+const pgBackupBusy = ref(false)
+const pgDrillBusy = ref(false)
 const mcIntegrityBusy = ref(false)
 const mcPreviewBusy = ref(false)
 const mcCleanupBusy = ref(false)
@@ -484,6 +517,43 @@ async function refreshMaintenance(): Promise<void> {
     mcError.value = errorMessage(e, tr('opsView.maintenanceCenter.loadFailed'))
   } finally {
     mcBusy.value = false
+    await refreshHistoryBackend()
+  }
+}
+async function refreshHistoryBackend(): Promise<void> {
+  try {
+    historyBackend.value = await opsApi.historyBackendStatus()
+    historyBackendError.value = ''
+  } catch (e) {
+    historyBackendError.value = errorMessage(e, tr('opsView.historyBackend.loadFailed'))
+  }
+}
+async function createPgHistoryBackup(): Promise<void> {
+  if (pgBackupBusy.value) return
+  pgBackupBusy.value = true
+  try {
+    const result = await opsApi.createPgHistoryBackup()
+    ElMessage.success(tr('opsView.historyBackend.backupCreated', [result.fileName, result.totalRows]))
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('opsView.historyBackend.backupFailed')))
+  } finally {
+    pgBackupBusy.value = false
+    await refreshHistoryBackend()
+  }
+}
+async function drillPgHistoryBackup(): Promise<void> {
+  const fileName = historyBackend.value?.backup?.lastBackupFileName
+  if (!fileName || pgDrillBusy.value) return
+  pgDrillBusy.value = true
+  try {
+    const result = await opsApi.drillPgHistoryBackup(fileName)
+    if (result.ok) ElMessage.success(tr('opsView.historyBackend.drillOk', [result.durationMs]))
+    else ElMessage.warning(tr('opsView.historyBackend.drillFailed', [result.problems.join('；') || String(result.durationMs)]))
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('opsView.historyBackend.drillFailed', [''])))
+  } finally {
+    pgDrillBusy.value = false
+    await refreshHistoryBackend()
   }
 }
 async function runIntegrityCheck(): Promise<void> {

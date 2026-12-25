@@ -79,6 +79,7 @@ internal sealed class DeviceWorker
     private int? _offlineAlarmId;
     private int _reconnectAttempts;
     private long _commFailures;
+    private long _lostPoints;
     private long _journalFailures;
     private bool _journalFaulted;
     private bool _targetBlocked;
@@ -612,25 +613,31 @@ internal sealed class DeviceWorker
         return await completion.Task.WaitAsync(deadline.Token);
     }
 
-    public async Task<CommandExecutionResult> ExecuteWriteAsync(Tag tag, double value, CancellationToken cancellationToken, Guid? commandId = null, bool priority = false)
+    public async Task<CommandExecutionResult> ExecuteWriteAsync(Tag tag, double value, CancellationToken cancellationToken, Guid? commandId = null, bool priority = false,
+        CollectorCommandContext? context = null)
     {
         if (!_tagMap.ContainsKey(tag.Id))
         {
             _diagnostics.CommandNotSent(tag.Id, "测点不属于该设备", commandId: commandId);
-            return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不属于该设备");
+            return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不属于该设备") with { ErrorCode = ControlResultCodes.TagNotFound };
         }
 
+        if (context?.ExpireAt is long expiresAt && expiresAt > 0 && ScadaTime.NowMs() >= expiresAt)
+        {
+            _diagnostics.CommandNotSent(tag.Id, "命令已过期，未下发", expired: true, commandId: commandId);
+            return CommandResults.Of(GatewayCommandOutcome.NotSent, "命令已过期，未下发") with { ErrorCode = ControlResultCodes.CommandExpired };
+        }
         if (!_driver.IsConnected || !_online || Volatile.Read(ref _reconnectRequested) != 0)
         {
             _diagnostics.CommandNotSent(tag.Id, "设备离线或等待重连，无法下发", commandId: commandId);
-            return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线或等待重连，无法下发");
+            return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线或等待重连，无法下发") with { ErrorCode = ControlResultCodes.DeviceOffline };
         }
 
         var tcs = new TaskCompletionSource<CommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Math.Max(_settings.CommandTimeoutMs, 1));
         var command = new WriteCommand(tag, value, tcs, deadline.Token, CommandId: commandId, EnqueuedAt: Stopwatch.GetTimestamp(),
-            ParentContext: CurrentParentContext(), CorrelationId: CurrentCorrelationId());
+            ParentContext: CurrentParentContext(), CorrelationId: CurrentCorrelationId(), Context: context);
         var queue = priority ? _priorityCommands : _commands;
         if (!queue.Writer.TryWrite(command))
         {
@@ -651,25 +658,31 @@ internal sealed class DeviceWorker
         }
     }
 
-    public async Task<CommandExecutionResult> ExecuteWriteTextAsync(Tag tag, string text, CancellationToken cancellationToken, Guid? commandId = null)
+    public async Task<CommandExecutionResult> ExecuteWriteTextAsync(Tag tag, string text, CancellationToken cancellationToken, Guid? commandId = null,
+        CollectorCommandContext? context = null)
     {
         if (!_tagMap.ContainsKey(tag.Id))
         {
             _diagnostics.CommandNotSent(tag.Id, "测点不属于该设备", commandId: commandId);
-            return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不属于该设备");
+            return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不属于该设备") with { ErrorCode = ControlResultCodes.TagNotFound };
         }
 
+        if (context?.ExpireAt is long expiresAt && expiresAt > 0 && ScadaTime.NowMs() >= expiresAt)
+        {
+            _diagnostics.CommandNotSent(tag.Id, "命令已过期，未下发", expired: true, commandId: commandId);
+            return CommandResults.Of(GatewayCommandOutcome.NotSent, "命令已过期，未下发") with { ErrorCode = ControlResultCodes.CommandExpired };
+        }
         if (!_driver.IsConnected || !_online || Volatile.Read(ref _reconnectRequested) != 0)
         {
             _diagnostics.CommandNotSent(tag.Id, "设备离线或等待重连，无法下发", commandId: commandId);
-            return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线或等待重连，无法下发");
+            return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线或等待重连，无法下发") with { ErrorCode = ControlResultCodes.DeviceOffline };
         }
 
         var tcs = new TaskCompletionSource<CommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Math.Max(_settings.CommandTimeoutMs, 1));
         var command = new WriteCommand(tag, 0, tcs, deadline.Token, text, commandId, Stopwatch.GetTimestamp(),
-            ParentContext: CurrentParentContext(), CorrelationId: CurrentCorrelationId());
+            ParentContext: CurrentParentContext(), CorrelationId: CurrentCorrelationId(), Context: context);
         if (!_commands.Writer.TryWrite(command))
         {
             _diagnostics.CommandNotSent(tag.Id, "命令队列已满或采集已停止", commandId: commandId);
@@ -724,17 +737,51 @@ internal sealed class DeviceWorker
         {
             activity?.SetStatus(ActivityStatusCode.Error, "命令已取消，未下发");
             _diagnostics.CommandNotSent(command.Tag.Id, "命令已取消，未下发", expired: true, commandId: command.CommandId);
-            command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "命令已取消，未下发"));
+            command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "命令已取消，未下发")
+                with { ErrorCode = ControlResultCodes.CommandExpired });
+            CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.NotSent));
+            return;
+        }
+        if (command.Context?.ExpireAt is long expiresAt && expiresAt > 0 && ScadaTime.NowMs() >= expiresAt)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, "命令已过期，未下发");
+            _diagnostics.CommandNotSent(command.Tag.Id, "命令已过期，未下发", expired: true, commandId: command.CommandId);
+            command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "命令已过期，未下发")
+                with { ErrorCode = ControlResultCodes.CommandExpired });
+            CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.NotSent));
             return;
         }
         if (!_driver.IsConnected || !_online)
         {
             activity?.SetStatus(ActivityStatusCode.Error, "设备离线，无法下发");
             _diagnostics.CommandNotSent(command.Tag.Id, "设备离线，无法下发", commandId: command.CommandId);
-            command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线，无法下发"));
+            command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线，无法下发")
+                with { ErrorCode = ControlResultCodes.DeviceOffline });
+            CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.NotSent));
             return;
         }
+        if (command.Context?.FinalValidation is { } validate)
+        {
+            ControlGuardDecision decision;
+            try { decision = await validate(cancellationToken); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                decision = ControlGuardDecision.Deny(ControlResultCodes.ValidationUnavailable,
+                    "执行前校验服务不可用，命令未下发：" + ex.Message);
+            }
+            if (!decision.Allowed)
+            {
+                activity?.SetStatus(ActivityStatusCode.Error, decision.Message ?? decision.ResultCode);
+                _diagnostics.CommandNotSent(command.Tag.Id, decision.Message ?? "最终执行校验未通过", commandId: command.CommandId);
+                command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent,
+                    decision.Message ?? "执行前校验未通过") with { ErrorCode = decision.ResultCode });
+                CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.NotSent));
+                return;
+            }
+        }
 
+        var writeStarted = Stopwatch.GetTimestamp();
         try
         {
             if (command.EnqueuedAt > 0)
@@ -749,7 +796,7 @@ internal sealed class DeviceWorker
                 var display = readBackText.Length > 64 ? readBackText[..64] + "…" : readBackText;
                 _diagnostics.CommandCompleted(command.Tag.Id, true, $"写入及回读成功：\"{display}\"", command.CommandId);
                 command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.Confirmed, "写入成功", null, readBackText));
-                CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Confirmed));
+                CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Confirmed), Stopwatch.GetElapsedTime(writeStarted).TotalMilliseconds);
                 _logger.LogInformation(
                     "设备 {Device} 写入字符串测点 {Tag}，回读 {Length} 字符",
                     _device.Name,
@@ -761,7 +808,7 @@ internal sealed class DeviceWorker
                 var engineering = await WriteAndVerifyAsync(command.Tag, command.Value, linked.Token, command.CommandId);
                 _diagnostics.CommandCompleted(command.Tag.Id, true, $"写入及回读成功：{engineering:0.######}", command.CommandId);
                 command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.Confirmed, "写入成功", engineering));
-                CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Confirmed));
+                CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Confirmed), Stopwatch.GetElapsedTime(writeStarted).TotalMilliseconds);
                 _logger.LogInformation(
                     "设备 {Device} 写入测点 {Tag} = {Value}，回读 {ReadBack}",
                     _device.Name,
@@ -776,7 +823,7 @@ internal sealed class DeviceWorker
             activity?.SetStatus(ActivityStatusCode.Error, "命令执行被取消或超时");
             _diagnostics.CommandCompleted(command.Tag.Id, false, "执行结果未知，请检查设备反馈；不会自动重发", command.CommandId);
             command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.Unknown, "执行结果未知，请检查设备反馈；不会自动重发"));
-            CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Unknown));
+            CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Unknown), Stopwatch.GetElapsedTime(writeStarted).TotalMilliseconds);
         }
         catch (Exception ex)
         {
@@ -790,7 +837,7 @@ internal sealed class DeviceWorker
             }
             var outcome = CommandFailure.Read(ex);
             command.Completion.TrySetResult(CommandResults.Of(outcome, ex.Message));
-            CollectorMetrics.Commanded(_device.Protocol, outcome.ToString());
+            CollectorMetrics.Commanded(_device.Protocol, outcome.ToString(), Stopwatch.GetElapsedTime(writeStarted).TotalMilliseconds);
         }
     }
 
@@ -969,9 +1016,15 @@ internal sealed class DeviceWorker
 
     private void RecordFailureSamples(IEnumerable<Tag> tags, double? readDurationMs, string? error)
     {
+        var list = tags as IReadOnlyCollection<Tag> ?? tags.ToArray();
+        if (list.Count > 0)
+        {
+            Interlocked.Add(ref _lostPoints, list.Count);
+            CollectorMetrics.PointsLost(_device.Protocol, list.Count);
+        }
         var recorder = _tagDiagnostics;
         if (recorder is null || !recorder.HasActiveSessions) return;
-        foreach (var tag in tags)
+        foreach (var tag in list)
         {
             if (!recorder.IsRecording(tag.Id)) continue;
             try
@@ -1137,7 +1190,9 @@ internal sealed class DeviceWorker
             stateChange?.Reason,
             stateChange?.OccurredTs,
             stateChange?.RecoveryAction,
-            stateChange?.Operator));
+            stateChange?.Operator,
+            _commands.Reader.Count + _priorityCommands.Reader.Count + _reads.Reader.Count,
+            Volatile.Read(ref _lostPoints)));
     }
 
     public async ValueTask DisposeAsync()
@@ -1162,7 +1217,8 @@ internal sealed class DeviceWorker
     }
 
     private sealed record WriteCommand(Tag Tag, double Value, TaskCompletionSource<CommandExecutionResult> Completion, CancellationToken Token,
-        string? Text = null, Guid? CommandId = null, long EnqueuedAt = 0, ActivityContext? ParentContext = null, string? CorrelationId = null)
+        string? Text = null, Guid? CommandId = null, long EnqueuedAt = 0, ActivityContext? ParentContext = null, string? CorrelationId = null,
+        CollectorCommandContext? Context = null)
     {
         public volatile bool Started;
     }

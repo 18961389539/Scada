@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Data.Auditing;
@@ -36,7 +37,10 @@ public sealed class DiagnosticService(
     AlarmFloodGuard? floodGuard = null,
     HistoryWriterService? historyWriter = null,
     AuditOutboxHealthState? auditOutbox = null,
-    ClockSkewMonitor? clockSkew = null)
+    ClockSkewMonitor? clockSkew = null,
+    IDiagnosticMetricsProvider? metrics = null,
+    IEnumerable<IDiagnosticBundleContributor>? contributors = null,
+    HistoryLossLog? lossLog = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private const long MaxLogBytes = 9L * 1024 * 1024;
@@ -96,6 +100,32 @@ public sealed class DiagnosticService(
             await WriteDatabaseCheckAsync(staging, cancellationToken); entries.Add("db-check.json");
             await WriteNotificationsAsync(staging, cancellationToken); entries.Add("notifications.json");
             await WriteAlarmsAsync(staging, cancellationToken); entries.Add("alarms.json");
+            if (lossLog is not null)
+            {
+                await WriteJsonAsync(staging, "history-gaps.json", new
+                {
+                    generatedAt = DateTimeOffset.UtcNow,
+                    summary = lossLog.Summary(),
+                    gaps = lossLog.DetailedSnapshot()
+                }, cancellationToken);
+                entries.Add("history-gaps.json");
+            }
+            if (metrics is not null)
+            {
+                var prometheus = await metrics.RenderPrometheusAsync(cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(staging, "metrics.prom"), prometheus, cancellationToken);
+                entries.Add("metrics.prom");
+            }
+            foreach (var contributor in (contributors ?? []).GroupBy(x => x.FileName, StringComparer.OrdinalIgnoreCase).Select(g => g.First()))
+            {
+                var name = contributor.FileName;
+                if (string.IsNullOrWhiteSpace(name) || name.Length > 80 || Path.GetFileName(name) != name || name is "." or "..")
+                    continue;
+                var content = await contributor.RenderAsync(cancellationToken);
+                if (content.Length > 8 * 1024 * 1024) content = content[..(8 * 1024 * 1024)];
+                await File.WriteAllTextAsync(Path.Combine(staging, name), Redact(content), cancellationToken);
+                entries.Add(name);
+            }
             var logs = CopyLogs(staging); entries.AddRange(logs);
 
             var fileName = $"diag_{DateTime.UtcNow:yyyyMMdd_HHmmss}.zip";
@@ -551,7 +581,10 @@ public sealed class DiagnosticService(
         foreach (var file in new DirectoryInfo(logRoot).GetFiles("*.txt").OrderByDescending(x => x.LastWriteTimeUtc).Take(MaxLogFiles))
         {
             if (file.Length > budget) break;
-            var text = File.ReadAllText(file.FullName);
+            // 生产/测试运行中的 Serilog 文件可能仍被写句柄占用；诊断导出必须允许共享读写，不能因此整体失败。
+            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var text = reader.ReadToEnd();
             File.WriteAllText(Path.Combine(target, file.Name), Redact(text));
             budget -= file.Length;
             copied.Add($"logs/{file.Name}");

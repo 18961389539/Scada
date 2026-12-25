@@ -328,6 +328,13 @@ public sealed class ControlLifecycleTests
             await using (var db = configFactory.CreateDbContext())
             {
                 await db.Database.MigrateAsync();
+                // 控制执行守卫会在下发前复核操作人仍存在、启用且具备控制权限；
+                // 耐久夹具固定以 #1/op（Operator）发起命令，需在配置库登记同一账户。
+                db.Users.Add(new User
+                {
+                    Id = 1, UserName = Operator.UserName, DisplayName = "耐久控制操作员",
+                    PasswordHash = "endurance-test-only", Role = UserRole.Operator, Enabled = true
+                });
                 for (var d = 1; d <= devices; d++)
                     deviceList.Add(new Device { Name = $"PLC-{d}", Enabled = true, AreaId = Area.DefaultId });
                 db.Devices.AddRange(deviceList);

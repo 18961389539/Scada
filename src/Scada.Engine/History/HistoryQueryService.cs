@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
@@ -48,6 +49,7 @@ public sealed class HistoryQueryService : IDisposable
     private long _rejected;
     private long _timedOut;
     private long _readLimited;
+    private long _completedQueries, _durationSumBits, _maxDurationBits;
 
     public HistoryQueryService(IHistoryStore store, IOptions<ScadaSettings>? settings = null, HistoryLossLog? loss = null,
         IDbContextFactory<ConfigDbContext>? config = null, IDbContextFactory<RuntimeDbContext>? runtime = null)
@@ -68,6 +70,9 @@ public sealed class HistoryQueryService : IDisposable
     public long RejectedQueries => Interlocked.Read(ref _rejected);
     public long TimedOutQueries => Interlocked.Read(ref _timedOut);
     public long ReadLimitedQueries => Interlocked.Read(ref _readLimited);
+    public long CompletedQueries => Interlocked.Read(ref _completedQueries);
+    public double AverageDurationMs => CompletedQueries == 0 ? 0 : BitConverter.Int64BitsToDouble(Interlocked.Read(ref _durationSumBits)) / CompletedQueries;
+    public double MaxDurationMs => BitConverter.Int64BitsToDouble(Interlocked.Read(ref _maxDurationBits));
 
     public Task<HistoryQueryResult> QueryAsync(
         IReadOnlyCollection<int> tagIds,
@@ -75,8 +80,131 @@ public sealed class HistoryQueryService : IDisposable
         long to,
         CancellationToken cancellationToken = default,
         int maxPoints = 0,
-        int pixelWidth = 0)
-        => ExecuteAsync(token => QueryCoreAsync(tagIds, from, to, token, maxPoints, pixelWidth), cancellationToken);
+        int pixelWidth = 0,
+        HistoryResolution? resolution = null)
+        => ExecuteAsync(token => QueryCoreAsync(tagIds, from, to, token, maxPoints, pixelWidth, resolution), cancellationToken);
+
+    /// <summary>
+    /// 默认流式查询接口（P1-6）：返回 <see cref="IAsyncEnumerable{HistorySeries}"/>，
+    /// 按 (TagId,Ts) 顺序边读边按标签分组/按像素宽度或点数预算抽稀，遇到下一个标签立即产出当前序列；
+    /// 复用并发槽、读取点数上限、请求超时与调用方取消令牌，取消/提前释放枚举器会立即取消底层数据库读取。
+    /// resolution 为空时按时间跨度自动选择原始/5 分钟/小时；显式指定时严格按指定聚合级别读取。
+    /// </summary>
+    public IAsyncEnumerable<HistorySeries> StreamSeriesAsync(
+        IReadOnlyCollection<int> tagIds,
+        long from,
+        long to,
+        HistoryResolution? resolution = null,
+        int maxPoints = 0,
+        int pixelWidth = 0,
+        int maxReadPoints = 0,
+        int? timeoutSeconds = null,
+        CancellationToken cancellationToken = default)
+        => StreamSeriesCoreAsync(tagIds, from, to, resolution, maxPoints, pixelWidth, maxReadPoints, timeoutSeconds, cancellationToken);
+
+    private async IAsyncEnumerable<HistorySeries> StreamSeriesCoreAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to,
+        HistoryResolution? resolution, int maxPoints, int pixelWidth, int maxReadPoints, int? timeoutSeconds,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (tagIds.Count == 0 || to < from) yield break;
+        ValidateResolution(resolution);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!await _slots.WaitAsync(0, cancellationToken))
+        {
+            Interlocked.Increment(ref _rejected);
+            throw new HistoryQueryException("history_query_busy", "历史查询繁忙，请稍后重试");
+        }
+        var started = Stopwatch.GetTimestamp();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds ?? _settings.HistoryQueryTimeoutSeconds, 1, 300)));
+        try
+        {
+            var ids = tagIds.Distinct().ToArray();
+            if (ids.Length == 0) yield break;
+            var span = TimeSpan.FromMilliseconds(Math.Max(to - from, 0));
+            var effective = resolution ?? (span <= RawLimit ? HistoryResolution.Raw
+                : span <= FiveMinuteLimit ? HistoryResolution.FiveMinute : HistoryResolution.Hour);
+            var budget = HistoryDownsampler.ResolvePointBudget(ids.Length, maxPoints, pixelWidth);
+            var readLimit = maxReadPoints > 0 ? maxReadPoints : QueryMaxReadPoints;
+            HistoryQueryContext context;
+            {
+                try { context = await LoadContextAsync(ids, from, to, timeout.Token); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+                {
+                    Interlocked.Increment(ref _timedOut);
+                    throw new HistoryQueryException("history_query_timeout", "历史查询超时，请减少测点或调整查询区间");
+                }
+            }
+            var digitalTags = effective == HistoryResolution.Raw && context.Archive is not null
+                ? context.Archive.Values.Where(x => x.DataType == TagDataType.Bool).Select(x => x.TagId).ToHashSet()
+                : null;
+            IAsyncEnumerable<HistoryValue> values;
+            if (effective == HistoryResolution.Raw)
+            {
+                var raw = _store is IHistoryStreamReader reader
+                    ? reader.ReadAsync(ids, from, to, HistoryResolution.Raw, timeout.Token)
+                    : FallbackRawStreamAsync(_store.QueryRawAsync, ids, from, to, timeout.Token);
+                values = ReadLimitedAsync(raw, readLimit, timeout.Token);
+            }
+            else if (_store is IHistoryAggregateStreamReader aggregateReader)
+            {
+                var simulated = new List<AggregatePoint>();
+                var rows = ReadLimitedAggregatesAsync(aggregateReader.ReadAggregatePointsAsync(ids, from, to, effective, timeout.Token),
+                    readLimit, simulated, timeout.Token);
+                values = ToHistoryValuesAsync(rows, timeout.Token);
+            }
+            else
+            {
+                var fallback = effective == HistoryResolution.FiveMinute
+                    ? _store.QueryAggregate5MinAsync(ids, from, to, timeout.Token)
+                    : _store.QueryAggregateHourAsync(ids, from, to, timeout.Token);
+                values = ReadLimitedAsync(FallbackRawStreamAsync((_, _, _, _) => fallback, ids, from, to, timeout.Token), readLimit, timeout.Token);
+            }
+            await using var enumerator = HistoryDownsampler
+                .GroupAndDownsampleAsync(values, ids, from, to, budget, digitalTags, timeout.Token)
+                .GetAsyncEnumerator(timeout.Token);
+            while (true)
+            {
+                bool hasNext;
+                try { hasNext = await enumerator.MoveNextAsync(); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+                {
+                    Interlocked.Increment(ref _timedOut);
+                    throw new HistoryQueryException("history_query_timeout", "历史查询超时，请减少测点或调整查询区间");
+                }
+                if (!hasNext) break;
+                yield return enumerator.Current;
+            }
+        }
+        finally
+        {
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            Interlocked.Increment(ref _completedQueries);
+            AddDouble(ref _durationSumBits, elapsed);
+            MaxDouble(ref _maxDurationBits, elapsed);
+            _slots.Release();
+        }
+    }
+
+    private static void ValidateResolution(HistoryResolution? resolution)
+    {
+        if (resolution is { } value && value is not (HistoryResolution.Raw or HistoryResolution.FiveMinute or HistoryResolution.Hour))
+            throw new HistoryQueryException("history_query_invalid_resolution", "不支持的聚合级别，仅支持 Raw / FiveMinute / Hour");
+    }
+
+    private static async IAsyncEnumerable<HistoryValue> FallbackRawStreamAsync(
+        Func<IReadOnlyCollection<int>, long, long, CancellationToken, Task<IReadOnlyList<HistorySeries>>> load,
+        IReadOnlyCollection<int> tagIds, long from, long to, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var seriesList = await load(tagIds, from, to, cancellationToken);
+        foreach (var series in seriesList.OrderBy(x => x.TagId))
+            foreach (var point in series.Points.OrderBy(x => x.Ts))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return new HistoryValue(series.TagId, point.Ts, point.Value, point.Quality, point.Text, point.Simulated);
+            }
+    }
 
     public Task<IReadOnlyList<HistorySeries>> QueryRawExactAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default)
@@ -105,13 +233,16 @@ public sealed class HistoryQueryService : IDisposable
     }
 
     private async Task<HistoryQueryResult> QueryCoreAsync(
-        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken, int maxPoints, int pixelWidth = 0)
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken, int maxPoints, int pixelWidth = 0,
+        HistoryResolution? requestedResolution = null)
     {
+        ValidateResolution(requestedResolution);
         var span = TimeSpan.FromMilliseconds(Math.Max(to - from, 0));
         // 多分辨率：按时间跨度选择最细且可承受的数据源（≤6h 原始采样、≤7d 5 分钟聚合、更长小时聚合）；
+        // 调用方显式指定 resolution 时优先按指定聚合级别读取（P1-6）。
         // 返回点数由时间跨度和绘图区像素宽度共同决定，单曲线默认不超过 5000 点。
-        var resolution = span <= RawLimit ? HistoryResolution.Raw
-            : span <= FiveMinuteLimit ? HistoryResolution.FiveMinute : HistoryResolution.Hour;
+        var resolution = requestedResolution ?? (span <= RawLimit ? HistoryResolution.Raw
+            : span <= FiveMinuteLimit ? HistoryResolution.FiveMinute : HistoryResolution.Hour);
         var distinctCount = tagIds.Distinct().Count();
         var budget = HistoryDownsampler.ResolvePointBudget(distinctCount, maxPoints, pixelWidth);
         // 原始分辨率下先加载归档语义，数字量按状态变化点抽稀；上下文读取失败时按模拟量处理，不阻断查询。
@@ -237,6 +368,7 @@ public sealed class HistoryQueryService : IDisposable
             Interlocked.Increment(ref _rejected);
             throw new HistoryQueryException("history_query_busy", "历史查询繁忙，请稍后重试");
         }
+        var started = Stopwatch.GetTimestamp();
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -248,7 +380,35 @@ public sealed class HistoryQueryService : IDisposable
                 throw new HistoryQueryException("history_query_timeout", "历史查询超时，请减少测点或调整查询区间");
             }
         }
-        finally { _slots.Release(); }
+        finally
+        {
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            Interlocked.Increment(ref _completedQueries);
+            AddDouble(ref _durationSumBits, elapsed);
+            MaxDouble(ref _maxDurationBits, elapsed);
+            _slots.Release();
+        }
+    }
+
+    private static void AddDouble(ref long bits, double value)
+    {
+        while (true)
+        {
+            var current = Interlocked.Read(ref bits);
+            var next = BitConverter.DoubleToInt64Bits(BitConverter.Int64BitsToDouble(current) + value);
+            if (Interlocked.CompareExchange(ref bits, next, current) == current) return;
+        }
+    }
+
+    private static void MaxDouble(ref long bits, double value)
+    {
+        while (true)
+        {
+            var current = Interlocked.Read(ref bits);
+            if (BitConverter.Int64BitsToDouble(current) >= value) return;
+            var next = BitConverter.DoubleToInt64Bits(value);
+            if (Interlocked.CompareExchange(ref bits, next, current) == current) return;
+        }
     }
 
     private async IAsyncEnumerable<HistoryValue> ReadLimitedAsync(IAsyncEnumerable<HistoryValue> values, int limit,

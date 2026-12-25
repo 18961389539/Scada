@@ -58,6 +58,8 @@ internal static class CollectorErrorClassifier
 
     private static CollectorErrorKind ClassifyOne(Exception exception) => exception switch
     {
+        DriverSdkTimeoutException => CollectorErrorKind.Timeout,
+        DriverSdkException sdk => ClassifySdk(sdk.Code),
         // 设备返回的协议异常码：属于"设备在线但拒绝了这次请求"，与链路故障分开统计。
         Mitsubishi.McEndCodeException or Omron.FinsEndCodeException => CollectorErrorKind.Protocol,
         TimeoutException or OperationCanceledException => CollectorErrorKind.Timeout,
@@ -69,6 +71,21 @@ internal static class CollectorErrorClassifier
         ArgumentException => CollectorErrorKind.Configuration,
         IOException io => ClassifyIo(io.Message),
         _ => CollectorErrorKind.None
+    };
+
+    private static CollectorErrorKind ClassifySdk(string code) => code switch
+    {
+        DriverSdkErrorCodes.ConnectTimeout or DriverSdkErrorCodes.ReadTimeout or DriverSdkErrorCodes.WriteTimeout
+            or DriverSdkErrorCodes.DeviceRestarted => CollectorErrorKind.Timeout,
+        DriverSdkErrorCodes.NotConnected or DriverSdkErrorCodes.ConnectionFailed => CollectorErrorKind.Connection,
+        DriverSdkErrorCodes.AddressInvalid or DriverSdkErrorCodes.DataTypeUnsupported or DriverSdkErrorCodes.ByteOrderInvalid
+            or DriverSdkErrorCodes.CapabilityInvalid or DriverSdkErrorCodes.TimeoutInvalid or DriverSdkErrorCodes.ReconnectInvalid
+            or DriverSdkErrorCodes.ConcurrencyInvalid or DriverSdkErrorCodes.BatchInvalid or DriverSdkErrorCodes.SdkVersionUnsupported
+            or DriverSdkErrorCodes.ProtocolVersionUnsupported or DriverSdkErrorCodes.RuntimeVersionUnsupported
+            or DriverSdkErrorCodes.BatchLimitExceeded or DriverSdkErrorCodes.ConcurrencyLimitExceeded => CollectorErrorKind.Configuration,
+        DriverSdkErrorCodes.QualityInvalid or DriverSdkErrorCodes.ProtocolError or DriverSdkErrorCodes.MalformedResponse
+            or DriverSdkErrorCodes.WriteFailed or DriverSdkErrorCodes.Cancelled => CollectorErrorKind.Protocol,
+        _ => CollectorErrorKind.Unknown,
     };
 
     private static CollectorErrorKind ClassifyIo(string message)

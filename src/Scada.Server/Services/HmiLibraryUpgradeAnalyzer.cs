@@ -445,8 +445,7 @@ public static class HmiLibraryUpgradeAnalyzer
     private static ScreenDocument? TryParseScreen(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
-        try { return JsonSerializer.Deserialize<ScreenDocument>(json, Json); }
-        catch (JsonException) { return null; }
+        return ScreenDocumentCodec.TryParse(json, false, out var document, out _, out _) ? document : null;
     }
 
     private static string Sha256(string text) =>

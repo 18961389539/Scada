@@ -22,6 +22,7 @@ import {
   FullScreen,
   Grid,
   Histogram,
+  InfoFilled,
   Key,
   Link,
   Message,
@@ -142,6 +143,15 @@ export const NAV_ITEMS: NavItemDef[] = [
     icon: Tools,
     group: 'system',
     policy: 'system-admin'
+  },
+  {
+    id: 'about',
+    path: '/about',
+    titleKey: 'navMenu.about',
+    keywordsKey: 'nav.kw.about',
+    icon: InfoFilled,
+    group: 'system',
+    policy: 'any-view'
   }
 ]
 

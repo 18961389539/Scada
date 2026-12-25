@@ -29,7 +29,9 @@ export interface TraceabilityPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -41,9 +43,7 @@ export interface TraceabilityPaths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": components["schemas"]["TraceabilityJobResponse"][];
-                    };
+                    content?: never;
                 };
             };
         };

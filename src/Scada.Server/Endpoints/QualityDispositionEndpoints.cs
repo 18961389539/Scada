@@ -4,6 +4,8 @@ using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Auth;
+using Scada.Server.Quality.Dtos;
+using Scada.Server.Quality.Services;
 
 namespace Scada.Server.Endpoints;
 
@@ -207,7 +209,7 @@ public static class QualityDispositionEndpoints
                 recheckItems.Items, request.Instrument, request.RawReading);
             var items = await BuildItems(db, requestForItems, ct);
             if (items.Error is not null) return EndpointHelpers.BadRequest(items.Error);
-            if (await QualityEndpoints.ValidateStandardItemsAsync(db, recheckStandardId, original.ProductId,
+            if (await QualityInspectionService.ValidateStandardItemsAsync(db, recheckStandardId, original.ProductId,
                     original.ProcessUnitId, request.Result.Value, items.Rows, ct) is { } standardError)
                 return EndpointHelpers.BadRequest(standardError);
             if (items.Rows.Any(x => !x.Passed) && request.Result == QualityResult.Passed)
@@ -249,7 +251,7 @@ public static class QualityDispositionEndpoints
                     AddEvent(runtime, disposition, http.User.GetUserName(), "recheck-fail",
                         QualityDispositionStatus.Rework, QualityDispositionStatus.Pending, "", $"复检记录 #{inspection.Id}");
                 }
-                QualityEndpoints.AddRevision(runtime, inspection.Id, inspection.CreatedBy, "", "create", null, inspection);
+                QualityInspectionService.AddRevision(runtime, inspection.Id, inspection.CreatedBy, "", "create", null, inspection);
                 runtime.OperationLogs.Add(Audit.Change(http, $"复检质量检验：{inspection.Sn}", "QualityInspection",
                     inspection.Id, null, inspection));
                 runtime.OperationLogs.Add(Audit.Change(http, "不合格复检", "QualityDisposition", disposition.Id,
@@ -293,7 +295,7 @@ public static class QualityDispositionEndpoints
 
     private static Task<(List<QualityInspectionItem> Rows, string? Error)> BuildItems(
         ConfigDbContext db, QualityInspectionRequest request, CancellationToken ct) =>
-        QualityEndpoints.BuildItemsAsync(db, request, ct);
+        QualityInspectionService.BuildItemsAsync(db, request, ct);
 
     // 标准换版后复检：前端可能仍提交旧版标准项 ID，按名称映射到新版标准项，保留测量值并重新按新版上下限判定。
     private static async Task<(IReadOnlyList<QualityInspectionItemRequest>? Items, string? Error)> MapRecheckItemsAsync(

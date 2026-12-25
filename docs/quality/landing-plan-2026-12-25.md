@@ -1,6 +1,6 @@
 # Scada 改进实施落地步骤（2026-12-25）
 
-> 基线：`main@631332e`。输入：《Scada 项目改进实施与验收方案》（下称“方案”）与仓库源码/文档实测。
+> 基线：`main@d8379bd`。输入：《Scada 项目改进实施与验收方案》（下称“方案”）与仓库源码/文档实测。
 > 定位：把方案从“问题清单 + 验收标准”转成**可逐批执行、可门禁、可审计证据**的落地合同。本文不声称任何尚未执行项已经完成。
 
 ---
@@ -29,7 +29,7 @@
 | 方案条目 | 实测结论（2026-12-25） | 证据位置 |
 |---|---|---|
 | P0-1 迁移基线不一致 | **属实**：文档称 Config 3 / Runtime 1 / History 1；源码实为 **31 / 29 / 1**（共 61）。但已有 `analyze.py`、`check_compatibility.py`、`compatibility.json` 与 `docs/quality/data-upgrade-drill.md` 的回滚点/清单基础 | `docs/quality/migration-baseline.md:5-9`、`tools/migration-baseline/analyze.py`（实测 31/29/1）、`tools/migration-baseline/compatibility.json:1-13`、`docs/quality/data-upgrade-drill.md:1-60` |
-| P0-1 文档旧 SDK/提交号 | **属实**：`baseline-2026-12.md:4,50` 写 `global.json` 固定 `10.0.401`、`roadmap.md:4` 基线 `a1d8c3c`，均已过期（现为 `10.0.302`、`631332e`） | `global.json:3`、`docs/quality/baseline-2026-12.md:4,50`、`docs/roadmap.md:4` |
+| P0-1 文档旧 SDK/提交号 | **属实**：`baseline-2026-12.md:4,50` 写 `global.json` 固定 `10.0.401`、`roadmap.md:4` 当时基线 `a1d8c3c`，均已过期（现为 `10.0.302`、`d8379bd`） | `global.json:3`、`docs/quality/baseline-2026-12.md:4,50`、`docs/roadmap.md:4` |
 | P0-2 正式长稳未完成 | **属实**：`endurance regression 37/37` 已通过，但固定机小 8h / 中 72h / 大 168h 未执行 | `docs/quality/p0-acceptance-record-2026-12-24.md`（P0-01 行）、`.github/workflows/endurance.yml` |
 | P0-3 Ubuntu Gateway 现场 | **属实**：打包/systemd/安装升级回退/模拟演练已具备，Release 云端 Ubuntu 作业已改接真实 Server，但推送后实机证据未留档 | `tools/deployment/gateway/linux/`、`docs/quality/p0-acceptance-record-2026-12-24.md`（P0-02 行）、`.github/workflows/release.yml` |
 | P0-4 会话进程内存储 | **属实**：三个类均为 `ConcurrentDictionary` 单例，注册于 `ScadaSecurityServices.cs` | `src/Scada.Server/Auth/RefreshTokenStore.cs:31-34`、`Auth/RevokedSessionStore.cs:10`、`Services/SessionRegistry.cs:12`、`Startup/ScadaSecurityServices.cs:78-79,190` |
@@ -218,6 +218,12 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B7｜P1 产品化与现场可运维补齐
 
+> **B7-T5 阶段状态（2026-12-25）**：PostgreSQL 历史后端的月分区/索引、压缩归档（创建/校验/状态/恢复/统一查询）、逻辑备份/校验/恢复到全新库/恢复演练/过期告警、保留门禁与 1000 万行流式内存验收已落地并通过 PostgreSQL 16.9 实库测试，能力声明按实测置位且 UI/文档标注「实验能力」，详见 [P1-5 验收记录](p1-5-postgresql-history-acceptance-2026-12-25.md)。**仍保持 SQLite 默认 + PostgreSQL 实验开关**：应用内复制保持 `false`（主从依赖 PostgreSQL 原生流复制，仅有只读探测）、固定测试机长稳与现场切换演练未执行，B7-T5 不宣告生产准入通过。
+>
+> **P1-6 历史查询流式化阶段状态（2026-12-25）**：`HistoryQueryService.StreamSeriesAsync` 默认 `IAsyncEnumerable` 按标签边读边分组/像素宽度降采样，报表/计算上下文/重放迁至流式优先，兼容 `QueryRawAsync` 增加点数上限/超时，`/api/history` 支持显式聚合级别，PostgreSQL 实库验证流式首条序列提前产出、取消立即取消阻塞查询、单查询单连接与并发槽保护，详见 [P1-6 验收记录](p1-6-history-streaming-query-acceptance-2026-12-25.md)。HMI 大表格虚拟滚动/弱网缓存等其余 B7-T6 项仍由原任务跟踪。
+>
+> **P1-7 SQLite 历史库故障注入阶段状态（2026-12-25）**：新增 `HistoryFaultInjectionTests` 10 个场景覆盖磁盘满、库占用、真实 SQLite 文件损坏、提交后突然终止、spool 截断与 v2 校验和失败、时间回拨、月库切换失败、聚合任务中途退出、备份过程中写入；spool 信封升级 `v=2+sha256`（旧 v1/数组兼容）、校验失败按 `checksum_mismatch` 隔离并量化 `MissingSamples`，`SystemWatch` 新增 `history_disk_full/history_db_corrupt/history_clock_rollback` 告警，写入器使用单调安全时钟，损坏月库失败上下文释放句柄后可移走自动重建补传。10/10 新用例与 99/99 历史定向回归通过，详见 [P1-7 验收记录](p1-7-sqlite-history-fault-injection-acceptance-2026-12-25.md)（耐力项目因另一进程锁定 Server 输出本轮未重跑，记为边界）。
+
 | 任务 | 对应方案 | MVP（先可交付） | 补全与验收 |
 |---|---|---|---|
 | **B7-T1 协议级现场验收** | P1-1 | 补齐 EtherNet/IP 最小 CIP/PCCC 模拟器、Modbus RTU/ASCII 虚拟串口（com0com） | 真实 OPC DA COM Server、OPC UA 服务端重启重连、S7/DNP3/IEC104 断线恢复；每协议覆盖冷启动/连接/读写/超时/断线/质量码/时间戳/大批量点位/现场日志样本，回填 `protocol-acceptance-matrix.md` |
@@ -310,7 +316,7 @@ docs/quality/evidence/<YYYY-MM-DD>-<batch>/
 | D2 | 固定长稳测试机资源与档期 | 决定 B5 能否启动 | B0 期间冻结规格并预留 168h 连续窗口（大型档） |
 | D3 | 干净 Ubuntu 真机与真实中心 | 决定 B6 能否启动 | B0 期间准备裸机/虚机、真实 mTLS 证书与吊销环境 |
 | D4 | 首个正式发布版本号与 N-2/N-1 脱敏库 | 决定 `compatibility.json.formalReleases` 登记 | 发布候选时登记版本、提交号、三库末迁移 ID 与脱敏库 SHA-256 |
-| D5 | PostgreSQL 历史后端是否进入生产可选 | 决定 B7-T5 范围 | 维持 SQLite 默认 + PostgreSQL 试验开关，容量基准完成前不升格 |
+| D5 | PostgreSQL 历史后端是否进入生产可选 | 决定 B7-T5 范围 | 维持 SQLite 默认 + PostgreSQL 实验开关；P1-5 已补齐归档/分区/备份恢复/保留门禁与 1000 万行验证，但应用内复制=false（依赖原生流复制）且固定机长稳/现场切换演练未完成，暂不升格默认生产可选 |
 | D6 | Server 发布与前端构建解耦时点 | 影响 `PublishFrontend` 与 release.yml | 与 B2-T2 同步落地，保留一个发布周期旧开关 |
 
 **主要风险**：① 长稳与 Ubuntu SAT 依赖外部资源，未在 B0 并行准备将直接拖慢关键路径；② B1 会话持久化需与现有主备 HTTPS/复制通道协同，避免双写冲突；③ B4 后台服务分级若没收紧故障边界，会在长稳中放大为级联故障。三项均已纳入对应批次的回滚与门禁设计。

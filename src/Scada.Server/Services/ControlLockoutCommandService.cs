@@ -216,7 +216,8 @@ public sealed class ControlLockoutCommandService
     private static void AuditPlace(RuntimeDbContext runtime, ControlLockout lockout, ControlLockoutActor actor, long ts)
     {
         var target = lockout.DeviceId is int device ? $"设备 #{device}" : $"测点 #{lockout.TagId}";
-        var kindName = lockout.Kind == ControlLockoutKind.NoOperate ? "禁止操作" : "检修中";
+        var kindName = lockout.Kind == ControlLockoutKind.NoOperate ? "禁止操作"
+            : lockout.Kind == ControlLockoutKind.EmergencyStop ? "急停" : "检修中";
         runtime.OperationLogs.Add(new OperationLog
         {
             UserId = actor.UserId,

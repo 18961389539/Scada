@@ -15,7 +15,7 @@
           <SystemHealthPanel v-if="activeTab === 'health'" />
         </el-tab-pane>
       </el-tabs>
-      <p class="app-meta tiny muted" data-test="app-meta">{{ $t('uxImprove.appMeta') }}</p>
+      <router-link class="app-meta tiny muted" to="/about" data-test="app-meta">{{ $t('uxImprove.appMeta') }}</router-link>
     </div>
   </div>
 </template>
@@ -45,5 +45,5 @@ const activeTab = ref(requestedTab === 'health' && canSystem.value ? 'health' : 
 .system-tabs :deep(.el-tabs__content) {
   padding-top: 8px;
 }
-.app-meta { margin: 18px 0 0; text-align: right; letter-spacing: 0.02em; }
+.app-meta { display: block; margin: 18px 0 0; text-align: right; letter-spacing: 0.02em; }
 </style>

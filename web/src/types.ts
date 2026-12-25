@@ -314,6 +314,7 @@ export interface AlarmRule {
 export type AlarmSuppressMode = ApiSchema['AlarmSuppressMode']
 export type AlarmRuleInput = Omit<AlarmRule, 'id' | 'outOfService' | 'outOfServiceReason'>
 export type AlarmState = 'Unack' | 'Acked' | 'RtnUnack' | 'Normal'
+export type AlarmStatus = 'Normal' | 'Active' | 'Acknowledged' | 'Shelved' | 'Suppressed' | 'OutOfService' | 'Returned' | 'Escalated' | 'Closed'
 export type AlarmListState = 'active' | 'unack' | 'rtnUnack' | 'acked' | 'shelved' | 'suppressed'
 
 export interface AlarmPageQuery {
@@ -532,11 +533,27 @@ export interface AlarmEvent {
   endTs: number | null
   ackUser: string | null
   ackTs: number | null
+  /** 首次确认时填写的处理说明（严重报警必填）。 */
+  ackNote?: string | null
   message: string
   messageEn?: string | null
   shelved?: boolean
   suppressed?: boolean
   suppressReason?: string | null
+  /** 抑制来源：Condition / Flood / Manual / Maintenance。 */
+  suppressSource?: string | null
+  suppressedBy?: string | null
+  suppressedTs?: number | null
+  suppressUntilTs?: number | null
+  /** 未确认超时/人工升级标记与次数。 */
+  escalated?: boolean
+  escalatedTs?: number | null
+  escalationCount?: number
+  outOfService?: boolean
+  /** 重复触发合并到同一未关闭记录的次数。 */
+  mergedCount?: number
+  floodAreaId?: number | null
+  correlationId?: string | null
   chattering?: boolean
   firstOut?: boolean
   /** 设备级首出：同设备本次报警片段中最早触发的一条。 */
@@ -544,6 +561,10 @@ export interface AlarmEvent {
   /** 演练或仿真触发的报警，官方 KPI 默认排除，仍可查看。 */
   simulated?: boolean
   state?: AlarmState
+  /** 统一 9 态状态（P1-9）。 */
+  status?: AlarmStatus
+  /** 是否参与声光/外发（未暂挂/未抑制/未停用/未抖动）。 */
+  annunciated?: boolean
 }
 
 export interface TagValue {

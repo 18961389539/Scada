@@ -1,5 +1,6 @@
 using Scada.Core.Models;
 using Scada.Core.Enums;
+using System.Runtime.CompilerServices;
 
 namespace Scada.Engine.History;
 
@@ -63,6 +64,41 @@ public static class HistoryDownsampler
         }
         return (accumulators.OrderBy(x => x.Key).Select(x => new HistorySeries { TagId = x.Key, Points = x.Value.Points() }).ToList(),
             accumulators.Values.Any(x => x.Downsampled));
+    }
+
+    /// <summary>
+    /// 流式按标签分组并按点数预算抽稀：输入必须按 (TagId,Ts) 有序（历史后端流契约），
+    /// 遇到下一个标签时立即产出已完成的 HistorySeries，内存只保留当前标签的桶数组（O(预算)，与标签数无关）。
+    /// </summary>
+    public static async IAsyncEnumerable<HistorySeries> GroupAndDownsampleAsync(
+        IAsyncEnumerable<HistoryValue> values, IReadOnlyCollection<int> tagIds,
+        long from, long to, int maxPoints, IReadOnlySet<int>? digitalTagIds = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var ids = tagIds.Distinct().ToHashSet();
+        if (ids.Count == 0 || to < from) yield break;
+        if (maxPoints / ids.Count < 2) throw new ArgumentOutOfRangeException(nameof(maxPoints));
+        var target = maxPoints / ids.Count;
+        var currentTag = 0;
+        StreamingSeries? current = null;
+        await foreach (var value in values.WithCancellation(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ids.Contains(value.TagId) || value.Ts < from || value.Ts > to) continue;
+            if (current is not null && value.TagId != currentTag)
+            {
+                yield return new HistorySeries { TagId = currentTag, Points = current.Points() };
+                current = null;
+            }
+            if (current is null)
+            {
+                currentTag = value.TagId;
+                current = new StreamingSeries(target, from, to, digitalTagIds?.Contains(value.TagId) == true);
+            }
+            current.Add(new HistoryPoint(value.Ts, value.Value, value.Quality, value.Text, value.Simulated));
+        }
+        if (current is not null) yield return new HistorySeries { TagId = currentTag, Points = current.Points() };
     }
 
     private sealed class StreamingSeries

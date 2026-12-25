@@ -228,7 +228,6 @@ public static class TagImportDiff
 public static class TagRangeImpactAnalyzer
 {
     private const int MaxImpacts = 200;
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static async Task<IReadOnlyList<TagImportRangeImpact>> AnalyzeAsync(
         ConfigDbContext db, IReadOnlyList<(Tag Before, Tag After)> changes, CancellationToken ct)
@@ -369,7 +368,6 @@ public static class TagRangeImpactAnalyzer
 
     private static ScreenDocument? ParseDocument(string json)
     {
-        try { return JsonSerializer.Deserialize<ScreenDocument>(json, Json); }
-        catch (JsonException) { return null; }
+        return ScreenDocumentCodec.TryParse(json, false, out var document, out _, out _) ? document : null;
     }
 }

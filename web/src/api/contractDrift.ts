@@ -19,7 +19,7 @@ import type {
 } from './alarmAnalytics'
 import type {
   GatewayBackfillProgress, GatewayCommandJournalStatus, GatewayFacet, GatewayHostHealth, GatewayImpactDevice, GatewayImpactInfo,
-  GatewayPauseInterval, GatewayQuarantineStatus, GatewayRecoveryReport, GatewayStorageReport, GatewayUploadBudgetStatus,
+  GatewayKeyRotationInfo, GatewayPauseInterval, GatewayQuarantineStatus, GatewayRecoveryReport, GatewayStorageReport, GatewayUploadBudgetStatus,
   GatewayUploadLaneStats
 } from './gateways'
 import type { HandoverChecklist, HandoverChecklistItem, HandoverChecklistSource } from './handover'
@@ -86,6 +86,8 @@ import type { ControlCheck } from './control'
 import type {
   HaControlPermissionFacet, HaEvent, HaHostQualification, HaLease, HaPendingFacet, HaPreflightCheck,
   HaPreflightReport, HaReplicationLagFacet, HaStatus, HaTakeoverRecord, HaUnreplayedHistoryFacet, HaVerifyCommandResponse,
+  HistoryBackendCapabilities, HistoryBackendCapabilityView, HistoryBackendStatusView, PostgresBackupFileView,
+  PostgresBackupResult, PostgresBackupStatusView, PostgresReplicationStatusView, PostgresRestoreDrillResult,
   TakeoverIntegrityDiff, TakeoverIntegrityFact, TakeoverIntegrityGap, TakeoverIntegrityModule, TakeoverIntegrityReport,
   TakeoverIntegrityReview
 } from './ops'
@@ -115,7 +117,7 @@ import type { ReportColumn, ReportDiff, ReportDiffCell, ReportDiffRow, ReportGen
 import type {
   TraceabilityAttemptKind, TraceabilityDiagnosis, TraceabilityDiagnosisFact, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch,
   TraceabilityHistoryBinding, TraceabilityHistoryEvent, TraceabilityHistoryPage, TraceabilityHistoryResponse,
-  TraceabilityPendingScan, TraceabilityRunKind, TraceabilityScannerOptions, TraceabilityStatus,
+  TraceabilityPendingScan, TraceabilityRunKind, TraceabilityScannerOptions,
   TraceabilityProductOverview, TraceabilityBatchView, TraceabilityParameterView, TraceabilityInspectionItemView,
   TraceabilityInspectionView, TraceabilityCurvePoint, TraceabilityCurveView, TraceabilityTestDataView,
   TraceabilityOperatorView, TraceabilityRecipeView, TraceabilityAlarmView, TraceabilityReworkRetestView,
@@ -258,7 +260,6 @@ export type ContractDrift = [
   NoDrift<Drift<ScriptPreviewSample, Schema['ScriptPreviewSample']>>,
   NoDrift<Drift<TraceabilityField, Schema['TraceabilityField']>>,
   NoDrift<Drift<TraceabilityScannerOptions, Schema['TraceabilityScannerOptions']>>,
-  NoDrift<Drift<TraceabilityStatus, Schema['TraceabilityStatus']>>,
   NoDrift<Drift<TraceabilityRunKind, Schema['TraceabilityRunKind']>>,
   NoDrift<Drift<TraceabilityAttemptKind, Schema['TraceabilityAttemptKind']>>,
   NoDrift<Drift<TraceabilityFailureKind, Schema['TraceabilityFailureKind']>>,
@@ -552,4 +553,13 @@ export type ContractDrift = [
   NoDrift<Drift<WaitAttribution, Schema['WaitAttribution']>>,
   NoDrift<Drift<HistoryJobView, Schema['HistoryJobView']>>,
   NoDrift<Drift<HistoryJobSnapshot, Schema['HistoryJobSnapshot']>>,
+  NoDrift<Drift<HistoryBackendCapabilities, Schema['HistoryBackendCapabilities']>>,
+  NoDrift<Drift<HistoryBackendCapabilityView, Schema['HistoryBackendCapabilityView']>>,
+  NoDrift<Drift<HistoryBackendStatusView, Schema['HistoryBackendStatusView']>>,
+  NoDrift<Drift<PostgresBackupFileView, Schema['PostgresBackupFileView']>>,
+  NoDrift<Drift<PostgresBackupResult, Schema['PostgresBackupResult']>>,
+  NoDrift<Drift<PostgresBackupStatusView, Schema['PostgresBackupStatusView']>>,
+  NoDrift<Drift<PostgresReplicationStatusView, Schema['PostgresReplicationStatusView']>>,
+  NoDrift<Drift<PostgresRestoreDrillResult, Schema['PostgresRestoreDrillResult']>>,
+  NoDrift<Drift<GatewayKeyRotationInfo, Schema['GatewayKeyRotationInfo']>>,
 ]

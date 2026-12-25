@@ -89,6 +89,7 @@ public static class AccessEndpoints
             var role = new AccessRole { Name = name, Description = Clean(request.Description), Permissions = permissions };
             db.AccessRoles.Add(role);
             await db.SaveChangesAsync(ct);
+            await AuthorizationModelVersionStore.MarkChangeAsync(db, http.User.GetUserName(), ct: ct);
             return Results.Created($"/api/roles/{role.Id}", RoleSnapshot(role));
         }).MarkConfigurationWrite();
         roles.MapPut("/{id:int}", async (int id, AccessRoleRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider provider, SessionRegistry sessions, CancellationToken ct) =>
@@ -105,6 +106,7 @@ public static class AccessEndpoints
             var affectedUsers = await db.UserRoleAssignments.AsNoTracking().Where(x => x.RoleId == id).Select(x => x.UserId).Distinct().ToListAsync(ct);
             role.Name = name; role.Description = Clean(request.Description); role.Permissions = permissions;
             await db.SaveChangesAsync(ct);
+            await AuthorizationModelVersionStore.MarkChangeAsync(db, http.User.GetUserName(), ct: ct);
             provider.Invalidate();
             // 撤权/降权立即生效：断开受影响用户的旧实时连接，客户端重连时按新权限重新订阅。
             foreach (var userId in affectedUsers) sessions.RevokeUser(userId);
@@ -118,6 +120,7 @@ public static class AccessEndpoints
             if (await db.UserRoleAssignments.AnyAsync(x => x.RoleId == id, ct)) return EndpointHelpers.BadRequest("角色仍分配给用户，请先解除授权");
             db.AccessRoles.Remove(role);
             await db.SaveChangesAsync(ct);
+            await AuthorizationModelVersionStore.MarkChangeAsync(db, http.User.GetUserName(), ct: ct);
             return Results.NoContent();
         }).MarkConfigurationWrite();
 
@@ -159,6 +162,7 @@ public static class AccessEndpoints
                 new { assignments = after.Select(x => $"{x.RoleName}@{x.AreaName ?? "全部区域"}").OrderBy(x => x).ToArray() });
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+            await AuthorizationModelVersionStore.MarkChangeAsync(db, http.User.GetUserName(), ct: ct);
             provider.Invalidate();
             // 授权变更立即生效：断开该用户的旧实时连接，旧页面/旧订阅不会继续收到数据；
             // 页面收到断线回调后重新拉取 /api/auth/me，刷新菜单与按钮权限。

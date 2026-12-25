@@ -26,6 +26,11 @@ public sealed partial class GatewayCenterService
     {
         var id = actor.RequestId ?? Guid.NewGuid();
         var owner = actor.Service ? 0 : actor.UserId;
+        var requestedAt = Now;
+        var idempotencyKey = string.IsNullOrWhiteSpace(actor.IdempotencyKey) ? id.ToString("D") : actor.IdempotencyKey.Trim();
+        var expiresAt = actor.ExpireAt is long requestedExpiry && requestedExpiry > 0
+            ? Math.Min(requestedExpiry, requestedAt + QueueHoldMs())
+            : requestedAt + QueueHoldMs();
         var correlationId = CorrelationContext.Current ?? (actor.RequestId is not null ? id.ToString("D") : CorrelationContext.NewId());
         using var correlationScope = CorrelationContext.With(correlationId);
         using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Gateway, "gateway.command.dispatch", ActivityKind.Internal);
@@ -33,9 +38,13 @@ public sealed partial class GatewayCenterService
         activity?.SetTag("scada.device_id", deviceId);
         activity?.SetTag("scada.tag_id", tagId);
         activity?.SetTag("scada.correlation_id", correlationId);
-        if (id == Guid.Empty || owner is null || !double.IsFinite(value) || text is { Length: 0 or > 4000 })
+        if (id == Guid.Empty || owner is null || !double.IsFinite(value) || text is { Length: 0 or > 4000 }
+            || idempotencyKey.Length > 128)
             return new(false, "命令标识、操作账户或数值无效", Outcome: GatewayCommandOutcome.NotSent,
                 ErrorCode: "gateway.command.invalid_request", CorrelationId: correlationId);
+        if (expiresAt <= requestedAt)
+            return new(false, "命令已过期，未下发", Outcome: GatewayCommandOutcome.NotSent,
+                ErrorCode: ControlResultCodes.CommandExpired, CorrelationId: correlationId);
         await _mutations.WaitAsync(ct);
         try
         {
@@ -59,6 +68,28 @@ public sealed partial class GatewayCenterService
                     }
                     else
                     {
+                        var byKey = await runtime.GatewayCommands.AsNoTracking().SingleOrDefaultAsync(x =>
+                            x.UserId == owner.Value && x.IdempotencyKey == idempotencyKey && x.Id != id, ct);
+                        if (byKey is not null)
+                        {
+                            var same = byKey.DeviceId == deviceId && byKey.TagId == tagId && byKey.Value == value
+                                && byKey.Text == text && (owner != 0 || byKey.UserName == actor.UserName);
+                            await runtimeTx.CommitAsync(ct);
+                            if (!same)
+                                return new(false, "相同幂等键的账户或内容不一致，未再次下发",
+                                    Outcome: GatewayCommandOutcome.NotSent, CommandId: byKey.Id,
+                                    ErrorCode: ControlResultCodes.PayloadConflict, CorrelationId: correlationId);
+                            if (byKey.ResultJson is not null)
+                            {
+                                var stored = JsonSerializer.Deserialize<GatewayCommandResult>(byKey.ResultJson, GatewayProtocol.Json);
+                                return new(stored?.Outcome == GatewayCommandOutcome.Confirmed, stored?.Message ?? "回放首次结果",
+                                    stored?.ReadBack, stored?.Outcome, byKey.Id, stored?.ReadBackText,
+                                    byKey.ErrorCode ?? byKey.ResultCode, byKey.CorrelationId ?? correlationId);
+                            }
+                            return new(false, "相同幂等键的命令正在执行，未重复下发", Outcome: GatewayCommandOutcome.Unknown,
+                                CommandId: byKey.Id, ErrorCode: ControlResultCodes.CommandInProgress,
+                                CorrelationId: byKey.CorrelationId ?? correlationId);
+                        }
                         await using var tx = await db.Database.BeginTransactionAsync(ct);
                         var device = await db.Devices.Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == deviceId, ct);
                         var tag = await db.Tags.SingleOrDefaultAsync(x => x.Id == tagId && x.DeviceId == deviceId, ct);
@@ -69,9 +100,20 @@ public sealed partial class GatewayCenterService
                         var revision = (await BuildConfigurationAsync(db, gatewayId, ct, recordRevision: false)).Revision;
                         var caps = JsonSerializer.Deserialize<string[]>(gateway.CapabilitiesJson, GatewayProtocol.Json) ?? [];
                         var textOk = AcceptsCommand(tag, value, text, caps);
+                        string? expectedState = string.IsNullOrWhiteSpace(actor.ExpectedDeviceState) ? null : actor.ExpectedDeviceState.Trim();
+                        string? interlockSnapshot = actor.InterlockSnapshot;
+                        try
+                        {
+                            var captured = await _controlGuard.CaptureContextAsync(deviceId, tagId, db, runtime, ct);
+                            expectedState ??= captured.DeviceState;
+                            interlockSnapshot ??= captured.InterlockSnapshot;
+                        }
+                        catch { /* 捕获失败不阻断提交；真正的最终执行校验仍会强制检查现场状态 */ }
                         var command = new GatewayControlCommand { Id = id, GatewayId = gatewayId, StreamId = gateway.ActiveStreamId ?? Guid.Empty,
                             SessionId = gateway.SessionId ?? Guid.Empty, DeviceId = deviceId, TagId = tagId, Value = value, Text = text, Revision = revision,
-                            CreatedTs = Now, ExpiresTs = Now + QueueHoldMs(), UserId = owner.Value, UserName = actor.UserName,
+                            CreatedTs = requestedAt, RequestedAt = requestedAt, ExpiresTs = expiresAt,
+                            UserId = owner.Value, UserName = actor.UserName, IdempotencyKey = idempotencyKey,
+                            ExpectedDeviceState = expectedState, InterlockSnapshot = interlockSnapshot,
                             State = GatewayCommandStateMachine.ToStateString(GatewayCommandState.Queued), CorrelationId = correlationId };
                         runtime.GatewayCommands.Add(command);
                         if (!Ready(gateway, device, revision) || !tag.Writable || !textOk)
@@ -155,17 +197,34 @@ public sealed partial class GatewayCenterService
             var tag = await db.Tags.SingleOrDefaultAsync(x => x.Id == command.TagId && x.DeviceId == command.DeviceId, ct);
             var revision = (await BuildConfigurationAsync(db, caller.Id, ct, recordRevision: false)).Revision;
             var caps = JsonSerializer.Deserialize<string[]>(gateway.CapabilitiesJson, GatewayProtocol.Json) ?? [];
-            if (command.ResultJson is not null || command.SessionId != sessionId
-                || device is null || !Ready(gateway, device, revision) || revision != command.Revision || tag?.Writable != true
-                || !AcceptsCommand(tag, command.Value, command.Text, caps)
-                || command.UserId != 0 && !await AccessModelProvider.UserHasAsync(db, command.UserId, Scada.Core.Security.Permission.Control, device.AreaId, ct))
+            var basicAllowed = command.ResultJson is null && command.SessionId == sessionId
+                && device is not null && Ready(gateway, device, revision) && revision == command.Revision
+                && tag?.Writable == true && AcceptsCommand(tag, command.Value, command.Text, caps)
+                && (command.UserId == 0 || await AccessModelProvider.UserHasAsync(db, command.UserId, Scada.Core.Security.Permission.Control, device.AreaId, ct));
+            ControlGuardDecision? guardDecision = null;
+            if (basicAllowed)
+            {
+                var request = new ControlExecutionRequest(
+                    command.Id, string.IsNullOrWhiteSpace(command.IdempotencyKey) ? command.Id.ToString("D") : command.IdempotencyKey,
+                    command.UserId == 0 ? null : command.UserId, command.UserName, command.DeviceId, command.TagId,
+                    command.Value, command.Text, command.RequestedAt > 0 ? command.RequestedAt : command.CreatedTs,
+                    command.ExpiresTs, command.ExpectedDeviceState, command.InterlockSnapshot, Service: command.UserId == 0);
+                guardDecision = await _controlGuard.ValidateForExecutionAsync(request, db, runtime, ct);
+            }
+            if (!basicAllowed || guardDecision is { Allowed: false })
             {
                 if (command.ResultJson is null)
                 {
                     var authorized = state == GatewayCommandState.Authorized;
+                    var outcome = authorized ? GatewayCommandOutcome.Unknown : GatewayCommandOutcome.NotSent;
+                    var message = guardDecision is { Allowed: false }
+                        ? guardDecision.Message ?? "最终执行校验未通过，不再授权执行"
+                        : "命令已失去在线、配置、权限或期限条件，不再授权执行";
+                    var code = guardDecision is { Allowed: false }
+                        ? guardDecision.ResultCode
+                        : authorized ? "gateway.command.execution_unknown" : "gateway.command.not_ready";
                     TryFinish(command, authorized ? GatewayCommandEvent.Expire : GatewayCommandEvent.CompleteNotSent,
-                        new(authorized ? GatewayCommandOutcome.Unknown : GatewayCommandOutcome.NotSent, "命令已失去在线、配置、权限或期限条件，不再授权执行"),
-                        authorized ? "gateway.command.execution_unknown" : "gateway.command.not_ready");
+                        new(outcome, message), code);
                 }
                 await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct); throw new GatewayRequestException(409, "命令不可执行", "command_not_executable");
             }
@@ -177,6 +236,7 @@ public sealed partial class GatewayCenterService
                 var token = NewToken(); command.ExecutionTokenHash = TokenHash(token); command.ProtectedExecutionToken = _credentials.Protect(token);
             }
             command.State = GatewayCommandStateMachine.ToStateString(decision.To);
+            command.ExecutedAt ??= Now;
             command.CorrelationId ??= CorrelationContext.Current;
             if (command.CorrelationId is not null) activity?.SetTag("scada.correlation_id", command.CorrelationId);
             var grant = new GatewayCommandGrant(id, sessionId, revision, _credentials.Unprotect(command.ProtectedExecutionToken!), Now, command.ExpiresTs);

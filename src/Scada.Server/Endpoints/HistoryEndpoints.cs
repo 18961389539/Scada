@@ -61,7 +61,20 @@ public static class HistoryEndpoints
                 return EndpointHelpers.BadRequest("查询跨度不能超过一年");
             }
 
-            var requestedRaw = string.Equals(resolution, nameof(HistoryResolution.Raw), StringComparison.OrdinalIgnoreCase);
+            // P1-6：允许调用方显式指定聚合级别（Raw / FiveMinute / Hour）；未指定时再按跨度自动选择。
+            HistoryResolution? requestedResolution = null;
+            if (!string.IsNullOrWhiteSpace(resolution))
+            {
+                requestedResolution = resolution.Trim().ToLowerInvariant() switch
+                {
+                    "raw" => HistoryResolution.Raw,
+                    "fiveminute" or "5m" or "5min" => HistoryResolution.FiveMinute,
+                    "hour" or "1h" or "60m" => HistoryResolution.Hour,
+                    _ => null
+                };
+                if (requestedResolution is null) return EndpointHelpers.BadRequest("resolution 仅支持 Raw / FiveMinute / Hour");
+            }
+            var requestedRaw = requestedResolution == HistoryResolution.Raw;
             if (requestedRaw)
             {
                 // 长时间窗局部核查：只读取框选区间内的原始记录；跨度限制与自动原始查询一致。
@@ -72,17 +85,17 @@ public static class HistoryEndpoints
             }
 
             // 评审项 09：大范围历史查询自动转后台任务（返回 202 + jobId），避免在请求线程上长时间占用 CPU/内存/数据库。
-            var effectiveResolution = requestedRaw
-                ? HistoryResolution.Raw
-                : toMs - fromMs <= (long)TimeSpan.FromHours(6).TotalMilliseconds ? HistoryResolution.Raw
+            var effectiveResolution = requestedResolution
+                ?? (toMs - fromMs <= (long)TimeSpan.FromHours(6).TotalMilliseconds ? HistoryResolution.Raw
                     : toMs - fromMs <= (long)TimeSpan.FromDays(7).TotalMilliseconds ? HistoryResolution.FiveMinute
-                    : HistoryResolution.Hour;
+                    : HistoryResolution.Hour);
             if (cost.ShouldRunHistoryInBackground(ids.Length, fromMs, toMs, effectiveResolution))
             {
                 var access = await http.GetAccessAsync();
                 var jobPriority = ResolveHistoryJobPriority(priority, access);
                 var enqueued = await historyJobs.EnqueueAsync(
-                    new HistoryJobSpec(ids, fromMs, toMs, requestedRaw ? nameof(HistoryResolution.Raw) : resolution, maxPoints, pixelWidth, exact),
+                    // 仅把调用方显式指定的聚合级别写入作业；自动分辨率保持 null，由作业重算并按预算抽稀（避免把自动 Raw 误当精确无抽稀导出）。
+                    new HistoryJobSpec(ids, fromMs, toMs, requestedResolution?.ToString(), maxPoints, pixelWidth, exact),
                     CostControlIdentity.Resolve(http), http.User.GetUserId(), http.User.GetUserName(), jobPriority, cancellationToken);
                 if (enqueued.Denial is { } denial) return CostControlHttp.Problem(denial, http.Response);
                 var view = enqueued.Job!;
@@ -103,7 +116,7 @@ public static class HistoryEndpoints
 
             // 返回点数由服务端按时间跨度 + 绘图区像素宽度决定（单曲线默认 ≤ 5000 点，显式 maxPoints 按总预算解释）。
             var result = await queryService.QueryAsync(
-                ids, fromMs, toMs, cancellationToken, maxPoints ?? 0, pixelWidth ?? 0);
+                ids, fromMs, toMs, cancellationToken, maxPoints ?? 0, pixelWidth ?? 0, requestedResolution);
             return Results.Ok(new HistoryRangeResponse(result.Resolution.ToString(), result.Downsampled, result.PointLimit, result.Series, result.Gaps ?? [], result.Holds ?? []));
         }).Produces<HistoryRangeResponse>(StatusCodes.Status200OK)
             .Produces<HistoryJobAcceptedResponse>(StatusCodes.Status202Accepted)

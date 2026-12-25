@@ -21,7 +21,6 @@ namespace Scada.Server.Endpoints;
 //   同一修订号只签收一次，重传/恢复不会重复签收。
 public static class KioskPlaylistEndpoints
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const long DutyLifetimeMs = 12 * 3600_000L;
     private const long DutyOnlineWindowMs = 30_000L;
     private const string DutyInvalidMessage = "值守资格已失效，请重新进入值守";
@@ -389,12 +388,8 @@ public static class KioskPlaylistEndpoints
             var tagIds = new List<int>();
             if (!string.IsNullOrWhiteSpace(row.PublishedJson))
             {
-                try
-                {
-                    var document = JsonSerializer.Deserialize<ScreenDocument>(row.PublishedJson, Json);
+                if (ScreenDocumentCodec.TryParse(row.PublishedJson, false, out var document, out _, out _))
                     tagIds = ScreenTagCollector.TagIds(document).Where(t => t > 0).Distinct().Take(500).ToList();
-                }
-                catch (JsonException) { }
             }
             map[row.Id] = new KioskPlaylistScreenView(row.Id, row.PublishedName ?? row.Name, row.PublishedRevision, tagIds);
         }

@@ -215,7 +215,7 @@ public sealed class ObjectTemplateService(IDbContextFactory<ConfigDbContext> fac
     {
         var row = await db.ObjectTemplateVersions.AsNoTracking().FirstOrDefaultAsync(x => x.TemplateId == templateId && x.Version == version, ct)
             ?? throw new TemplateOperationException("模板发布版本不存在", 404);
-        return ObjectTemplateJson.Read<ObjectTemplateDocument>(row.DocumentJson);
+        return ObjectTemplateCodec.Parse(row.DocumentJson);
     }
 
     private static async Task CheckParametersAsync(ConfigDbContext db, Plan plan, CancellationToken ct)

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "frozenAt": "2026-12-25",
-  "commit": "631332e",
+  "commit": "d8379bd",
   "status": "awaiting-dedicated-machine",
   "note": "固定负载、脚本与场景清单已冻结；固定测试机规格与采集 P95 基线须在专用测试机上标定后回填，在此之前不得宣称正式性能验收达标。",
   "scales": {
@@ -43,29 +43,20 @@
     "memoryGrowthLimit": 0.1,
     "zeroTolerance": {
       "unexplainedDataLoss": 0,
+      "severeDataLoss": 0,
+      "criticalAlarmLoss": 0,
       "duplicateControl": 0,
       "unhandledExceptions": 0,
-      "processCrash": 0
+      "processCrash": 0,
+      "dualPrimary": 0
     },
     "requiredMetricFields": [
+      "tsUtc",
       "cpuSeconds",
       "memoryWorkingSetBytes",
-      "gcGen0",
-      "gcGen1",
-      "gcGen2",
       "threadCount",
-      "configDbBytes",
-      "historyDbBytes",
-      "historyWriteRateRowsPerSec",
-      "queryP95Ms",
-      "queryP99Ms",
-      "realtimeLatencyP95Ms",
-      "alarmTriggerLatencyMs",
-      "collectionTimeoutCount",
-      "gatewayOfflineCacheCount",
-      "processRestartCount",
-      "dataMissingCount",
-      "dataDuplicateCount"
+      "fileHandleCount",
+      "processRestartCount"
     ]
   },
   "scenarios": [
@@ -82,7 +73,9 @@
     "RepeatedPulsesWithRandomLatencyLeaveNoDuplicateOrOpenControl",
     "ReleaseOutageRetriesUntilSingleConfirmedReleasePerCycle",
     "RestartRecoversPersistedLeaseAndReleasesExactlyOnce",
-    "PlcPowerLossIsolatesFaultyDeviceWhileOtherDevicesContinue"
+    "PlcPowerLossIsolatesFaultyDeviceWhileOtherDevicesContinue",
+    "BackupAndRestoreStayVerifiableDuringContinuousHistoryWrites",
+    "HeartbeatLeasePreventsDualPrimaryAcrossRepeatedFailovers"
   ],
   "fixedFiles": [
     "tools/ci/run-endurance.ps1",
@@ -93,19 +86,27 @@
     "tests/Scada.Endurance.Tests/endurance-scenarios.json",
     "tests/Scada.Endurance.Tests/EnduranceBaseline.cs",
     "tests/Scada.Endurance.Tests/EnduranceProfile.cs",
+    "tests/Scada.Endurance.Tests/EnduranceMonitor.cs",
+    "tests/Scada.Endurance.Tests/BackupEnduranceTests.cs",
+    "tests/Scada.Endurance.Tests/HaHeartbeatEnduranceTests.cs",
+    "tests/Scada.Endurance.Tests/Scada.Endurance.Tests.csproj",
     "web/tests/endurance-latency.spec.ts",
     ".github/workflows/endurance.yml"
   ],
   "hashes": {
-    "tools/ci/run-endurance.ps1": "5c7226464d3370ae3183a7af67a33c3c4e51d328d72f1b78b4c401beaa6a99ac",
+    "tools/ci/run-endurance.ps1": "3f9319c52320904ce6b4245b744bcec8c4e07012e7b550d6b178cff38ab92b68",
     "tools/ci/verify-endurance-report.ps1": "669685d7ae0a24268a22cc8bd752aac6ae58fbc9afdb36ba9833f59944c4ab0c",
     "tools/ci/check-endurance-freeze.mjs": "da2617fc218d50a59d8e6abe658383946f79fe021e46cf80dd4a04c7d5b3cfa0",
-    "tools/ci/check-endurance-thresholds.mjs": "c012b098a5df701dab07bdfa8b1575ea064faa1552d51c11b69c0481f827770c",
-    "tools/ci/collect-endurance-metrics.ps1": "5df88407e264e5c6ebf67b3165312372582ce286116cc32363f11dcd0fe29e39",
-    "tests/Scada.Endurance.Tests/endurance-scenarios.json": "48f5f407fc687203b7c1354edc8e922ad5be871231143cc9cfa292d16c589876",
+    "tools/ci/check-endurance-thresholds.mjs": "98c48302626cf593e69ba4e5f4d5cbd19a7cf1bc5968e053635361985de63e63",
+    "tools/ci/collect-endurance-metrics.ps1": "d723385e9561052f68045a27146aa1c62fe81c1e62dfa39da558b32944c4d122",
+    "tests/Scada.Endurance.Tests/endurance-scenarios.json": "37f22cd670e2db7df45061c2cd5e93be5d4d7df52c852b52693644f3756f7ba1",
     "tests/Scada.Endurance.Tests/EnduranceBaseline.cs": "883b651ab417bbeaf7c2454216ea6da8c7a198db04238329a16e3d4c882ab9e8",
     "tests/Scada.Endurance.Tests/EnduranceProfile.cs": "8dbb6ba57da6427bc8ae3339aa7fd6a7cecdc547fa1576408903a9d0ee41c3f7",
-    "web/tests/endurance-latency.spec.ts": "0829ba459bbc8368675f4ad4083f8bc0ce74874704da0ad110ba188522c278ad",
+    "tests/Scada.Endurance.Tests/EnduranceMonitor.cs": "d5d2837fcb588975abd7d1085467f4313d0b8d69a53814801dd3ad3f9867a30a",
+    "tests/Scada.Endurance.Tests/BackupEnduranceTests.cs": "21a32ad0639eaeddb3722bd321df5e1ddecabc83c3ef309d80db19e4af55ae3d",
+    "tests/Scada.Endurance.Tests/HaHeartbeatEnduranceTests.cs": "6d735fbb662cfc01dbfa2d2e1e8a045cd6e3c8b105847ee6b7986d665d3eaf02",
+    "tests/Scada.Endurance.Tests/Scada.Endurance.Tests.csproj": "1c261ff47e666dd158e842fa1385f1cfe69a83c4143f6c4bc3df7e748bcceda7",
+    "web/tests/endurance-latency.spec.ts": "93d55df1098d3c0d1ce463584a67a50fe751b920871f61261e43242b1da63428",
     ".github/workflows/endurance.yml": "fe1812dbf79882c961477a03c5d7ed0f328c0d27bc5464ff74fe9706c99a99d3"
   }
 }

@@ -9,6 +9,8 @@ using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Server.Endpoints;
+using Scada.Server.Devices.Dtos;
+using Scada.Server.Devices.Mappers;
 using Scada.Server.Services;
 using static Scada.Server.Mcp.McpActors;
 using static Scada.Server.Mcp.McpText;
@@ -111,7 +113,7 @@ public sealed class McpMasterDataTools(
                 SerialPort = request.SerialPort, BaudRate = baudRate, DataBits = dataBits, Parity = parity,
                 StopBits = stopBits, Cpu = cpu, Rack = rack, Slot = slot, ChannelId = channelId
             };
-            var credentialError = DeviceEndpoints.ApplyOpcSettings(device, request, deviceCredentials);
+            var credentialError = DeviceMapper.ApplyOpcSettings(device, request, deviceCredentials);
             if (credentialError is not null)
                 return new McpDeviceSaved(0, false, credentialError, device.Name, targetArea, enabled, ScadaTime.NowMs());
             // 审计由 AuditInterceptor 自动写，MCP 与 REST 走同一条路径。
@@ -177,7 +179,7 @@ public sealed class McpMasterDataTools(
         updated.Slot = request.Slot;
         // 0 表示解绑通道，null 表示保持不变（与其它可选参数一致）。
         updated.ChannelId = channelId is int requestedChannel ? requestedChannel > 0 ? requestedChannel : null : device.ChannelId;
-        var credentialError = DeviceEndpoints.ApplyOpcSettings(updated, request, deviceCredentials);
+        var credentialError = DeviceMapper.ApplyOpcSettings(updated, request, deviceCredentials);
         if (credentialError is not null)
             return new(deviceId, false, credentialError, device.Name, targetArea, device.Enabled, ScadaTime.NowMs());
         // 先记停用时刻，再把请求值合并回被跟踪实体：ApplyEditableFrom 会覆盖 Enabled。

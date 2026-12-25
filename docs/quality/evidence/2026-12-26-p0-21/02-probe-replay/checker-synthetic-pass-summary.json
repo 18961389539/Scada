@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "generatedAtUtc": "2026-12-25T18:29:07.702Z",
+  "scale": "small",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "durationSeconds": 28840,
+  "standardDurationSeconds": 28800,
+  "passed": false,
+  "scenarioCount": 16,
+  "expectedScenarioCount": 16,
+  "metricsSamples": 49,
+  "metricsSpanSeconds": 28800,
+  "maxMetricsGapSeconds": 600,
+  "baselineFreezeStatus": "awaiting-dedicated-machine",
+  "collectionP95Ms": 10,
+  "collectionP95BaselineMs": null,
+  "acceptance": [
+    {
+      "id": "unexpected-process-exit",
+      "name": "非预期进程退出",
+      "requirement": "0 次",
+      "actual": 0,
+      "passed": true,
+      "evidence": "metrics.jsonl processRestartCount + 场景门「进程崩溃」"
+    },
+    {
+      "id": "unhandled-exception",
+      "name": "未处理异常",
+      "requirement": "0 次",
+      "actual": 0,
+      "passed": true,
+      "evidence": "全部场景 UnhandledExceptions + 场景门「未处理异常」"
+    },
+    {
+      "id": "duplicate-control",
+      "name": "控制命令重复执行",
+      "requirement": "0 次",
+      "actual": 0,
+      "passed": true,
+      "evidence": "控制场景门「非预期重复控制」"
+    },
+    {
+      "id": "severe-data-loss",
+      "name": "严重数据丢失",
+      "requirement": "0 次",
+      "actual": 0,
+      "passed": true,
+      "evidence": "全部场景门「非预期数据丢失」与历史账目守恒"
+    },
+    {
+      "id": "critical-alarm-loss",
+      "name": "关键报警丢失",
+      "requirement": "0 次",
+      "actual": 0,
+      "passed": true,
+      "evidence": "报警场景门/计数「关键报警丢失」"
+    },
+    {
+      "id": "memory-growth",
+      "name": "内存持续增长",
+      "requirement": "无持续单调增长且稳态 ≤10%",
+      "actual": "场景 2.00%，采样 0.00%（单调=false）",
+      "passed": true,
+      "evidence": "连续采集主场景 + metrics.jsonl 分桶单调性"
+    },
+    {
+      "id": "thread-growth",
+      "name": "线程数持续增长",
+      "requirement": "无持续单调增长",
+      "actual": "分桶 20.5 → 20，非递减 45%（单调=false）",
+      "passed": true,
+      "evidence": "连续采集主场景 + metrics.jsonl 分桶单调性"
+    },
+    {
+      "id": "file-handle-growth",
+      "name": "文件句柄持续增长",
+      "requirement": "无持续单调增长",
+      "actual": "分桶 501 → 500，非递减 64%（单调=false）",
+      "passed": true,
+      "evidence": "连续采集主场景 + metrics.jsonl 分桶单调性"
+    },
+    {
+      "id": "history-write-recovery",
+      "name": "历史写入错误",
+      "requirement": "可追踪且可恢复",
+      "actual": "4/4 恢复门通过；备份 1 轮",
+      "passed": true,
+      "evidence": "数据库故障/锁定/磁盘写满/重启恢复/备份场景"
+    },
+    {
+      "id": "dual-primary",
+      "name": "主备双主",
+      "requirement": "0 次",
+      "actual": 0,
+      "passed": true,
+      "evidence": "主备心跳场景门「主备双主」+「主备心跳」"
+    }
+  ],
+  "errors": [
+    "固定机基线状态为 awaiting-dedicated-machine（须完成专用机标定并冻结后才能通过正式验收）",
+    "small 档采集 P95 基线尚未标定，先在固定机完成标定并回填 baseline-freeze.json"
+  ]
+}

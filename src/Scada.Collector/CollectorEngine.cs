@@ -296,7 +296,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         CollectorCommandContext context,
         CancellationToken cancellationToken = default)
     {
-        var result = await WriteCoreAsync(deviceId, tag, value, context.RequestId, cancellationToken, context.Priority);
+        var result = await WriteCoreAsync(deviceId, tag, value, context.RequestId, cancellationToken, context.Priority, context);
         // 原命令编号一路带到采集任务与只读复核事件；调用方已给出的编号不再改写。
         return context.RequestId is { } id && result.CommandId is null ? result with { CommandId = id } : result;
     }
@@ -307,7 +307,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         double value,
         Guid? commandId,
         CancellationToken cancellationToken,
-        bool priority = false)
+        bool priority = false,
+        CollectorCommandContext? context = null)
     {
         if (tag.Kind != TagKind.Physical || tag.DeviceId != deviceId) return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不是该设备的物理测点");
         if (!_role.IsActive) return CommandResults.Of(GatewayCommandOutcome.NotSent, _role.StandbyMessage);
@@ -321,7 +322,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备不存在或未启用");
         }
 
-        return await worker.ExecuteWriteAsync(tag, value, cancellationToken, commandId, priority);
+        return await worker.ExecuteWriteAsync(tag, value, cancellationToken, commandId, priority, context);
     }
 
     public Task<CommandExecutionResult> WriteTextAsync(
@@ -338,7 +339,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         CollectorCommandContext context,
         CancellationToken cancellationToken = default)
     {
-        var result = await WriteTextCoreAsync(deviceId, tag, text, context.RequestId, cancellationToken);
+        var result = await WriteTextCoreAsync(deviceId, tag, text, context.RequestId, cancellationToken, context);
         return context.RequestId is { } id && result.CommandId is null ? result with { CommandId = id } : result;
     }
 
@@ -347,7 +348,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         Tag tag,
         string text,
         Guid? commandId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CollectorCommandContext? context = null)
     {
         if (tag.Kind != TagKind.Physical || tag.DeviceId != deviceId) return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不是该设备的物理测点");
         if (tag.DataType != TagDataType.String) return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不是字符串类型");
@@ -362,7 +364,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备不存在或未启用");
         }
 
-        return await worker.ExecuteWriteTextAsync(tag, text, cancellationToken, commandId);
+        return await worker.ExecuteWriteTextAsync(tag, text, cancellationToken, commandId, context);
     }
 
     // 旧工作实例退出前保持写入保护：停机宽限期内（_stopping）与宽限超时后被放弃但仍在运行的旧任务（_retiredTasks）都算。

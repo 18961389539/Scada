@@ -1,11 +1,20 @@
 using Microsoft.AspNetCore.Http.Timeouts;
 using Scada.Core.Options;
 using Scada.Server.Ai;
+using Scada.Server.Assets;
 using Scada.Server.Auth;
+using Scada.Server.Control;
 using Scada.Server.Desktop;
+using Scada.Server.Devices;
 using Scada.Server.External.Rest;
 using Scada.Server.Health;
+using Scada.Server.Infrastructure.Query;
 using Scada.Server.Licensing;
+using Scada.Server.Oee;
+using Scada.Server.Quality;
+using Scada.Server.Recipes;
+using Scada.Server.Screens;
+using Scada.Server.Traceability;
 
 namespace Scada.Server.Endpoints;
 
@@ -30,6 +39,7 @@ public static class EndpointRegistration
         root.MapQualityEndpoints();
         root.MapGatewayEndpoints();
         root.MapGatewayCertificateEndpoints();
+        root.MapGatewayGovernanceEndpoints();
         root.MapCollectorDiagnosticEndpoints();
         root.MapDeviceStateEndpoints();
         root.MapStateMachineEndpoints();
@@ -102,15 +112,21 @@ public static class EndpointRegistration
         root.MapProjectGenerationEndpoints();
         if (externalApiEnabled)
         {
-            root.MapOpenApi("/openapi/v1.json").AllowAnonymous();
-            // AI 只读契约单独一份文档，方便直接把工具定义喂给模型。
-            root.MapOpenApi("/openapi/ai.json").AllowAnonymous();
+            // 以 {documentName} 路由参数选择文档：v1（全量）、ai（只读工具）与 external-v1（仅 /api/v1）。
+            root.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
+        }
+        else
+        {
+            // 关闭外部 REST 时不暴露文档地址；显式 404，避免落入认证回退返回 401。
+            root.Map("/openapi/external-v1.json", () => Results.NotFound()).AllowAnonymous();
         }
 
         root.MapHealthEndpoints(settings);
         root.MapConsistencyEndpoints();
         root.MapSystemHealthOverviewEndpoints();
+        root.MapSystemEndpoints();
         root.MapMetricsEndpoints();
+        root.MapExportEndpoints();
         root.MapMaintenanceEndpoints();
         Ha.HaEndpoints.MapHaEndpoints(root);
         // WebSocket 长连接：不能被默认读超时切断，否则实时推送每 30 秒断一次再重连。

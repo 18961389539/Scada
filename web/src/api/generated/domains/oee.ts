@@ -56,6 +56,7 @@ export interface OeePaths {
                     from?: number | string;
                     to?: number | string;
                     lineId?: number | string;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -116,6 +117,7 @@ export interface OeePaths {
                     from?: number | string;
                     to?: number | string;
                     lineId?: number | string;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -195,6 +197,7 @@ export interface OeePaths {
                     confirmed?: boolean;
                     ongoing?: boolean;
                     unassigned?: boolean;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -477,7 +480,9 @@ export interface OeePaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1343,7 +1348,9 @@ export interface OeePaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1455,7 +1462,9 @@ export interface OeePaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1691,7 +1700,9 @@ export interface OeePaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;

@@ -69,6 +69,7 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 - `node tools/ci/check-test-projects.mjs`：测试项目清单与解决方案一致
 - `node tools/ci/check-dotnet-version.mjs`：README / CI 声明的 .NET SDK 版本与 `global.json` 一致
 - `node tools/ci/check-architecture.mjs`：项目引用白名单 + Core/Data/Engine 不使用本地时间
+- `bash tools/check-baseline.sh` / `pwsh ./tools/check-baseline.ps1`：统一构建信息与文档基线提交扫描，过期提交直接失败
 - `node tools/security/scan-secrets.mjs`：仓库、日志与诊断包密钥扫描（配套 `node --test tools/security/scan-secrets.test.mjs`）
 - `node tools/ci/...` 与 `tools/config-doc/generate.py --check`、`tools/migration-baseline/analyze.py`、依赖漏洞门禁等
 
@@ -76,10 +77,11 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 
 ## Release 工作流
 
-`.github/workflows/release.yml` 在推送 `v*` 标签或手动触发时统一构建、验签与发布 Server（Windows/Linux）、Gateway（Windows）、Desktop、行业模板包与 BackupTool，并自动生成 CycloneDX SBOM、依赖清单、SHA-256、版本说明、数据库迁移说明和回滚说明，最后上传到 GitHub Release。
+`.github/workflows/release.yml` 在推送 `v*` 标签或手动触发时统一构建、验签与发布 Server（Windows/Linux）、Gateway（Windows/Linux）、Desktop、行业模板包与 BackupTool，并自动生成统一构建信息、SPDX/CycloneDX SBOM、依赖清单、校验和、版本说明、数据库迁移报告与回滚说明，最后上传到 GitHub Release。
 
 - 发布前需在仓库 Secrets 配置 `SCADA_RELEASE_PRIVATE_KEY`（RSA PEM 私钥）；对应公钥 `release-public.pem` 随 Release 发布，现场验签与安装器强制验签都以它为准。
-- 每个 ZIP 内含 `release-manifest.json`（版本号、构建提交号、依赖清单、逐文件 SHA-256）、`release-manifest.sig`、`SHA256SUMS.txt`、`dependencies.json` 与 `sbom.cdx.json`。
+- 每个 ZIP 固定包含 `build-info.json`、`release-notes.md`、`checksums.txt`、`sbom.spdx.json`、`migration-report.json`，并保留 `release-manifest.json`（版本号、构建提交号、依赖清单、逐文件 SHA-256）、`release-manifest.sig`、`SHA256SUMS.txt`、`dependencies.json` 与 `sbom.cdx.json`。
+- 现场可访问匿名 `GET /api/system/build-info`，或打开前端“关于”页，核对版本、提交号、构建时间与 Config / Runtime / History 三库 schema 版本；详见 `docs/quality/build-info.md`。
 - 安装/升级时 `-RequireSignature`（Windows）或 `SCADA_REQUIRE_SIGNATURE=1`（Linux）会在改动目录或服务前验签；签名或哈希不符直接拒绝安装，升级健康检查失败自动回滚并恢复配置库快照。
 - 离线验签：`node tools/release/verify-release-package.mjs <包>.zip --public-key release-public.pem --product <产品> --version <版本>`；Linux 包亦可用包内 `bash verify-release.sh <解压目录> --require-signature --public-key release-public.pem`。
 
@@ -101,16 +103,26 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 | [docs/roadmap.md](docs/roadmap.md) | 裁剪后的演进路线图（里程碑、任务包、工作量） |
 | [docs/configuration.md](docs/configuration.md) | 配置项参考（由 `ScadaSettings.cs` 生成） |
 | [docs/security-configuration.md](docs/security-configuration.md) | 生产安全启动门、Secret Provider、密钥迁移与脱敏诊断 |
+| [docs/external-rest-api.md](docs/external-rest-api.md) | 外部 REST API v1（版本、OpenAPI、游标、幂等、Webhook、异步导出、限速头、追踪、密钥轮换）与 MCP/REST 安全回归矩阵 |
+| [docs/backup-recovery.md](docs/backup-recovery.md) | 完整备份包结构、版本/迁移兼容策略、12 步恢复闭环、自动健康检查与失败回滚 |
 | [docs/configuration-planes.md](docs/configuration-planes.md) | 部署平面 / 厂级组态 / 运行时三层配置 |
 | [docs/high-availability.md](docs/high-availability.md) | 主备高可用：密钥、报警、在途控制与历史对齐 |
 | [docs/high-availability-fencing.md](docs/high-availability-fencing.md) | 主备仲裁与外部 fencing 评估、自动切换前置约束 |
 | [docs/linux-gateway-deployment.md](docs/linux-gateway-deployment.md) | Linux x64 Gateway 发布、systemd 安装、升级回滚与 ARM64 评估 |
+| [docs/gateway-governance.md](docs/gateway-governance.md) | 网关九态生命周期、版本/数据版本协商、缓存补传、证书告警、配置审计、远程升级/回退与诊断 |
+| [docs/quality/observability.md](docs/quality/observability.md) | OpenTelemetry Trace/指标矩阵、可控阈值告警与现场诊断包导出 |
 | [docs/history-capacity.md](docs/history-capacity.md) | 历史库容量规划与保留策略 |
-| [docs/history-backends.md](docs/history-backends.md) | 历史后端能力声明、PostgreSQL 原型与迁移工具 |
+| [docs/history-backends.md](docs/history-backends.md) | 历史后端能力声明（SQLite 默认 / PostgreSQL 可选实验后端）与迁移工具 |
+| [docs/postgresql-history-operations.md](docs/postgresql-history-operations.md) | PostgreSQL 历史后端分区、归档、备份/恢复演练、主从方案与保留门禁运维手册 |
 | [docs/quality/history-backend-benchmark-2026-12-25.md](docs/quality/history-backend-benchmark-2026-12-25.md) | SQLite / PostgreSQL 历史后端容量与性能微基准 |
+| [docs/quality/p1-5-postgresql-history-acceptance-2026-12-25.md](docs/quality/p1-5-postgresql-history-acceptance-2026-12-25.md) | P1-5 PostgreSQL 生产级定位实施与验收记录（含 1000 万行实库证据） |
+| [docs/quality/p1-6-history-streaming-query-acceptance-2026-12-25.md](docs/quality/p1-6-history-streaming-query-acceptance-2026-12-25.md) | P1-6 历史查询流式化改造（QueryRawAsync、IAsyncEnumerable 默认、取消/上限/并发/显式分辨率/像素降采样）验收记录 |
 | [docs/production-loss-cost.md](docs/production-loss-cost.md) | 生产损失金额自动分析：成本口径、收益对比、维修恢复与月度改善报告 |
 | [docs/cost-control.md](docs/cost-control.md) | AI / 脚本 / 历史查询 / 报表导出的成本限制：并发、优先级、预算、配额、后台作业与错误码 |
+| [docs/api-errors.md](docs/api-errors.md) | 统一 API 错误体、稳定错误码目录、traceId 关联与设备超时/业务拒绝排障 |
+| [docs/protocols/driver-plugin-sdk.md](docs/protocols/driver-plugin-sdk.md) | 第三方驱动插件 SDK v1：插件接口、版本/签名/SHA256、超时/重连/并发/批量、字节序/质量码映射与统一一致性测试 |
 | [docs/quality/migration-baseline.md](docs/quality/migration-baseline.md) | 迁移链基线与 squash 操作说明 |
+| [docs/quality/build-info.md](docs/quality/build-info.md) | 统一构建信息、发布包元数据与现场版本/数据库 schema 核对 |
 | [docs/quality/operator-diagnostics.md](docs/quality/operator-diagnostics.md) | 运维诊断手册 |
 | [docs/quality/deterministic-simulation-replay.md](docs/quality/deterministic-simulation-replay.md) | 固定种子仿真、现场录制脱敏、离线重放与报警/计算对比 |
 | [docs/quality/desktop-self-healing.md](docs/quality/desktop-self-healing.md) | 桌面 WebView2/本地服务监督、配置恢复、签名升级与启动诊断页 |
@@ -123,4 +135,4 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 - `Scada.Core` 不引用任何项目与 NuGet 包；依赖方向与时间规则由 `tools/ci/check-architecture.mjs` 在 CI 中校验。
 - 内部时间统一为 UTC Unix 毫秒（`ScadaTime.NowMs()`），本地时间只用于展示与日志。
 - 配置分三层：部署平面（站点文件/环境变量/命令行）、厂级运营组态（配置库）、运行时（运行库/历史库），详见 `docs/configuration-planes.md`。
-- 内部 API 以请求/响应头 `X-Scada-Api-Version` 声明版本（当前为 `1`），错误统一为 ProblemDetails 结构并保留 `message` / `issues` 兼容字段；外部集成 API 使用路径 `/api/v1`。
+- 内部 API 以请求/响应头 `X-Scada-Api-Version` 声明版本（当前为 `1`），错误统一为 ProblemDetails 结构，带稳定 `code`/`category`/`retryable`/`traceId`/`details` 并保留 `message` / `issues` 兼容字段；错误码目录与排障流程见 [docs/api-errors.md](docs/api-errors.md)。外部集成 API 使用路径 `/api/v1`。

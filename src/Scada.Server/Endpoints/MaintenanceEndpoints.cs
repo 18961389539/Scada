@@ -121,6 +121,69 @@ public static class MaintenanceEndpoints
             }
             return restored.Ok ? Results.Ok(restored) : ApiProblem.Conflict(string.Join("；", restored.Problems), code: "archive_restore_failed");
         }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
+
+        // P1-5 历史后端能力与定位：UI 与交付人员据此看到 SQLite 默认 / PostgreSQL 实验能力矩阵，不靠文档猜测。
+        maintenance.MapGet("/history/backend", async (IHistoryBackend history, IHistoryArchive archive, CancellationToken cancellationToken) =>
+            Results.Ok(await HistoryBackendStatusFactory.DescribeAsync(history, archive, cancellationToken)))
+            .Produces<HistoryBackendStatusView>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .MarkReadOnlyQuery()
+            .WithSummary("Describe the active history backend, capability matrix, partitions, archives and backup freshness");
+
+        // PostgreSQL 历史逻辑备份：立即备份 / 状态 / 校验 / 恢复到全新临时库的恢复演练。
+        maintenance.MapGet("/history/backups", async (IHistoryBackend history, CancellationToken cancellationToken) =>
+        {
+            if (history is not PostgresHistoryBackend pg) return EndpointHelpers.BadRequest("当前历史后端不是 PostgreSQL；SQLite 请使用 /api/maintenance/backups 整库备份");
+            return Results.Ok(await pg.Backups.GetStatusAsync(ct: cancellationToken));
+        }).Produces<PostgresBackupStatusView>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .MarkReadOnlyQuery()
+            .WithSummary("Get PostgreSQL history backup freshness, files and expiry warnings");
+
+        maintenance.MapPost("/history/backups", async (IHistoryBackend history, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            if (history is not PostgresHistoryBackend pg) return EndpointHelpers.BadRequest("当前历史后端不是 PostgreSQL；SQLite 请使用 /api/maintenance/backups 整库备份");
+            var result = await pg.Backups.CreateBackupAsync(ct: cancellationToken);
+            await LogAsync(factory, runtimeFactory, http, "PostgreSQL 历史库备份", result.FileName,
+                $"{result.TotalRows} 行，{result.Bytes} 字节，SHA-256 {result.Sha256}", "Maintenance");
+            return Results.Ok(result);
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy))
+            .Produces<PostgresBackupResult>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .MarkConfigurationWrite()
+            .WithSummary("Create a verified logical backup of the PostgreSQL history backend");
+
+        maintenance.MapPost("/history/backups/{fileName}/verify", async (string fileName, IHistoryBackend history, CancellationToken cancellationToken) =>
+        {
+            if (history is not PostgresHistoryBackend pg) return EndpointHelpers.BadRequest("当前历史后端不是 PostgreSQL");
+            try
+            {
+                return Results.Ok(await pg.Backups.VerifyBackupAsync(fileName, updateState: true, cancellationToken));
+            }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy))
+            .Produces<PostgresBackupVerification>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .MarkReadOnlyQuery()
+            .WithSummary("Verify a PostgreSQL history backup file (file SHA-256, table payload hashes and row counts)");
+
+        maintenance.MapPost("/history/backups/{fileName}/restore-drill", async (string fileName, IHistoryBackend history, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            if (history is not PostgresHistoryBackend pg) return EndpointHelpers.BadRequest("当前历史后端不是 PostgreSQL");
+            try
+            {
+                var result = await pg.Backups.RunRestoreDrillAsync(fileName, cancellationToken);
+                await LogAsync(factory, runtimeFactory, http, "PostgreSQL 历史库恢复演练", fileName,
+                    result.Ok ? $"恢复到临时库 {result.TemporaryDatabase} 并复核行数/校验和通过（{result.DurationMs} ms）" : "失败：" + string.Join("；", result.Problems), "Maintenance");
+                return Results.Ok(result);
+            }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy))
+            .Produces<PostgresRestoreDrillResult>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .MarkConfigurationWrite()
+            .WithSummary("Run a PostgreSQL history backup restore drill into a temporary fresh database and verify counts/checksums");
+
         maintenance.MapPost("/integrity-check", async (MaintenanceCenterService center, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
         {
             try
@@ -229,6 +292,28 @@ public static class MaintenanceEndpoints
                 return ApiProblem.NotFound(ex.Message);
             }
         }).MarkReadOnlyQuery();
+
+        // P1-16 恢复预演：读取 manifest → 版本/数据库兼容 → 完整性 → 文件映射/迁移/健康检查计划。
+        // 只读预演，不在运行中覆盖现网库；真正切换由离线 BackupTool restore --replace 或停机窗口执行。
+        group.MapPost("/{fileName}/restore-plan", async (string fileName, BackupService backups, CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                return Results.Ok(await backups.PlanRestoreAsync(fileName, targetRoot: null, cancellationToken));
+            }
+            catch (ArgumentException ex)
+            {
+                return EndpointHelpers.BadRequest(ex.Message);
+            }
+            catch (FileNotFoundException ex)
+            {
+                return ApiProblem.NotFound(ex.Message);
+            }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy))
+            .Produces<BackupRestorePreview>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound)
+            .MarkReadOnlyQuery()
+            .WithSummary("Preview a full backup restore plan (version/database compatibility, integrity, mappings, migrations and health checks)");
 
         group.MapGet("/{fileName}", (string fileName, BackupService backups) =>
         {

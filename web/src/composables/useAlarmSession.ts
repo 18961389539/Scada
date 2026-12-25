@@ -150,7 +150,7 @@ export function useAlarmSession() {
     window.addEventListener('pointerdown', unlockAudio, true)
     window.addEventListener('keydown', unlockAudio, true)
     disposeAlarmHandler = onHubEvent<{ action: string; alarm: AlarmEvent }>('alarm', (payload) => {
-      if (payload.action === 'raise') notifyRaise(payload.alarm)
+      if (payload.action === 'raise' || payload.action === 'system') notifyRaise(payload.alarm)
       handleAlarmPush(payload)
       sound.schedule()
     })

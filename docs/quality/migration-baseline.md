@@ -3,12 +3,12 @@
 > 状态：**2026-12-13 完成过基线重置**，此后在基线之上持续新增功能迁移；当前迁移链以 `tools/migration-baseline/manifest.json` 为单一事实源（有序迁移 ID、文件 SHA-256、ModelSnapshot SHA-256）。
 > 适用：`src/Scada.Data/Migrations/Config`、`Migrations/Runtime`、`Migrations/History`。
 
-## 1. 当前迁移链（2026-12-25，main@631332e）
+## 1. 当前迁移链（2026-12-25，main@d8379bd）
 
 | 库 | 条数 | 首 / 末迁移 | 空库业务表数 |
 |---|---:|---|---:|
-| Config | 31 | `20261213121031_InitialCreate` → `20261224090910_AddProjectPublishState` | 60（基线空库） |
-| Runtime | 31 | `20261213121035_InitialRuntime` → `20261225145004_AddConsistencyChecks` | 40（基线空库） |
+| Config | 34 | `20261213121031_InitialCreate` → `20261225160550_AddUserMfaAndPasswordHistory` | 62（基线空库 + 新增版本表与通知表） |
+| Runtime | 34 | `20261213121035_InitialRuntime` → `20261225175516_AddControlCommandFinalValidation` | 41（基线空库 + 控制命令统一模型表） |
 | History | 1 | `20261213121037_InitialHistory` | 4（另有 2 个触发器） |
 
 > 2026-12-13 重置后新增的迁移以 `manifest.json` 为准；本文条数表由 `python tools/migration-baseline/manifest.py --check` 自动核对，新增迁移时必须同步更新该表并执行 `manifest.py --update`。
@@ -33,7 +33,7 @@
 
 1. **列默认值**：旧链通过 `AddColumn(..., defaultValue: ...)` 给 66 个列留下数据库默认值，重新 scaffold 的基线会丢失这些默认值。已按旧全链 SQL 在三个基线迁移中补齐：Config 55 列、Runtime 6 列、History 5 列；并用 SQLite `PRAGMA table_info` 对比确认缺失数为 0。
 2. **History 触发器**：旧链包含 `HistoryValue_QueueAggregation`（原始值写入后排队 5 分钟聚合）与 `Agg5Min_QueueAggregation`（5 分钟聚合写入后排队小时聚合）。两个触发器已写入 History 基线；`HistoryDbFactory.AlignHourWindows` 仍会在运行时按 `ShiftTimeZone` 重建小时触发器。
-3. Config / Runtime 的旧链没有自定义触发器或视图，无需补齐。
+3. Config / Runtime 的旧链没有自定义触发器或视图，无需补齐；`20261225154806_AddAuthorizationModelVersion` 起在 Config 库新增 21 个 `AuthVersion_*` 触发器，用于在权限/用户/角色/区域/设备/测点/测点依赖写入的同一事务内递增单行 `AuthorizationModelVersion.Version`（见 P0-4 授权模型改造）。
 
 ## 4. 测试同步
 

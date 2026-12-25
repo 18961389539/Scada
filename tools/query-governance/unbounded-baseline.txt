@@ -1,0 +1,353 @@
+1|: await db.AlarmRules.AsNoTracking().Where(r => ids.Contains(r.TagId)).ToListAsync(ct);
+1|: await db.RecipeVersions.AsNoTracking().Where(v => recipeIds.Contains(v.RecipeId)).ToListAsync(ct);
+1|: await db.RecipeVersions.AsNoTracking().Where(x => ids.Contains(x.RecipeId)).ToListAsync(ct);
+1|: await exportDb.Devices.AsNoTracking().Where(d => usedDeviceIds.Contains(d.Id)).ToListAsync(token);
+3|.OrderBy(item => item.CreatedTs).ThenBy(item => item.Id).ToListAsync(ct);
+1|.OrderBy(item => item.Id).ToListAsync(ct);
+1|.OrderBy(item => item.RequestedTs).ThenBy(item => item.Id).ToListAsync(ct);
+1|.OrderBy(item => item.StartedTs).ThenBy(item => item.Id).ToListAsync(ct);
+1|.OrderBy(x => x.CheckKind).ToListAsync(cancellationToken);
+1|.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(ct);
+3|.OrderBy(x => x.Id).ToListAsync(cancellationToken);
+1|.OrderBy(x => x.NextDueTs ?? long.MaxValue).ToListAsync(ct);
+1|.OrderBy(x => x.OpenedTs).ThenBy(x => x.Id).ToListAsync(ct);
+2|.OrderBy(x => x.Seq).ToListAsync(ct);
+6|.OrderBy(x => x.StartTs).ThenBy(x => x.Id).ToListAsync(ct);
+1|.OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(ct);
+1|.OrderBy(x => x.UntilTs).ThenBy(x => x.Id).ToListAsync(ct);
+1|.OrderBy(x => x.Version).ToListAsync(cancellationToken);
+3|.OrderByDescending(g => g.Total).ToListAsync(ct);
+1|.OrderByDescending(x => x.Ts).ToListAsync(ct);
+1|.Select(d => new { d.Id, d.Name }).ToListAsync(ct);
+1|.Select(device => device.Id).ToListAsync(cancellationToken);
+1|.Select(g => new { Result = g.Key, Count = g.Count() }).ToListAsync(ct);
+1|.Select(g => new { State = g.Key, Count = g.Count() }).ToListAsync(ct).ConfigureAwait(false);
+1|.Select(r => new CommissioningAlarmRuleInfo(r.Id, r.TagId, r.Level.ToString(), r.Message, r.Enabled, null)).ToListAsync(ct);
+1|.Select(row => new { row.Name, row.ScannerOptionsJson }).ToListAsync(ct);
+1|.Select(t => new { t.Id, t.Name, t.DeviceId }).ToListAsync(ct);
+1|.Select(v => new { v.ScreenId, v.Revision, v.PublishedBy, v.PublishedTs }).ToListAsync(ct);
+1|.Select(x => new { DeviceId = x.DeviceId!.Value, x.Model, x.Category }).ToListAsync(ct);
+1|.Select(x => new { x.GatewayId, x.ProcessingError }).ToListAsync(ct)).GroupBy(x => x.GatewayId).ToDictionary(x => x.Key, x => x.First().ProcessingError);
+1|.Select(x => new { x.HistoryCompletedTs, x.DeadLetteredTs }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.AckTs, x.StartTs }).ToListAsync(ct).ConfigureAwait(false);
+1|.Select(x => new { x.Id, x.AreaId }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.DataType }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.EndTs, x.AckTs, x.EndReason, x.AckUser }).ToListAsync(ct).ConfigureAwait(false);
+1|.Select(x => new { x.Id, x.Name }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.Name, x.Enabled }).ToListAsync(cancellationToken);
+1|.Select(x => new { x.Id, x.Name, x.LayoutId }).ToListAsync(cancellationToken);
+1|.Select(x => new { x.Id, x.Name, x.LayoutId }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.Name, x.PublishedName }).ToListAsync(ct))
+1|.Select(x => new { x.Id, x.Name, x.PublishedName, x.AreaId, Published = x.PublishedJson != null }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.Name, x.PublishedName, x.PublishedRevision, x.PublishedJson }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.PendingBatches, x.PendingBytes }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.Protocol }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.RecipeName, x.Version, x.Status, x.Message }).ToListAsync(ct).ConfigureAwait(false);
+1|.Select(x => new { x.Id, x.SequenceName, x.Status, x.Message, x.EndedTs }).ToListAsync(ct).ConfigureAwait(false);
+1|.Select(x => new { x.Id, x.StandardId, x.Name }).ToListAsync(ct);
+1|.Select(x => new { x.Id, x.State, x.DeviceId, x.TagId }).ToListAsync(ct).ConfigureAwait(false);
+1|.Select(x => new { x.Id, x.TagId }).ToListAsync(ct);
+1|.Select(x => new { x.ItemId, x.Version, x.Checksum }).ToListAsync(ct);
+1|.Select(x => new { x.SourceType, x.SourceId }).ToListAsync(ct))
+1|.Select(x => new { x.Version, x.CreatedTs, x.CreatedBy }).ToListAsync(ct);
+2|.Select(x => new HmiLayoutDeleteImpactStation(x.Id, x.Name, x.UpdatedTs, x.AllowControl)).ToListAsync(ct);
+1|.Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|.ThenByDescending(x => x.UpdatedTs).ToListAsync(ct);
+27|.ToListAsync(cancellationToken);
+1|.ToListAsync(cancellationToken).ConfigureAwait(false);
+1|.ToListAsync(cancellationToken))
+18|.ToListAsync(ct);
+2|.ToListAsync(ct).ConfigureAwait(false);
+1|.ToListAsync(ct));
+1|.ToListAsync(ct)).Where(Scada.Core.Protocols.SoftElementByteOrder.OccupiesSerialPort)
+1|.ToListAsync(ct)).Where(SoftElementByteOrder.OccupiesSerialPort)
+1|.ToListAsync(ct)).Where(SoftElementByteOrder.OccupiesSerialPort);
+1|.ToListAsync(ct)).Where(x => DeviceAcquisitionRules.SharesBusWith(device, x)).ToList();
+1|.Where(item => item.Mode == DeviceControlMode.Local).OrderBy(item => item.DeviceId).ToListAsync(ct);
+1|.Where(item => item.RemovedTs == null).OrderBy(item => item.PlacedTs).ThenBy(item => item.Id).ToListAsync(ct);
+1|.Where(other => other.Enabled && other.Id != job.Id && other.SnSource == job.SnSource).ToListAsync(ct);
+1|.Where(x => !x.Online && (x.OfflineSinceTs != null || x.Error != null)).ToListAsync(ct);
+1|.Where(x => activeStatuses.Contains(x.Status)).ToListAsync(ct);
+1|.Where(x => ids.Contains(x.ChartId) && tsSet.Contains(x.Ts)).ToListAsync(ct);
+1|.Where(x => ids.Contains(x.ChartId) && x.RecoveredTs == null).ToListAsync(ct);
+1|.Where(x => ids.Contains(x.EntryId)).Select(x => x.EntryId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+1|.Where(x => inspectionIds.Contains(x.InspectionId)).OrderBy(x => x.Seq).ToListAsync(ct);
+2|.Where(x => inspectionIds.Contains(x.InspectionId)).ToListAsync(ct);
+1|.Where(x => x.BatchNumber == binding.BatchNo).ToListAsync(ct);
+2|.Where(x => x.ChartId == chart.Id && x.Revision == chart.Revision && x.RecoveredTs == null).ToListAsync(ct);
+2|.Where(x => x.DeviceId == device.Id).Select(x => x.Id).ToListAsync(cancellationToken);
+2|.Where(x => x.DispositionId == id).OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(ct);
+1|.Where(x => x.InspectionId == id).OrderBy(x => x.Seq).ToListAsync(ct);
+1|.Where(x => x.InspectionId == id).OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id).ToListAsync(ct);
+1|.Where(x => x.SiteId == siteId && x.Status == ProjectSyncStatus.Previewed).ToListAsync(ct);
+1|.Where(x => x.Sn == value && x.Active).ToListAsync(ct);
+1|.Where(x => x.StandardId == recheckStandardId.Value).ToListAsync(ct);
+1|.Where(x => x.Status == RecipeDownloadStatus.Pending || x.Status == RecipeDownloadStatus.Running).ToListAsync(ct);
+1|.Where(x => x.Status == ReportJobStatus.Queued).OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(ct);
+1|.Where(x => x.WorkOrderId == id).OrderByDescending(x => x.Ts).ToListAsync(ct);
+1|(await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "symbol").Select(x => x.Key).ToListAsync(ct)).Select(x => $"user:{x}").ToHashSet();
+1|{ x.Id, x.Name, x.Revision, x.LatestVersion, x.UpdatedTs, x.UpdatedBy, InstanceCount = db.ObjectInstances.Count(i => i.TemplateId == x.Id) }).ToListAsync(ct));
+1|}).ToListAsync(ct);
+1|&& (x.GatewayId != null || remoteIds.Contains(x.DeviceId.Value) || hasLocalOff || x.Message.Contains(LocalCollection.ActiveLocalOfflineReason))).ToListAsync(ct);
+1|AlarmRules = await db.AlarmRules.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct),
+1|Areas = await db.Areas.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct),
+1|areas = await db.Areas.AsNoTracking().Where(x => areaIds.Contains(x.Id)).ToListAsync(cancellationToken);
+1|Assets = await db.Assets.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct),
+1|await DeviceRules.OrderDevices(filtered, sort, order).ToListAsync(cancellationToken), paths, activeGateway);
+1|Devices = await db.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct),
+1|devices = await db.Devices.AsNoTracking().Where(x => deviceIds.Contains(x.Id)).ToListAsync(cancellationToken);
+1|foreach (var channel in await db.NotificationChannels.AsNoTracking().Select(x => new { x.Id, x.SecretProtected }).ToListAsync(ct))
+1|foreach (var chart in await db.SpcCharts.AsNoTracking().ToListAsync(ct))
+1|foreach (var chart in await db.SpcCharts.AsNoTracking().Where(x => x.TagId == tag.Id).ToListAsync(ct))
+1|foreach (var device in await db.Devices.AsNoTracking().Select(x => new { x.Id, x.OpcPasswordProtected }).ToListAsync(ct))
+1|foreach (var group in (await db.AlarmRules.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct)).GroupBy(x => (x.TagId, x.Type)))
+2|foreach (var item in await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct))
+1|foreach (var item in await db.QualityStandardItems.AsNoTracking().Where(x => x.TagId != null && wanted.Contains(x.TagId.Value)).ToListAsync(ct))
+1|foreach (var item in await db.QualityStandardItems.AsNoTracking().Where(x => x.TagId == tag.Id).ToListAsync(ct))
+2|foreach (var job in await db.CalcJobs.AsNoTracking().ToListAsync(ct))
+2|foreach (var job in await db.TraceabilityJobs.AsNoTracking().ToListAsync(ct))
+1|foreach (var layout in await db.HmiLayouts.AsNoTracking().ToListAsync(ct))
+1|foreach (var layout in await Db.HmiLayouts.AsNoTracking().Where(x => x.PublishedJson != null).ToListAsync(ct))
+2|foreach (var line in await db.ProductionLines.AsNoTracking().ToListAsync(ct))
+1|foreach (var output in await db.AnnunciatorOutputs.AsNoTracking().ToListAsync(ct))
+1|foreach (var output in await db.AnnunciatorOutputs.AsNoTracking().Where(x => x.TagId == tag.Id).ToListAsync(ct))
+2|foreach (var point in await db.ControlPoints.AsNoTracking().ToListAsync(ct))
+2|foreach (var rule in await db.AlarmRules.AsNoTracking().ToListAsync(ct))
+1|foreach (var rule in await Db.AlarmRules.AsNoTracking().ToListAsync(ct)) result[$"{tagKeys.GetValueOrDefault(rule.TagId)}|{rule.Key}"] = rule.Id;
+2|foreach (var screen in await db.ProcessScreens.AsNoTracking().ToListAsync(ct))
+1|foreach (var screen in await Db.ProcessScreens.AsNoTracking().Where(x => x.PublishedJson != null).ToListAsync(ct))
+1|foreach (var screen in await Db.ProcessScreens.Where(x => x.FolderId == folder.Id).ToListAsync(ct))
+2|foreach (var sequence in await db.ControlSequences.AsNoTracking().ToListAsync(ct))
+1|foreach (var tag in await db.Tags.AsNoTracking().Where(x => x.DeviceId == device.Id).ToListAsync(cancellationToken))
+2|foreach (var template in await db.RecipeTemplates.AsNoTracking().ToListAsync(ct))
+2|foreach (var template in await db.ReportTemplates.AsNoTracking().ToListAsync(ct))
+1|MaintenancePlans = await db.MaintenancePlans.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct),
+1|return (await db.ExternalApiKeys.AsNoTracking().OrderByDescending(x => x.Id).ToListAsync(ct)).Select(View).ToList();
+1|return Results.Ok((await db.ReportTemplates.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct)).Where(x => access.Has(Permission.View, x.AreaId)).Select(View));
+1|Scenarios = await db.ProjectBusinessScenarios.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct)
+1|Screens = await db.ProcessScreens.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct),
+1|select new { a.Id, a.RoleId, RoleName = r.Name, a.AreaId, AreaName = ar == null ? null : ar.Name, r.Permissions }).ToListAsync(ct);
+1|select new { a.UserId, r.Permissions, a.AreaId }).ToListAsync(cancellationToken);
+1|select new { i.Id, i.Name, i.TemplateId, TemplateName = t.Name, i.AppliedVersion, t.LatestVersion, i.DeviceId, DeviceName = d.Name, i.BaseAddress, i.StartAddress, i.ScreenId, i.Revision, i.UpdatedTs }).ToListAsync(ct));
+1|TagIdsByKey = (await Db.Tags.AsNoTracking().Select(x => new { x.Id, x.DeviceId, x.Name }).ToListAsync(ct))
+1|Tags = await db.Tags.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct),
+1|tags = await db.Tags.AsNoTracking().Where(x => tagIds.Contains(x.Id)).ToListAsync(cancellationToken);
+1|UnitIdsByKey = (await Db.ProcessUnits.AsNoTracking().Select(x => new { x.Id, x.AreaId, x.Name }).ToListAsync(ct))
+1|Values = x.ValuesJson.Length <= 65536 ? x.ValuesJson : null }).ToListAsync(ct);
+1|var acquisitionChannels = await db.Channels.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var active = await db.AlarmEvents.AsNoTracking().Where(x => x.EndTs == null && !x.Simulated).GroupBy(x => x.Level).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
+1|var affectedUsers = await db.UserRoleAssignments.AsNoTracking().Where(x => x.RoleId == id).Select(x => x.UserId).Distinct().ToListAsync(ct);
+1|var alarmDeviceIds = await cfg.Devices.AsNoTracking().Where(x => x.AreaId == alarmArea).Select(x => x.Id).ToListAsync(ct);
+2|var alarmRules = await db.AlarmRules.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var alarms = await runtime.AlarmEvents.AsNoTracking().Where(x => ids.Contains(x.Id)).ToListAsync(ct);
+1|var alarmTagIds = await cfg.Tags.AsNoTracking().Where(x => x.DeviceId != null && alarmDeviceIds.Contains(x.DeviceId.Value)).Select(x => x.Id).ToListAsync(ct);
+1|var all = await cfg.ProductionLines.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var all = await Db.Tags.AsNoTracking().ToListAsync(ct);
+1|var all = await db.Tags.AsNoTracking().ToListAsync(ct); var plan = CalculationGraph.Compile(all).ToDictionary(x => x.Tag.Id);
+2|var allDevices = await cfg.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var allItems = await db.HmiLibrary.AsNoTracking().ToListAsync(cancellationToken);
+1|var allItems = inspIds.Count == 0 ? [] : await runtime.QualityInspectionItems.AsNoTracking().Where(x => inspIds.Contains(x.InspectionId)).OrderBy(x => x.Seq).ThenBy(x => x.Id).ToListAsync(ct);
+1|var allLines = await db.ProductionLines.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var allShifts = await cfg.ProductionShifts.AsNoTracking().Where(x => x.Enabled).OrderBy(x => x.StartMinute).ThenBy(x => x.Id).ToListAsync(ct);
+1|var allTags = await cfg.Tags.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var allVersions = await db.HmiLibraryVersions.AsNoTracking().ToListAsync(cancellationToken);
+1|var annunciatorMaps = await db.AnnunciatorLevelMaps.AsNoTracking().ToListAsync(ct);
+1|var annunciatorOutputs = await db.AnnunciatorOutputs.AsNoTracking().ToListAsync(ct);
+1|var annunciatorPanels = await db.AnnunciatorPanels.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var approvals = (await runtime.ReportApprovals.AsNoTracking().Where(x => ids.Contains(x.RunId)).ToListAsync(ct)).ToLookup(x => x.RunId);
+1|var approvals = await runtime.ControlRequests.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.RequestedTs).ToListAsync(ct);
+1|var approvals = await runtime.ReportApprovals.AsNoTracking().Where(x => x.RunId == id).OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(ct);
+2|var areas = await db.Areas.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var areas = await db.Areas.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var areas = await live.Areas.AsNoTracking().ToListAsync(ct);
+1|var assigned = await db.HmiWorkstations.Where(x => x.LayoutId == id).ToListAsync(ct);
+1|var assignedRoles = await db.AccessRoles.Where(x => roleIds.Contains(x.Id)).ToListAsync(ct);
+1|var assignments = await db.UserRoleAssignments.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var calculated = await db.Tags.AsNoTracking().Where(x => calculatedIds.Contains(x.Id)).Select(x => new { x.Id, x.Name }).ToListAsync(ct);
+1|var calculatedIds = await db.TagDependencies.AsNoTracking().Where(x => x.InputTagId == tag.Id).Select(x => x.TagId).Distinct().ToListAsync(ct);
+1|var candidates = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(gatewayId).OrderBy(x => x.Id).ToListAsync(ct);
+1|var cases = await db.AcceptanceCaseRecords.AsNoTracking().Where(item => item.RunId == run.Id).ToListAsync(ct);
+1|var cases = await db.AcceptanceCaseRecords.AsNoTracking().Where(item => item.RunId == runId).OrderBy(item => item.Id).ToListAsync(ct);
+1|var channelIds = await configDb.Channels.AsNoTracking().Select(x => x.Id).ToListAsync(cancellationToken);
+1|var channels = await db.Channels.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var channels = await db.Channels.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken);
+1|var channels = await db.Channels.AsNoTracking().Where(row => row.Enabled).ToListAsync(ct);
+1|var charts = await db.SpcCharts.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+1|var children = await db.ProcessScreenFolders.Where(x => x.ParentId == id).ToListAsync(ct);
+2|var controlPoints = await db.ControlPoints.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var controlPoints = await db.ControlPoints.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var current = await Db.Recipes.Where(x => x.TemplateId == template.Id).ToListAsync(ct);
+1|var dependencies = await db.DeviceDependencies.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var dependencies = await db.TagDependencies.AsNoTracking().OrderBy(item => item.TagId).ThenBy(item => item.InputTagId).ToListAsync(ct);
+1|var deviceIds = (await db.Devices.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(caller.Id).ToListAsync(ct), caller.Id);
+1|var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(gatewayId).ToListAsync(ct), gatewayId); var ids = devices.Select(x => x.Id).ToArray();
+2|var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().OrderBy(x => x.Id).ToListAsync(ct);
+1|var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().Where(x => x.GatewayId != null || x.AcquisitionPaths.Any(path => path.GatewayId != null)).OrderBy(x => x.Id).ToListAsync(ct);
+2|var devices = await db.Devices.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+2|var devices = await db.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var devices = await Db.Devices.AsNoTracking().Select(x => new { x.Id, x.Name }).ToListAsync(ct);
+1|var devices = await db.Devices.AsNoTracking().Select(x => new { x.Id, x.Name, x.AreaId }).ToListAsync(ct);
+1|var devices = await db.Devices.AsNoTracking().ToListAsync(ct);
+1|var devices = await live.Devices.AsNoTracking().OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(ct);
+1|var downtimeEvents = await runtimeRead.DowntimeEvents.AsNoTracking().ToListAsync(ct);
+1|var downtimeReasons = await db.DowntimeReasons.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var evidence = await db.AcceptanceCaseEvidence.AsNoTracking().Where(item => item.RunId == runId).OrderBy(item => item.Id).ToListAsync(ct);
+1|var evidence = await db.AcceptanceCaseEvidence.AsNoTracking().Where(x => x.RunId == run.Id).OrderBy(x => x.Id).ToListAsync(ct);
+1|var evidence = await db.AcceptanceCaseEvidence.AsNoTracking().Where(x => x.RunId == runId && x.CaseId == record.Id).ToListAsync(ct);
+1|var evidence = await db.AcceptanceCaseEvidence.AsNoTracking().Where(x => x.RunId == runId).OrderBy(x => x.Id).ToListAsync(ct);
+1|var evidence = await db.AcceptanceCaseEvidence.AsNoTracking().Where(x => x.RunId == runId).ToListAsync(ct);
+1|var existing = await db.ControlSequences.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct);
+1|var existing = await db.QualityStandardItems.Where(x => x.StandardId == id).ToListAsync(ct);
+1|var existing = await db.Recipes.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct);
+1|var existing = await db.RecipeTemplates.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct);
+1|var existing = await db.Tags.AsNoTracking().Where(x => references.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct);
+1|var existing = await query.Select(x => x.ScanRateMs).ToListAsync(cancellationToken);
+1|var existing = await runtime.QualityInspectionItems.Where(x => x.InspectionId == id).ToListAsync(ct);
+1|var existing = await runtime.ReportApprovals.AsNoTracking().Where(x => x.RunId == id).ToListAsync(ct);
+1|var existingAreaIds = (await isolated.Areas.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var existingRules = await db.AlarmRules.ToListAsync(cancellationToken);
+2|var existingTags = await db.Tags.AsNoTracking().Where(x => x.DeviceId == deviceId).ToListAsync(ct);
+1|var finalPublishedScreens = (await Db.ProcessScreens.AsNoTracking().Where(x => x.PublishedJson != null).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var findings = await db.AcceptanceFindings.AsNoTracking().Where(item => item.RunId == runId).OrderBy(item => item.Id).ToListAsync(ct);
+1|var folders = await Db.ProcessScreenFolders.AsNoTracking().ToListAsync(ct);
+1|var gateway = await runtimeDb.GatewayCommands.AsNoTracking().Where(x => x.State == "Unknown").ToListAsync(ct);
+1|var gatewayConfigs = await db.Gateways.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var gateways = await db.Gateways.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var gateways = await db.Gateways.AsNoTracking().Where(x => x.Enabled).OrderBy(x => x.Id).ToListAsync(ct);
+1|var gateways = await runtime.GatewayCommands.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.CreatedTs).ToListAsync(ct);
+2|var ids = (await db.ProcessScreens.Where(x => x.PublishedJson != null).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var ids = (await db.Tags.Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+2|var installed = await db.InstalledIndustryPacks.AsNoTracking().ToListAsync(ct);
+1|var items = await db.AcceptanceCaseRecords.AsNoTracking().Where(x => x.RunId == run.Id).ToListAsync(ct);
+1|var items = await db.ProjectManuals.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var jobs = await db.CalcJobs.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var jobs = await db.CalcJobs.AsNoTracking().Where(job => jobIds.Contains(job.Id)).Select(job => new { job.Id, job.Name, job.PublishedRevision }).ToListAsync(ct);
+1|var knownAreas = await db.Areas.Where(x => areaIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct);
+1|var layouts = await db.HmiLayouts.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+1|var layouts = await db.HmiLayouts.AsNoTracking().ToListAsync(ct);
+1|var layouts = await db.HmiLayouts.AsNoTracking().Where(x => x.PublishedJson != null).ToListAsync(ct);
+1|var leases = await runtime.MomentaryLeases.AsNoTracking().OrderBy(item => item.CreatedTs).ThenBy(item => item.Id).ToListAsync(ct);
+1|var libraries = await db.ScriptLibraries.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+1|var library = await db.HmiLibrary.AsNoTracking().OrderBy(x => x.Key).ToListAsync(ct);
+1|var libraryItems = await db.HmiLibrary.AsNoTracking().ToListAsync(cancellationToken);
+1|var libraryVersions = await db.HmiLibraryVersions.AsNoTracking().ToListAsync(cancellationToken);
+1|var lineIds = (await db.ProductionLines.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var lines = await db.ProductionLines.AsNoTracking().ToListAsync(ct);
+1|var lines = await live.ProductionLines.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var list = await db.AccessRoles.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var list = await db.Areas.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var list = await runtime.ReportApprovals.AsNoTracking().Where(x => x.RunId == id).OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(ct);
+1|var live = (await config.Tags.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var local = await runtimeDb.LocalControlCommands.AsNoTracking().Where(x => x.State == "Unknown").ToListAsync(ct);
+1|var locals = await runtime.LocalControlCommands.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.CreatedTs).ToListAsync(ct);
+1|var matches = await DeviceRules.OrderDevices(filtered, sort, order).ToListAsync(cancellationToken);
+1|var members = await db.Devices.Where(x => x.ChannelId == id).ToListAsync(cancellationToken);
+1|var missingTags = tagIds.Except(await db.Tags.Where(x => tagIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(cancellationToken)).ToArray();
+1|var names = await Db.CalcJobs.AsNoTracking().Select(x => new { x.Name, x.Libraries, x.PublishedLibraries }).ToListAsync(ct);
+1|var orders = await db.MaintenanceWorkOrders.AsNoTracking().Where(x => x.AssetId == assetId).ToListAsync(ct);
+1|var others = await db.ProcessScreens.Where(x => x.Id != id && x.PublishedJson != null).ToListAsync(ct);
+1|var owned = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(caller.Id).ToListAsync(ct), caller.Id).ToDictionary(x => x.Id);
+1|var pageTags = await db.Tags.AsNoTracking().Where(tag => pageIds.Contains(tag.Id)).ToListAsync(cancellationToken);
+1|var pending = await runtime.GatewayCommands.Where(x => x.DeviceId == deviceId && x.ResultJson == null).ToListAsync(ct);
+1|var pending = await runtime.GatewayCommands.Where(x => x.GatewayId == caller.Id && x.ResultJson == null).OrderBy(x => x.CreatedTs).ToListAsync(ct);
+1|var playlists = await db.KioskPlaylists.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+1|var processUnits = await db.ProcessUnits.AsNoTracking().OrderBy(x => x.AreaId).ThenBy(x => x.Name).ToListAsync(ct);
+1|var productionLines = await db.ProductionLines.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var productionProducts = await db.ProductionProducts.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var productionShifts = await db.ProductionShifts.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var products = await live.ProductionProducts.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var protocols = await db.Devices.AsNoTracking().Where(x => x.Enabled).Select(x => x.Protocol).Distinct().ToListAsync(ct);
+1|var protocols = await scoped.Select(x => x.Protocol).Distinct().ToListAsync(cancellationToken);
+1|var published = (await Db.ProcessScreens.AsNoTracking().Where(x => ids.Contains(x.Id) && x.PublishedJson != null).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var published = (await db.ProcessScreens.Where(x => x.PublishedJson != null).Select(x => x.Id).ToListAsync(cancellationToken)).ToHashSet();
+1|var publishedScreenIds = (await Db.ProcessScreens.AsNoTracking().Where(x => x.PublishedJson != null && !deletedScreenNames.Contains(x.Name)).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var recipes = await db.Recipes.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+2|var recipes = await db.Recipes.AsNoTracking().ToListAsync(ct);
+1|var recipes = await db.RecipeTemplates.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var recipeTemplates = await db.RecipeTemplates.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var recipeVersions = (await db.RecipeVersions.AsNoTracking().ToListAsync(ct)).ToDictionary(x => (x.RecipeId, x.Version));
+1|var records = await db.AcceptanceCaseRecords.AsNoTracking().Where(x => x.RunId == run.Id).ToListAsync(ct);
+2|var records = await db.AcceptanceCaseRecords.AsNoTracking().Where(x => x.RunId == runId).ToListAsync(ct);
+1|var records = await db.AcceptanceCaseRecords.Where(x => x.RunId == runId).ToListAsync(ct);
+1|var reports = await db.ReportTemplates.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var roles = await db.AccessRoles.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var roles = await db.AccessRoles.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var rollups = await runtimeRead.OeeRollups.AsNoTracking().ToListAsync(ct);
+1|var row = (await OwnedWebhookQuery(db, http, id).ToListAsync(ct)).FirstOrDefault();
+1|var rows = await db.AlarmRules.Where(x => ruleIds.Contains(x.Id)).ToListAsync(ct);
+1|var rows = await db.ControlSequences.Where(x => sequenceIds.Contains(x.Id)).ToListAsync(ct);
+1|var rows = await db.HmiLibrary.Where(x => templateIds.Contains(x.Id)).ToListAsync(ct);
+1|var rows = await db.HmiWorkstations.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+1|var rows = await db.InstalledIndustryPacks.AsNoTracking().OrderByDescending(x => x.Id).ToListAsync(ct);
+1|var rows = await db.InstalledIndustryPacks.AsNoTracking().OrderByDescending(x => x.InstalledTs).ThenByDescending(x => x.Id).ToListAsync(ct);
+1|var rows = await db.KioskPlaylists.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+1|var rows = await db.MaintenanceKnowledge.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var rows = await db.ProcessScreens.Where(x => screenIds.Contains(x.Id)).ToListAsync(ct);
+1|var rows = await db.ProjectBusinessScenarios.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var rows = await db.ProjectBusinessScenarios.AsNoTracking().Where(x => x.Enabled).OrderBy(x => x.Id).ToListAsync(ct);
+1|var rows = await db.RecipeTemplates.Where(x => recipeIds.Contains(x.Id)).ToListAsync(ct);
+1|var rows = await db.SerialProfiles.AsNoTracking().OrderBy(row => row.Name).ToListAsync(ct);
+1|var rows = await db.SerialProfiles.AsNoTracking().ToListAsync(ct);
+1|var rows = await db.SiteSyncStates.AsNoTracking().OrderBy(x => x.SiteId).ToListAsync(ct);
+1|var rows = await query.OrderBy(x => x.BaselineKey).ThenByDescending(x => x.Version).ToListAsync(ct);
+1|var rows = await query.OrderBy(x => x.Code).ToListAsync(ct);
+1|var rows = await query.OrderBy(x => x.Name).ToListAsync(ct);
+1|var rows = await query.OrderByDescending(x => x.UpdatedTs).ToListAsync(ct);
+1|var rows = await query.ToListAsync(ct);
+1|var rows = await query(set).ToListAsync();
+1|var rows = await runtime.GatewayStorageReports.AsNoTracking().ToListAsync(ct);
+1|var ruleIds = (await db.AlarmRules.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+2|var rules = await db.AlarmRules.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var rules = await db.AlarmRules.AsNoTracking().Select(x => new { x.Id, x.OutOfService }).ToListAsync(ct);
+1|var rules = await db.AlarmRules.AsNoTracking().Select(x => new { x.Id, x.TagId, x.Message }).ToListAsync(ct);
+1|var rules = await db.AlarmRules.AsNoTracking().Select(x => new { x.Id, x.TagId, x.OutOfService }).ToListAsync(ct);
+1|var rules = await db.AlarmRules.AsNoTracking().ToListAsync(ct);
+1|var rules = await live.AlarmRules.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var running = await runtime.ReportJobs.Where(x => x.Status == ReportJobStatus.Running).ToListAsync(ct);
+1|var runs = await runtime.ControlSequenceRuns.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.StartedTs).ToListAsync(ct);
+1|var screenFolders = await db.ProcessScreenFolders.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+2|var screens = await db.ProcessScreens.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var screens = await db.ProcessScreens.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+2|var screens = await db.ProcessScreens.AsNoTracking().ToListAsync(ct);
+1|var screens = await db.ProcessScreens.ToListAsync(ct);
+1|var screens = await db.ProcessScreens.Where(x => x.FolderId == id).ToListAsync(ct);
+2|var sequences = await db.ControlSequences.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var sequences = await db.ControlSequences.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var shiftsAll = await db.ProductionShifts.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var signoffs = await db.AcceptanceSignoffs.AsNoTracking().Where(item => item.RunId == runId).OrderBy(item => item.Id).ToListAsync(ct);
+1|var signoffs = await db.AcceptanceSignoffs.AsNoTracking().Where(x => x.RunId == run.Id).OrderBy(x => x.Id).ToListAsync(ct);
+1|var signoffs = await db.AcceptanceSignoffs.AsNoTracking().Where(x => x.RunId == runId).OrderBy(x => x.Id).ToListAsync(ct);
+1|var signoffs = await db.AcceptanceSignoffs.AsNoTracking().Where(x => x.RunId == runId).ToListAsync(ct);
+1|var simulatedActive = await db.AlarmEvents.AsNoTracking().Where(x => x.EndTs == null && x.Simulated).GroupBy(x => x.Level).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
+1|var standbyMembers = await db.Devices.Include(x => x.AcquisitionPaths).Where(x => x.AcquisitionPaths.Any(path => path.ChannelId == id)).ToListAsync(cancellationToken);
+1|var states = await runtime.GatewayDeviceHealth.ToListAsync(ct);
+2|var tagIds = (await db.Tags.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var tagIds = (await Db.Tags.Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+1|var tagIds = await db.Tags.AsNoTracking().Where(x => x.DeviceId == device.Id).Select(x => x.Id).ToListAsync(cancellationToken);
+1|var tagIds = await Db.Tags.AsNoTracking().Where(x => x.DeviceId == existing.Id).Select(x => x.Id).ToListAsync(ct);
+1|var tags = await configDb.Tags.AsNoTracking().Select(t => new { t.Id, t.Name }).ToListAsync(ct);
+2|var tags = await db.Tags.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+2|var tags = await db.Tags.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var tags = await db.Tags.AsNoTracking().Select(t => new { t.Id, t.Name }).ToListAsync(ct);
+1|var tags = await db.Tags.AsNoTracking().ToListAsync(ct);
+1|var tags = await db.Tags.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.DeviceId, x.AreaId }).ToListAsync(ct);
+1|var tags = await db.Tags.AsNoTracking().Where(x => x.DeviceId == device.Id).Select(x => x.Id).ToListAsync(cancellationToken);
+2|var tags = await db.Tags.AsNoTracking().Where(x => x.DeviceId.HasValue && ids.Contains(x.DeviceId.Value)).OrderBy(x => x.Id).ToListAsync(ct);
+1|var tags = await live.Tags.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+1|var tags = await tagQuery.Select(x => new { x.Id, x.Name }).ToListAsync(cancellationToken);
+1|var targets = await db.ProcessScreens.Where(x => x.PublishedJson != null).Select(x => x.Id).ToListAsync(cancellationToken);
+1|var templates = await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct);
+1|var templates = await db.ObjectTemplates.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+2|var templates = await db.RecipeTemplates.AsNoTracking().ToListAsync(ct);
+1|var templates = await db.ReportTemplates.AsNoTracking().Where(x => x.ScheduleEnabled).ToListAsync(ct);
+1|var templatesInLibrary = await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct);
+1|var users = await db.Users.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
+1|var versions = await db.HmiLibraryVersions.AsNoTracking().Where(x => x.ItemId == id).OrderByDescending(x => x.Version).ToListAsync(ct);
+1|var versions = await db.ObjectTemplateVersions.AsNoTracking().OrderBy(x => x.Version).ToListAsync(ct);
+3|var visible = (await db.ProductionLines.AsNoTracking().ToListAsync(ct))
+1|var visible = await query.Select(x => x.Id).ToListAsync(ct);
+1|var visible = await VisibleTags(db, access).OrderBy(x => x.Id).ToListAsync(ct);
+1|var visibleRules = await db.AlarmRules.AsNoTracking().Select(x => new { x.Id, x.TagId, x.OutOfService }).ToListAsync(ct);
+1|x.FromTs, x.ToTs, x.Version, x.GeneratedTs, x.PurgedTs)).ToListAsync(cancellationToken);
+1|x.ProcessUnitId == standard.ProcessUnitId && x.Status == QualityStandardStatus.Active).ToListAsync(ct);

@@ -81,10 +81,18 @@ public sealed class AccessModel
     {
         var deviceAreas = devices.ToDictionary(x => x.Id, x => x.AreaId);
         var tagList = tags.ToDictionary(x => x.Id);
-        var inputs = dependencies.GroupBy(x => x.TagId).ToDictionary(g => g.Key, g => g.Select(x => x.InputTagId).ToArray());
+        var inputs = new Dictionary<int, List<int>>();
+        foreach (var dep in dependencies)
+        {
+            if (!inputs.TryGetValue(dep.TagId, out var list))
+                inputs[dep.TagId] = list = [];
+            list.Add(dep.InputTagId);
+        }
         var resolved = new Dictionary<int, int[]>();
+        var visiting = new HashSet<int>();
 
-        int[] Resolve(int tagId, HashSet<int> visiting, int depth)
+        // 单个复用 visiting，避免为每个测点分配一个 HashSet（十万级测点时这是主要分配来源）。
+        int[] Resolve(int tagId, int depth)
         {
             if (resolved.TryGetValue(tagId, out var cached)) return cached;
             if (depth > MaxDependencyDepth) return DefaultAreas;
@@ -94,14 +102,14 @@ public sealed class AccessModel
                 areas = tag.DeviceId is int d && deviceAreas.TryGetValue(d, out var a) ? [a] : DefaultAreas;
             else if (tag.AreaId is int explicitArea)
                 areas = [explicitArea];
-            else if (!visiting.Add(tagId))
-                return DefaultAreas;
             else
             {
+                if (!visiting.Add(tagId)) return DefaultAreas;
                 // 未显式指定区域的计算测点：必须对全部输入测点所在区域有权限，避免借计算测点越权读取。
                 var set = new SortedSet<int>();
-                foreach (var input in inputs.GetValueOrDefault(tagId, []))
-                    foreach (var area in Resolve(input, visiting, depth + 1)) set.Add(area);
+                if (inputs.TryGetValue(tagId, out var deps))
+                    foreach (var input in deps)
+                        foreach (var area in Resolve(input, depth + 1)) set.Add(area);
                 visiting.Remove(tagId);
                 areas = set.Count == 0 ? DefaultAreas : set.ToArray();
             }
@@ -110,9 +118,19 @@ public sealed class AccessModel
             return areas;
         }
 
-        foreach (var id in tagList.Keys) Resolve(id, new HashSet<int>(), 0);
+        foreach (var id in tagList.Keys)
+        {
+            visiting.Clear();
+            Resolve(id, 0);
+        }
 
-        var byUser = assignments.GroupBy(x => x.UserId).ToDictionary(g => g.Key, g => g.ToList());
+        var byUser = new Dictionary<int, List<(Permission Permissions, int? AreaId)>>();
+        foreach (var item in assignments)
+        {
+            if (!byUser.TryGetValue(item.UserId, out var list))
+                byUser[item.UserId] = list = [];
+            list.Add((item.Permissions, item.AreaId));
+        }
         var grants = new Dictionary<int, IReadOnlyList<AccessGrant>>();
         foreach (var user in users)
         {
@@ -121,7 +139,9 @@ public sealed class AccessModel
             var builtIn = Permissions.ForBuiltIn(user.Role);
             if (builtIn != Permission.None) list.Add(new AccessGrant(builtIn, null));
             if (byUser.TryGetValue(user.Id, out var own))
-                list.AddRange(own.Where(x => x.Permissions != Permission.None).Select(x => new AccessGrant(x.Permissions, x.AreaId)));
+                foreach (var item in own)
+                    if (item.Permissions != Permission.None)
+                        list.Add(new AccessGrant(item.Permissions, item.AreaId));
             grants[user.Id] = list;
         }
 
@@ -184,6 +204,13 @@ public sealed class AccessContext(int? userId, IReadOnlyList<AccessGrant> grants
         if (HasGlobal(permission)) return null;
         return Grants.Where(g => g.AreaId is int && (g.Permissions & permission) == permission).Select(g => g.AreaId!.Value).ToHashSet();
     }
+
+    /// <summary>可查看的区域集合；null 表示全部区域，用于把权限过滤下推到数据库。</summary>
+    public IReadOnlySet<int>? AreaIds => AreasWith(Permission.View);
+
+    /// <summary>按权限矩阵中指定资源/动作对应的权限返回可访问区域；null 表示全部区域。</summary>
+    public IReadOnlySet<int>? AreasWith(AccessResource resource, AccessAction action) =>
+        AreasWith(PermissionMatrix.Require(resource, action).Permission);
 
     public Permission GlobalPermissions => Grants.Where(g => g.AreaId is null).Aggregate(Permission.None, (acc, g) => acc | g.Permissions);
 

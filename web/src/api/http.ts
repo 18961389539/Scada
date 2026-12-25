@@ -3,6 +3,7 @@ import { tr } from '../i18n'
 import { isMobileUserAgent } from '../clientKind'
 import { currentRedirectTarget } from '../nav/query'
 import { invalidateCatalogs, writeInvalidatesCatalogs } from './catalogCache'
+import { parseApiError, type StructuredApiError } from './apiError'
 
 export interface SessionUpdate {
   token: string
@@ -340,6 +341,72 @@ export function serverMessage(body: unknown): string {
   return text(data.title)
 }
 
+const ERROR_MESSAGE_KEYS: Record<string, string> = {
+  bad_request: 'badRequest',
+  invalid_argument: 'invalidArgument',
+  invalid_cursor: 'invalidArgument',
+  validation_failed: 'validationFailed',
+  unauthorized: 'unauthorized',
+  invalid_credentials: 'invalidCredentials',
+  forbidden: 'forbidden',
+  csrf_invalid: 'csrfInvalid',
+  must_change_password: 'mustChangePassword',
+  license_blocked: 'licenseBlocked',
+  license_quota_exceeded: 'licenseQuotaExceeded',
+  not_found: 'notFound',
+  route_not_found: 'routeNotFound',
+  conflict: 'conflict',
+  state_conflict: 'conflict',
+  config_revision_conflict: 'configRevisionConflict',
+  version_conflict: 'versionConflict',
+  concurrency_conflict: 'concurrencyConflict',
+  idempotency_key_conflict: 'idempotencyKeyConflict',
+  database_unavailable: 'databaseUnavailable',
+  database_timeout: 'databaseTimeout',
+  device_timeout: 'deviceTimeout',
+  external_device_timeout: 'externalDeviceTimeout',
+  gateway_timeout: 'externalDeviceTimeout',
+  request_timeout: 'requestTimeout',
+  rate_limited: 'rateLimited',
+  service_unavailable: 'serviceUnavailable',
+  bad_gateway: 'serviceUnavailable',
+  internal_error: 'internalError',
+  platform_not_supported: 'platformNotSupported',
+  standby_read_only: 'standbyReadOnly',
+  control_interlock_failed: 'controlInterlockFailed',
+  'control.feedback_timeout': 'controlFeedbackTimeout',
+  'control.command.result_unknown': 'controlOutcomeUnknown',
+  'control.device_local': 'controlDeviceLocal',
+  'control.lockout_no_operate': 'controlLockoutNoOperate',
+  'control.lockout_maintenance': 'controlLockoutMaintenance',
+  'control.confirm_required': 'controlConfirmRequired',
+  query_budget_exhausted: 'rateLimited',
+  history_query_busy: 'rateLimited',
+  history_query_timeout: 'requestTimeout',
+  export_row_limit_exceeded: 'exportRowLimitExceeded'
+}
+
+function localizedCodeMessage(code: string | undefined): string {
+  if (!code) return ''
+  const key = ERROR_MESSAGE_KEYS[code]
+  if (!key) return ''
+  const path = `requestErrors.codes.${key}`
+  const text = tr(path)
+  return text === path ? '' : text
+}
+
+function appendTrace(text: string, traceId: string | undefined): string {
+  return traceId ? text + tr('requestErrors.withTrace', [traceId]) : text
+}
+
+function responseBodyMessage(body: unknown, fallback: string): string {
+  const api = parseApiError(body)
+  const server = serverMessage(body)
+  if (server) return appendTrace(server, api?.traceId)
+  const byCode = localizedCodeMessage(api?.code)
+  return byCode ? appendTrace(byCode, api?.traceId) : fallback
+}
+
 type RequestError = {
   response?: { status?: number; data?: unknown }
   code?: string
@@ -375,14 +442,17 @@ export function continueFrom<T extends { id: number }>(page: ItemPage<T>, pageSi
 
 export function errorMessage(error: unknown, fallback = tr('http.operationFailed')): string {
   const err = error as RequestError
-  const data = err.response?.data as { traceId?: string } | undefined
-  const server = serverMessage(data)
-  const body = data as { issues?: { code?: string }[] } | undefined
-  if (err.response?.status === 409 && body?.issues?.some(issue => issue.code === 'config.revision.conflict')) {
-    return tr('requestErrors.revisionConflict')
+  const api = parseApiError(error)
+  const data = err.response?.data as { traceId?: string; issues?: { code?: string }[] } | undefined
+  if (api?.code === 'config_revision_conflict'
+    || api?.code === 'version_conflict'
+    || (err.response?.status === 409 && data?.issues?.some(issue => issue.code === 'config.revision.conflict'))) {
+    return appendTrace(tr('requestErrors.revisionConflict'), api?.traceId ?? data?.traceId)
   }
+  const server = serverMessage(data)
+  const byCode = localizedCodeMessage(api?.code)
   // 兜底异常会在错误体里带追踪号，便于对着服务端日志定位。
-  if (server) return data?.traceId ? server + tr('requestErrors.withTrace', [data.traceId]) : server
+  if (server || byCode) return appendTrace(server || byCode, api?.traceId ?? data?.traceId)
   // 服务端没有给出提示时补上状态码；axios 的英文兜底（Request failed with status code N）不直接展示。
   if (err.response) return fallback + tr('requestErrors.status', [err.response.status ?? '?'])
   // 无响应说明请求没到服务端，按超时/取消/网络故障分类，别把英文细节抛给用户。
@@ -399,7 +469,18 @@ export function errorMessage(error: unknown, fallback = tr('http.operationFailed
 export function commandErrorMessage(error: unknown, fallback = tr('http.operationFailed')): string {
   const err = error as RequestError
   if (!err?.response) return tr('commandUx.outcomeUnknown')
+  const api = parseApiError(error)
+  if (commandOutcomeUnknown(api)) return appendTrace(tr('commandUx.outcomeUnknown'), api?.traceId)
   return errorMessage(error, fallback)
+}
+
+function commandOutcomeUnknown(api: StructuredApiError | null): boolean {
+  if (!api) return false
+  return api.code === 'control.feedback_timeout'
+    || api.code === 'control.command.result_unknown'
+    || api.code === 'control.release.unknown'
+    || api.details.requiresReconciliation === true
+    || api.details.deviceTimeout === true
 }
 
 // Blob downloads put the JSON error body on a Blob, which errorMessage cannot read.
@@ -407,7 +488,8 @@ export async function errorText(error: unknown, fallback = tr('http.operationFai
   const data = (error as { response?: { data?: unknown } }).response?.data
   if (typeof Blob !== 'undefined' && data instanceof Blob) {
     try {
-      const server = serverMessage(JSON.parse(await data.text()))
+      const body = JSON.parse(await data.text())
+      const server = responseBodyMessage(body, '')
       if (server) return server
     } catch { /* A non-JSON body keeps the localized fallback. */ }
     return fallback

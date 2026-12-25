@@ -17,8 +17,12 @@ public sealed class AlarmEventConfiguration : IEntityTypeConfiguration<AlarmEven
         entity.Property(x => x.Message).IsRequired().HasMaxLength(500);
         entity.Property(x => x.MessageEn).HasMaxLength(500);
         entity.Property(x => x.AckUser).HasMaxLength(100);
+        entity.Property(x => x.AckNote).HasMaxLength(1000);
         entity.Property(x => x.EndReason).HasMaxLength(100);
         entity.Property(x => x.SuppressReason).HasMaxLength(200);
+        entity.Property(x => x.SuppressSource).HasMaxLength(30);
+        entity.Property(x => x.SuppressedBy).HasMaxLength(100);
+        entity.Property(x => x.CorrelationId).HasMaxLength(100);
         entity.HasIndex(x => x.RuleId);
         entity.HasIndex(x => new { x.DeviceId, x.GatewayId }).IsUnique()
             .HasFilter("\"GatewayId\" IS NOT NULL AND \"DeviceId\" IS NOT NULL AND \"RuleId\" IS NULL AND \"TagId\" IS NULL AND \"EndTs\" IS NULL");

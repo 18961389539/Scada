@@ -661,10 +661,14 @@ public partial class GatewayCenterTests
         public ConfigSnapshot Config { get; private set; } = null!;
         public RealtimeCache Cache { get; } = new(); public RealtimeBus Bus { get; } = new(); public Clock Clock { get; } = new();
         public HistoryStore History { get; private set; } = null!; public GatewayCenterService Service { get; private set; } = null!;
+        public GatewayCertificateReportRegistry CertReports { get; private set; } = null!;
+        public GatewayReleaseStore Releases { get; private set; } = null!;
         public GatewayCaller Caller { get; private set; } = null!; public GatewaySession Session { get; private set; } = null!;
         public string Token { get; private set; } = "";
         public Guid Instance { get; } = Guid.NewGuid(); public Guid Stream { get; } = Guid.NewGuid(); public string Revision { get; private set; } = "";
         public int DeviceId, TagId; public int TextTagId; private CollectorEngine _local = null!; private IDeviceCredentials _credentials = null!; private GatewaySettings _settings = null!;
+        public GatewaySettings Settings => _settings;
+        public void UseSession(GatewaySession session) => Session = session;
         public int OperatorId;
         public readonly AlarmNotifications Notifications = new();
         public async Task EnableCommandsAsync()
@@ -694,6 +698,8 @@ public partial class GatewayCenterTests
             rig.History = new HistoryStore(new HistoryFactory(rig._root));
             rig._credentials = new DeviceCredentials(new EphemeralDataProtectionProvider());
             rig._local = new CollectorEngine(rig.Config, new NoDriver(), new ReadPlanBuilder(), rig.Cache, rig.Bus, new Sink(), Options.Create(new ScadaSettings()), NullLogger<CollectorEngine>.Instance);
+            rig.CertReports = new GatewayCertificateReportRegistry();
+            rig.Releases = new GatewayReleaseStore(Path.Combine(rig._root, "releases"), TimeSpan.FromHours(1), maxPackageBytes: 4 * 1024 * 1024, clock: rig.Clock);
             rig.Service = rig.MakeService(rig.History, paths: paths, scadaSettings: scadaSettings);
             var identity = await rig.Service.CreateAsync("edge", 1, "test", default); rig.Token = identity.Token; rig.Caller = new(identity.Id, GatewayCenterService.TokenHash(identity.Token));
             await using (var db = rig.Factory.CreateDbContext())
@@ -711,7 +717,10 @@ public partial class GatewayCenterTests
             var configuration = await rig.Service.ConfigurationAsync(rig.Caller, rig.Session.SessionId, default); rig.Revision = configuration.Revision;
             await rig.Service.HeartbeatAsync(rig.Caller, rig.Session.SessionId, new(rig.Revision, 0, 0, null, null), default); return rig;
         }
-        public GatewayCenterService MakeService(IGatewayHistoryWriter history, INodeRole? role = null, IDeviceAcquisitionPaths? paths = null, IOptions<ScadaSettings>? scadaSettings = null) => new(Factory, Runtime, _credentials, Config, Cache, Bus, history, _local, Options.Create(_settings), NullLogger<GatewayCenterService>.Instance, Clock, Notifications, role, paths, scadaSettings);
+        public GatewayCenterService MakeService(IGatewayHistoryWriter history, INodeRole? role = null, IDeviceAcquisitionPaths? paths = null, IOptions<ScadaSettings>? scadaSettings = null,
+            GatewayCertificateReportRegistry? certReports = null, GatewayReleaseStore? releases = null) =>
+            new(Factory, Runtime, _credentials, Config, Cache, Bus, history, _local, Options.Create(_settings), NullLogger<GatewayCenterService>.Instance, Clock, Notifications,
+                role, paths, scadaSettings, mtlsTrust: null, certificateReports: certReports ?? CertReports, releases: releases ?? Releases);
         public GatewayTelemetry Packet(long sequence, double value, long? timestamp = null) => new(1, Stream, sequence, DeviceId, Revision, Clock.Now, [new(TagId, value, TagQuality.Good, timestamp ?? Clock.Now)]);
         public GatewayTelemetry TextPacket(long sequence, string text, long? timestamp = null) => new(1, Stream, sequence, DeviceId, Revision, Clock.Now, [new(TextTagId, 0, TagQuality.Good, timestamp ?? Clock.Now, Text: text)]);
         public Task<GatewayAcknowledgement> AcceptAsync(GatewayTelemetry packet)

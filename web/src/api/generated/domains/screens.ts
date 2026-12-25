@@ -15,6 +15,7 @@ export interface ScreensPaths {
                 query?: {
                     draft?: boolean;
                     refs?: boolean;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -71,6 +72,7 @@ export interface ScreensPaths {
             parameters: {
                 query?: {
                     areaId?: number | string;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -187,6 +189,41 @@ export interface ScreensPaths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/schema+json": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/search-index": {
         parameters: {
             query?: never;
@@ -198,6 +235,7 @@ export interface ScreensPaths {
             parameters: {
                 query?: {
                     draft?: boolean;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -233,7 +271,9 @@ export interface ScreensPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;

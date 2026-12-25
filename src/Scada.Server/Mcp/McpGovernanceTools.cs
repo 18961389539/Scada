@@ -9,6 +9,7 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Alarms;
 using Scada.Engine.Maintenance;
+using Scada.Server.Endpoints;
 using Scada.Server.Services;
 using static Scada.Server.Mcp.McpArgs;
 
@@ -29,7 +30,8 @@ public sealed class McpGovernanceTools(
     AlarmFloodGuard alarmFloodGuard,
     GatewayCenterService gateways,
     HealthSnapshotService health,
-    McpQueryBudget queryBudget)
+    McpQueryBudget queryBudget,
+    IHttpContextAccessor? httpAccessor = null)
 {
     private const long StaleAfterMs = 5 * 60 * 1000;
     private const int MaxAuditValueChars = 1000;
@@ -42,6 +44,9 @@ public sealed class McpGovernanceTools(
     [Description("Read the existing system health snapshot: status, warnings, device online counts, bus/backlog, history capacity and query limits, spool, disk/storage and HA role. At most 50 offline devices are listed; truncated reports truncation. Does not probe, reconnect or run diagnostics.")]
     public McpHealth QueryHealth()
     {
+        if (McpAccess.IsAreaRestricted(McpAccess.CurrentCaller(httpAccessor?.HttpContext)))
+            throw new McpToolException(McpErrorCodes.Forbidden,
+                "query_health exposes site-wide device state and is not available to area-restricted API keys.");
         var snapshot = health.Snapshot();
         var offline = snapshot.Devices.Where(x => !x.Online).OrderBy(x => x.DeviceId).Take(50)
             .Select(x => new McpOfflineDevice(x.DeviceId, x.Name, x.Error, x.LastPollTs, x.ReconnectAttempts, x.CommFailures))
@@ -59,17 +64,25 @@ public sealed class McpGovernanceTools(
     public Task<McpAlarmSummary> GetAlarmSummary(CancellationToken cancellationToken) =>
         queryBudget.RunAsync(async ct =>
         {
-            var counts = await alarms.CountStatesAsync(new AlarmQueryFilter(), ct);
+            var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct);
+            var visibility = AlarmEndpoints.VisibilityFilter(access, Permission.View);
+            var counts = await alarms.CountStatesAsync(visibility, ct);
             var ackableUnack = await alarms.CountAsync(null, null, cancellationToken: ct, liveOnly: true,
-                filter: new AlarmQueryFilter { State = AlarmListState.Unack, Simulated = false });
+                filter: visibility with { State = AlarmListState.Unack, Simulated = false });
             await alarmShelf.EnsureLoadedAsync(ct);
             await using var db = await factory.CreateDbContextAsync(ct);
             var rules = await db.AlarmRules.AsNoTracking().Select(x => new { x.Id, x.OutOfService }).ToListAsync(ct);
+            var visibleRules = await db.AlarmRules.AsNoTracking().Select(x => new { x.Id, x.TagId, x.OutOfService }).ToListAsync(ct);
+            var visibleRuleIds = visibleRules.Where(x => access.CanTag(Permission.View, x.TagId)).Select(x => x.Id).ToHashSet();
+            rules = rules.Where(x => visibleRuleIds.Contains(x.Id)).ToList();
             var ruleIds = rules.Select(x => x.Id).ToHashSet();
-            var flood = await alarmKpi.FloodAsync(_ => true, null, ct);
+            var flood = await alarmKpi.FloodAsync(x => EndpointHelpers.CanAlarm(access, Permission.View, x), null, ct);
             var now = ScadaTime.NowMs();
             var areaNames = await db.Areas.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-            var areas = alarmFloodGuard.Snapshot(now).Select(x => new McpFloodArea(x.AreaId,
+            var allowedAreas = access.AreasWith(Permission.View);
+            var areas = alarmFloodGuard.Snapshot(now)
+                .Where(x => x.AreaId is int area ? allowedAreas is null || allowedAreas.Contains(area) : allowedAreas is null)
+                .Select(x => new McpFloodArea(x.AreaId,
                 x.AreaId is int id ? areaNames.GetValueOrDefault(id) : null, x.Count, x.Threshold, x.ExitThreshold,
                 x.InFlood, x.WindowStartTs, x.WindowEndTs, x.FloodStartTs, x.Peak, x.FirstOutEventId, x.SuppressedCount))
                 .ToArray();
@@ -89,10 +102,22 @@ public sealed class McpGovernanceTools(
     {
         ValidatePage(afterId, limit);
         if (tagId is <= 0) throw new McpToolException(McpErrorCodes.InvalidArgument, "tagId must be positive.");
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         if (tagId is int id && !await db.Tags.AnyAsync(x => x.Id == id, cancellationToken))
             throw new McpToolException(McpErrorCodes.NotFound, "Tag does not exist.");
+        if (tagId is int explicitTag) McpAccess.RequireTag(access, explicitTag);
         var query = db.AlarmRules.AsNoTracking().Where(x => x.Id > afterId);
+        var allowedAreas = access.AreasWith(Permission.View);
+        if (allowedAreas is not null)
+        {
+            var areaIds = allowedAreas.ToArray();
+            query = areaIds.Length == 0
+                ? query.Where(_ => false)
+                : query.Where(rule => db.Tags.Any(tag => tag.Id == rule.TagId
+                    && ((tag.Kind == TagKind.Physical && db.Devices.Any(d => d.Id == tag.DeviceId && areaIds.Contains(d.AreaId)))
+                        || (tag.Kind != TagKind.Physical && tag.AreaId != null && areaIds.Contains(tag.AreaId.Value)))));
+        }
         if (tagId is not null) query = query.Where(x => x.TagId == tagId);
         if (enabled is not null) query = query.Where(x => x.Enabled == enabled);
         if (outOfService is not null) query = query.Where(x => x.OutOfService == outOfService);
@@ -102,7 +127,8 @@ public sealed class McpGovernanceTools(
                 x.DelaySec, x.RecoverDeadband, x.Enabled, x.Message, x.OffDelaySec, x.SuppressTagId, x.SuppressMode,
                 x.OutOfService, x.OutOfServiceReason, x.MessageEn, x.CauseEn, x.ActionEn, x.BitIndex, x.Expression))
             .ToListAsync(cancellationToken);
-        return new(rows.Take(limit).ToArray(), rows.Count > limit ? rows[limit - 1].Id : null, ScadaTime.NowMs(), false);
+        var visibleRows = rows.Take(limit).Where(x => access.CanTag(Permission.View, x.TagId)).ToArray();
+        return new(visibleRows, rows.Count > limit ? rows[limit - 1].Id : null, ScadaTime.NowMs(), false);
     }
 
     [McpServerTool(Name = "get_alarm_timeline", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
@@ -112,7 +138,9 @@ public sealed class McpGovernanceTools(
         if (alarmId <= 0) throw new McpToolException(McpErrorCodes.InvalidArgument, "alarmId must be positive.");
         var timeline = await alarms.TimelineAsync(alarmId, cancellationToken)
             ?? throw new McpToolException(McpErrorCodes.NotFound, "Alarm does not exist.");
-        var access = new AccessContext(null, [new AccessGrant(Permission.View, null)], await accessModels.GetAsync(cancellationToken));
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        if (!EndpointHelpers.CanAlarm(access, Permission.View, timeline.Alarm))
+            throw new McpToolException(McpErrorCodes.NotFound, "Alarm does not exist.");
         var activitiesTruncated = timeline.Activities.Count > 100;
         var notificationsTruncated = timeline.Notifications.Count > 100;
         return new McpAlarmTimeline(AlarmView(timeline.Alarm, access),
@@ -126,6 +154,16 @@ public sealed class McpGovernanceTools(
     public async Task<McpGatewayOverview> GetGatewayOverview(CancellationToken cancellationToken)
     {
         var all = await gateways.ListAsync(cancellationToken);
+        var visibleAreas = McpAccess.VisibleAreas(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken));
+        if (visibleAreas is not null)
+        {
+            var areaIds = visibleAreas.ToArray();
+            await using var db = await factory.CreateDbContextAsync(cancellationToken);
+            var visibleGatewayIds = await db.Devices.AsNoTracking()
+                .Where(x => x.GatewayId != null && areaIds.Contains(x.AreaId))
+                .Select(x => x.GatewayId!.Value).Distinct().ToArrayAsync(cancellationToken);
+            all = all.Where(x => visibleGatewayIds.Contains(x.Id)).ToList();
+        }
         var items = all.Take(100).Select(x => new McpGateway(x.Id, x.Name, x.Enabled, x.Connected, x.LastSeenTs,
             x.LeaseUntilTs, x.AgentVersion, x.AppliedRevision, x.CurrentRevision, x.ConfigurationConfirmed,
             x.DeviceCount, x.EnabledDeviceCount, x.PendingBatches, x.PendingBytes, x.OldestPendingTs,
@@ -137,7 +175,13 @@ public sealed class McpGovernanceTools(
     [McpServerTool(Name = "list_areas", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("List configured areas with device counts, tag counts and the default-area flag. Physical tags are counted in their device's area; other tags count under their explicit area only. At most 100 areas; truncated reports truncation.")]
     public Task<McpAreaList> ListAreas(CancellationToken cancellationToken) =>
-        McpAreaCatalog.ListAsync(factory, cancellationToken);
+        ListVisibleAreasAsync(cancellationToken);
+
+    private async Task<McpAreaList> ListVisibleAreasAsync(CancellationToken cancellationToken)
+    {
+        var allowed = McpAccess.VisibleAreas(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken));
+        return await McpAreaCatalog.ListAsync(factory, cancellationToken, allowed);
+    }
 
     [McpServerTool(Name = "query_audit_log", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read stored operation audit entries (user, action, target and outcome) newest first for a time range of at most 31 days. Optional exact userName and targetType, an action/result keyword and an outcome filter; offset up to 10000, at most 100 rows per page. Configuration change diffs (details) are intentionally omitted; hasDetails only marks their presence. Old/new values are capped at 1000 characters. Read-only; no write, delete or export.")]
@@ -159,6 +203,9 @@ public sealed class McpGovernanceTools(
         if (userName?.Length > 100 || keyword?.Length > 100 || targetType?.Length > 50)
             throw new McpToolException(McpErrorCodes.InvalidArgument,
                 "userName and keyword must not exceed 100 characters; targetType must not exceed 50 characters.");
+        if (McpAccess.IsAreaRestricted(McpAccess.CurrentCaller(httpAccessor?.HttpContext)))
+            throw new McpToolException(McpErrorCodes.Forbidden,
+                "query_audit_log is site-wide and is not available to area-restricted API keys.");
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var runtimeDb = await runtime.CreateDbContextAsync(cancellationToken);
         var query = runtimeDb.OperationLogs.AsNoTracking().Where(x => x.Ts >= from && x.Ts <= to);
@@ -210,6 +257,9 @@ public sealed class McpGovernanceTools(
             throw new McpToolException(McpErrorCodes.InvalidArgument, "Provide exactly one of deviceId or areaId.");
         if (deviceId is <= 0 || areaId is <= 0)
             throw new McpToolException(McpErrorCodes.InvalidArgument, "deviceId and areaId must be positive.");
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        if (deviceId is int requestedDevice) McpAccess.RequireDevice(access, requestedDevice);
+        if (areaId is int requestedArea) McpAccess.RequireArea(access, requestedArea);
         var now = ScadaTime.NowMs();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
 
@@ -279,7 +329,6 @@ public sealed class McpGovernanceTools(
         var simulatedUnackAlarmCount = await alarmQuery.CountAsync(x => x.Simulated && x.AckTs == null, cancellationToken);
         var alarmRows = await alarmQuery.OrderBy(x => x.Simulated).ThenByDescending(x => x.Level).ThenByDescending(x => x.StartTs)
             .ThenByDescending(x => x.Id).Take(ContextAlarmLimit + 1).ToListAsync(cancellationToken);
-        var access = new AccessContext(null, [new AccessGrant(Permission.View, null)], await accessModels.GetAsync(cancellationToken));
         var activeAlarms = alarmRows.Take(ContextAlarmLimit).Select(x => AlarmView(x, access)).ToArray();
 
         var gatewayIds = devices.Where(x => x.GatewayId != null).Select(x => x.GatewayId!.Value).Distinct().ToArray();

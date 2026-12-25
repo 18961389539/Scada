@@ -256,7 +256,7 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         var raw = new Dictionary<int, List<HistoryPoint>>();
         var gapSeries = new List<HistorySeries>();
         if (rawTags.Length > 0)
-            foreach (var series in await history.RawAsync(rawTags, from - ReportMath.EdgeMs, to + ReportMath.EdgeMs, ct))
+            await foreach (var series in history.RawStreamAsync(rawTags, from - ReportMath.EdgeMs, to + ReportMath.EdgeMs, ct).WithCancellation(ct))
             {
                 gapSeries.Add(series);
                 raw[series.TagId] = series.Points.Where(p => p.Quality == TagQuality.Good && !p.Simulated && double.IsFinite(p.Value)).OrderBy(p => p.Ts).ToList();

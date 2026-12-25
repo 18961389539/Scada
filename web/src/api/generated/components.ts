@@ -1579,6 +1579,10 @@ export interface components {
             /** Format: int64 */
             dataAsOf: number | string;
         };
+        AlarmActionResponse: {
+            success: boolean;
+            alarm: unknown;
+        };
         /** @enum {unknown} */
         AlarmActiveWhen: "On" | "Off" | "Change";
         AlarmAnalyticsThresholds: {
@@ -1665,6 +1669,9 @@ export interface components {
             critical: number | string;
             /** Format: int32 */
             warning: number | string;
+        };
+        AlarmEscalateRequest: {
+            note?: null | string;
         };
         AlarmFloodAdvice: {
             source: string;
@@ -1852,6 +1859,18 @@ export interface components {
             shelved: boolean;
             suppressed: boolean;
             simulated: boolean;
+            status?: null | string;
+            /** @default false */
+            escalated: boolean;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            mergedCount: number | string;
+            ackUser?: null | string;
+            /** Format: int64 */
+            ackTs?: null | number | string;
+            ackNote?: null | string;
         };
         AlarmIncidentGroup: {
             /** Format: int32 */
@@ -1864,6 +1883,14 @@ export interface components {
             events: components["schemas"]["AlarmIncidentEvent"][];
             firstEvent: components["schemas"]["AlarmIncidentEvent"];
             rootCause: null | components["schemas"]["AlarmRootCauseHint"];
+            correlationGroup?: null | string;
+            /** Format: int64 */
+            rootEventId?: null | number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            mergedCount: number | string;
         };
         AlarmIncidentReport: {
             /** Format: int64 */
@@ -1899,6 +1926,17 @@ export interface components {
             acked: boolean;
             /** Format: int64 */
             startTs: number | string;
+        };
+        AlarmRelatedReport: {
+            /** Format: int64 */
+            alarmId: number | string;
+            correlationGroup: null | string;
+            /** Format: int64 */
+            rootEventId: null | number | string;
+            related: components["schemas"]["AlarmIncidentEvent"][];
+            rootCause: null | components["schemas"]["AlarmRootCauseHint"];
+            /** Format: int32 */
+            mergedCount: number | string;
         };
         AlarmReviewCluster: {
             key: string;
@@ -2078,6 +2116,11 @@ export interface components {
         };
         /** @enum {unknown} */
         AlarmSuppressMode: "None" | "WhenOn" | "WhenOff";
+        AlarmSuppressRequest: {
+            reason: null | string;
+            /** Format: int32 */
+            minutes?: null | number | string;
+        };
         AlarmThresholdsRequest: {
             thresholds: components["schemas"]["AlarmAnalyticsThresholds"];
             /**
@@ -2130,6 +2173,9 @@ export interface components {
         };
         AlarmUnshelveRequest: {
             reason: null | string;
+        };
+        AlarmUnsuppressRequest: {
+            note?: null | string;
         };
         AlarmVerifyDelta: {
             /** Format: int32 */
@@ -2403,6 +2449,231 @@ export interface components {
             outcome: components["schemas"]["AuditDeadLetterReplayOutcome"];
             error?: null | string;
         };
+        BackupCompatibilityCheck: {
+            status: string;
+            canRestore: boolean;
+            requiresMigration: boolean;
+            legacyPackage: boolean;
+            /** Format: int32 */
+            formatVersion: number | string;
+            backupProductVersion: null | string;
+            currentProductVersion: string;
+            reasons: string[];
+            warnings: string[];
+            databases: components["schemas"]["BackupDatabaseCompatibility"][];
+        };
+        BackupContentCounts: {
+            /**
+             * Format: int32
+             * @default 0
+             */
+            devices: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            tags: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            alarmRules: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            hmiPages: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            hmiResources: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            recipes: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            recipeTemplates: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            scripts: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            scriptLibraries: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            templates: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            drivers: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            protocolConfigs: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            users: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            roles: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            roleAssignments: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            areas: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            certificateReferences: number | string;
+        };
+        BackupContentDescriptor: {
+            key: string;
+            title: string;
+            path: string;
+            /** Format: int32 */
+            count: number | string;
+            /** @default true */
+            canonicalInConfigDb: boolean;
+        };
+        BackupDatabaseCompatibility: {
+            database: string;
+            file: string;
+            present: boolean;
+            hasMigrationHistory: boolean;
+            /** Format: int32 */
+            appliedCount: number | string;
+            /** Format: int32 */
+            knownCount: number | string;
+            pendingMigrations: string[];
+            unknownMigrations: string[];
+            status: string;
+            detail?: null | string;
+        };
+        BackupDatabaseVersion: {
+            database: string;
+            file: string;
+            present: boolean;
+            hasMigrationHistory: boolean;
+            appliedMigrations: string[];
+            knownMigrations: string[];
+            pendingMigrations: string[];
+            unknownMigrations: string[];
+            error?: null | string;
+        };
+        BackupDatabaseVersions: {
+            config: null | components["schemas"]["BackupDatabaseVersion"];
+            runtime: null | components["schemas"]["BackupDatabaseVersion"];
+            history: components["schemas"]["BackupDatabaseVersion"][];
+        };
+        BackupFile: {
+            path: string;
+            /** Format: int64 */
+            bytes: number | string;
+            sha256: string;
+        };
+        BackupManifest: {
+            /** Format: date-time */
+            createdAt: string;
+            appVersion: string;
+            configDb: string;
+            /** Format: int32 */
+            devices: number | string;
+            /** Format: int32 */
+            tags: number | string;
+            /** Format: int32 */
+            alarmRules: number | string;
+            /** Format: int32 */
+            historyFiles: number | string;
+            files: components["schemas"]["BackupFile"][];
+            /** @default false */
+            encrypted: boolean;
+            encryption?: null | string;
+            reportsNote?: null | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            formatVersion: number | string;
+            productVersion?: null | string;
+            systemVersion?: null | components["schemas"]["BackupSystemVersion"];
+            databaseVersions?: null | components["schemas"]["BackupDatabaseVersions"];
+            counts?: null | components["schemas"]["BackupContentCounts"];
+            contents?: null | components["schemas"]["BackupContentDescriptor"][];
+            certificateReferences?: null | string[];
+        };
+        BackupRestoreMapping: {
+            source: string;
+            target: string;
+            mode: string;
+        };
+        BackupRestorePlan: {
+            planVersion: string;
+            planId: string;
+            /** Format: date-time */
+            generatedAt: string;
+            /** Format: int32 */
+            backupFormatVersion: number | string;
+            applicationVersion: null | string;
+            productVersion: null | string;
+            compatibility: components["schemas"]["BackupCompatibilityCheck"];
+            steps: components["schemas"]["BackupRestoreStepDefinition"][];
+            mappings: components["schemas"]["BackupRestoreMapping"][];
+            expectedCounts: components["schemas"]["BackupContentCounts"];
+            healthChecks: string[];
+            rollbackStrategy: string;
+            remainingDeployment: string[];
+        };
+        BackupRestorePreview: {
+            fileName: string;
+            ready: boolean;
+            problems: string[];
+            plan: null | components["schemas"]["BackupRestorePlan"];
+            manifest: null | components["schemas"]["BackupManifest"];
+            compatibility: null | components["schemas"]["BackupCompatibilityCheck"];
+        };
+        BackupRestoreStepDefinition: {
+            /** Format: int32 */
+            order: number | string;
+            key: string;
+            title: string;
+            description: string;
+            /** @default true */
+            required: boolean;
+        };
+        BackupSystemVersion: {
+            product: string;
+            version: string;
+            commit: string;
+            buildTime: string;
+            assemblyVersion: string;
+            configSchema?: null | string;
+            runtimeSchema?: null | string;
+            historySchema?: null | string;
+            buildVersion?: null | string;
+        };
         /**
          * @default Hold
          * @enum {unknown}
@@ -2452,6 +2723,18 @@ export interface components {
             nextBottleneckAfterImprovementName: null | string;
             upstreamStarvation: components["schemas"]["WaitAttribution"][];
             downstreamBlocking: components["schemas"]["WaitAttribution"][];
+        };
+        BuildInfo: {
+            product?: string;
+            version?: string;
+            commit?: string;
+            buildTime?: string;
+            schema?: components["schemas"]["BuildInfoSchema"];
+        };
+        BuildInfoSchema: {
+            config?: string;
+            runtime?: string;
+            history?: string;
         };
         BusinessScenarioAssertion: {
             kind: string;
@@ -3021,6 +3304,16 @@ export interface components {
             stateChangedTs?: null | number | string;
             recoveryAction?: null | string;
             operator?: null | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            queueLength: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            lostPoints: number | string;
         };
         CommandApprovalInfo: {
             /** Format: uuid */
@@ -3049,6 +3342,14 @@ export interface components {
             errorCode?: null | string;
             correlationId?: null | string;
         };
+        CommandErrorPayload: {
+            code: string;
+            message: string;
+            traceId: string;
+            category: string;
+            retryable: boolean;
+            details: Record<string, never>;
+        };
         CommandFeedbackEntry: {
             /** Format: int64 */
             ts: number | string;
@@ -3071,6 +3372,12 @@ export interface components {
             text?: null | string;
             /** Format: uuid */
             commandId?: null | string;
+            idempotencyKey?: null | string;
+            /** Format: int64 */
+            expireAt?: null | number | string;
+            /** Format: int32 */
+            expiresInMs?: null | number | string;
+            expectedDeviceState?: null | string;
         };
         CommandResultResponse: {
             success: boolean;
@@ -3087,6 +3394,17 @@ export interface components {
             refusals: null | string[];
             errorCode?: null | string;
             correlationId?: null | string;
+            resultCode?: null | string;
+            /** Format: int64 */
+            executedAt?: null | number | string;
+            status?: null | string;
+            /** @default false */
+            idempotentReplay: boolean;
+            category?: null | string;
+            retryable?: null | boolean;
+            traceId?: null | string;
+            details?: null | Record<string, never>;
+            error?: null | components["schemas"]["CommandErrorPayload"];
         };
         CommandTraceAlarmActivity: {
             /** Format: int64 */
@@ -3162,6 +3480,9 @@ export interface components {
             createdTs: number | string;
             /** Format: int64 */
             completedTs: null | number | string;
+            resultCode?: null | string;
+            /** Format: int64 */
+            executedAt?: null | number | string;
         };
         CommandTraceSequenceRun: {
             /** Format: int32 */
@@ -3218,6 +3539,9 @@ export interface components {
             manualCheckMessage: null | string;
             errorCode?: null | string;
             correlationId?: null | string;
+            resultCode?: null | string;
+            /** Format: int64 */
+            executedAt?: null | number | string;
         };
         CommissioningAcceptanceLink: {
             phase?: string;
@@ -3839,6 +4163,9 @@ export interface components {
          * @enum {unknown}
          */
         ConflictResolution: "Overwrite" | "Skip" | "Rename";
+        ConsistencyRepairRequest: {
+            kind: string;
+        };
         ControlAuditItem: {
             /** Format: int64 */
             id: number | string;
@@ -3920,7 +4247,7 @@ export interface components {
             tagId: number | string;
         };
         /** @enum {unknown} */
-        ControlLockoutKind: "NoOperate" | "Maintenance";
+        ControlLockoutKind: "NoOperate" | "Maintenance" | "EmergencyStop";
         ControlPointRequest: {
             requireConfirm: boolean;
             requireFreshReference: boolean;
@@ -4122,6 +4449,18 @@ export interface components {
             /** Format: int32 */
             rateLimitPerMinute: null | number | string;
             notes: null | string;
+        };
+        CreateWebhookRequest: {
+            url: string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            minLevel?: components["schemas"]["AlarmLevel"];
+            /** @default true */
+            onRecover: boolean;
+            secret?: null | string;
+            name?: null | string;
+            /** Format: int32 */
+            timeoutMs?: null | number | string;
         };
         CSharpScriptCapabilitiesResponse: {
             enabled: boolean;
@@ -4809,6 +5148,32 @@ export interface components {
             /** Format: int32 */
             readBackDelayMs: number | string;
             supportedPlatforms: string[];
+            /** Format: int32 */
+            connectTimeoutMs: number | string;
+            /** Format: int32 */
+            readTimeoutMs: number | string;
+            /** Format: int32 */
+            writeTimeoutMs: number | string;
+            /** Format: int32 */
+            maxConcurrency: number | string;
+            /** Format: int32 */
+            maxBatchSize: number | string;
+            supportedDataTypes: components["schemas"]["TagDataType"][];
+            supportedByteOrders: components["schemas"]["ByteOrder"][];
+            reconnect: components["schemas"]["DriverReconnectPolicyDto"];
+        };
+        DriverReconnectPolicyDto: {
+            enabled: boolean;
+            /** Format: int32 */
+            maxAttempts: number | string;
+            /** Format: int32 */
+            initialDelayMs: number | string;
+            /** Format: int32 */
+            maxDelayMs: number | string;
+            /** Format: double */
+            backoffFactor: number | string;
+            /** Format: int32 */
+            stableResetMs: number | string;
         };
         DutyShift: {
             /** Format: int32 */
@@ -4834,6 +5199,40 @@ export interface components {
         };
         EnableKeyRequest: {
             enabled: boolean;
+        };
+        ExternalApiKeyRotated: {
+            key: components["schemas"]["ExternalApiKeyView"];
+            secret: string;
+            /** Format: int64 */
+            previousSecretValidUntilTs: null | number | string;
+        };
+        ExternalApiKeyView: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            keyPrefix: string;
+            scopes: string[];
+            areaIds: null | (number | string)[];
+            /** Format: int32 */
+            rateLimitPerMinute: number | string;
+            enabled: boolean;
+            /** Format: int64 */
+            createdTs: number | string;
+            createdBy: null | string;
+            /** Format: int64 */
+            lastUsedTs: null | number | string;
+            /** Format: int64 */
+            revokedTs: null | number | string;
+            notes: null | string;
+            /** @default false */
+            areaRestrictionInvalid: boolean;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            keyVersion: number | string;
+            /** Format: int64 */
+            previousKeyExpiresTs?: null | number | string;
         };
         ExternalCommandRequest: {
             /** Format: int32 */
@@ -4865,6 +5264,68 @@ export interface components {
             refusals: null | string[];
             errorCode?: null | string;
             correlationId?: null | string;
+            category?: null | string;
+            retryable?: null | boolean;
+            traceId?: null | string;
+            details?: null | Record<string, never>;
+            error?: null | components["schemas"]["CommandErrorPayload"];
+        };
+        ExternalCursorPageOfExternalTagView: {
+            items: components["schemas"]["ExternalTagView"][];
+            nextCursor: null | string;
+            hasMore: boolean;
+        };
+        ExternalCursorPageOfObject: {
+            items: unknown[];
+            nextCursor: null | string;
+            hasMore: boolean;
+        };
+        ExternalDeprecationPolicy: {
+            headers: string[];
+            /** Format: int32 */
+            minimumNoticeDays: number | string;
+            successorLinkRel: string;
+            rule: string;
+        };
+        ExternalExportRequest: {
+            tagIds: null | (number | string)[];
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            resolution?: null | string;
+            /** Format: int32 */
+            maxPoints?: null | number | string;
+        };
+        ExternalExportView: {
+            exportId: string;
+            status: string;
+            /** Format: int32 */
+            progress: number | string;
+            tagIds: (number | string)[];
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            resolution: null | string;
+            /** Format: int64 */
+            createdAt: number | string;
+            /** Format: int64 */
+            startedAt: null | number | string;
+            /** Format: int64 */
+            completedAt: null | number | string;
+            /** Format: int64 */
+            estimatedSourceRows: number | string;
+            failureReason: null | string;
+            errorCode: null | string;
+            /** Format: int64 */
+            resultBytes: number | string;
+            /** Format: int32 */
+            resultRows: number | string;
+            traceId: string;
+            resultAvailable: boolean;
+            statusUrl: string;
+            resultUrl: string;
         };
         ExternalHealthView: {
             status: string;
@@ -4878,6 +5339,56 @@ export interface components {
             /** Format: int32 */
             pointLimit: number | string;
             series: components["schemas"]["HistorySeries"][];
+        };
+        ExternalMetaHeaders: {
+            version: string;
+            scadaVersion: string;
+            trace: string;
+            correlation: string;
+            rateLimit: string[];
+            retryAfter: string;
+            cursorMore: string;
+            cursorNext: string;
+            idempotency: string;
+        };
+        ExternalMetaLimits: {
+            /** Format: int32 */
+            maxRequestBytes: number | string;
+            /** Format: int32 */
+            maxResponseBytes: number | string;
+            /** Format: int32 */
+            maxTagPageSize: number | string;
+            /** Format: int32 */
+            maxAlarmPageSize: number | string;
+            /** Format: int32 */
+            maxExportTags: number | string;
+            /** Format: int32 */
+            maxExportRangeDays: number | string;
+        };
+        ExternalMetaRateLimit: {
+            /** Format: int32 */
+            limit: number | string;
+            /** Format: int32 */
+            windowSeconds: number | string;
+        };
+        ExternalMetaSdk: {
+            language: string;
+            module: string;
+            version: string;
+        };
+        ExternalMetaView: {
+            apiVersion: string;
+            supportedVersions: string[];
+            deprecated: boolean;
+            /** Format: date-time */
+            serverTime: string;
+            openApiUrl: string;
+            sdk: components["schemas"]["ExternalMetaSdk"];
+            headers: components["schemas"]["ExternalMetaHeaders"];
+            rateLimit: components["schemas"]["ExternalMetaRateLimit"];
+            limits: components["schemas"]["ExternalMetaLimits"];
+            deprecationPolicy: components["schemas"]["ExternalDeprecationPolicy"];
+            capabilities: string[];
         };
         ExternalTagView: {
             /** Format: int32 */
@@ -4911,6 +5422,27 @@ export interface components {
             /** @default false */
             stale: boolean;
         };
+        ExternalWebhookCreatedView: {
+            webhook: components["schemas"]["ExternalWebhookView"];
+            secret: string;
+            secretHeader: string;
+        };
+        ExternalWebhookView: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            url: string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            minLevel: components["schemas"]["AlarmLevel"];
+            onRaise: boolean;
+            onRecover: boolean;
+            enabled: boolean;
+            headerName: null | string;
+            /** Format: int32 */
+            timeoutMs: number | string;
+            supportsIdempotency: boolean;
+        };
         FieldChange: {
             field: string;
             old: null | string;
@@ -4926,6 +5458,51 @@ export interface components {
             ok: boolean;
             recorded: boolean;
             message?: null | string;
+        };
+        GatewayAdminInfo: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            enabled: boolean;
+            connected: boolean;
+            /** Format: int64 */
+            lastSeenTs: number | string;
+            /** Format: int64 */
+            leaseUntilTs: number | string;
+            agentVersion: null | string;
+            appliedRevision: null | string;
+            /** Format: int32 */
+            deviceCount: number | string;
+            /** Format: int64 */
+            pendingBatches: number | string;
+            /** Format: int64 */
+            pendingBytes: number | string;
+            /** Format: int64 */
+            oldestPendingTs: null | number | string;
+            /** Format: int64 */
+            inboxBatches: number | string;
+            /** Format: int64 */
+            inboxBytes: number | string;
+            error: null | string;
+            currentRevision: string;
+            configurationConfirmed: boolean;
+            /** Format: int32 */
+            enabledDeviceCount: number | string;
+            capabilities: string[];
+            adminRevision: string;
+            /** Format: int64 */
+            serverTs: number | string;
+            reportedError: null | string;
+            inboxError: null | string;
+            /** Format: int64 */
+            deadLetterBatches: number | string;
+            /** Format: int64 */
+            deadLetterBytes: number | string;
+            storage?: null | components["schemas"]["GatewayStorageReport"];
+            health?: null | components["schemas"]["GatewayHostHealth"];
+            keyRotation?: null | components["schemas"]["GatewayKeyRotationInfo"];
+            lifecycle?: null | components["schemas"]["GatewayLifecycleStatus"];
+            certificate?: null | components["schemas"]["GatewayCertificateReport"];
         };
         GatewayAssignmentRequest: {
             /** Format: int32 */
@@ -5002,6 +5579,17 @@ export interface components {
             deadLetteredTs: null | number | string;
             failure: null | string;
         };
+        GatewayCertificateReport: {
+            subject: string;
+            thumbprint: string;
+            /** Format: int64 */
+            notAfterTs: number | string;
+            expiringSoon: boolean;
+            expired: boolean;
+            /** Format: int32 */
+            daysRemaining: number | string;
+            warning?: null | string;
+        };
         GatewayCertificateSubmitRequest: {
             certificate: string;
         };
@@ -5030,8 +5618,55 @@ export interface components {
             readBack?: null | number | string;
             readBackText?: null | string;
         };
+        GatewayConfigurationAuditEntry: {
+            /** Format: int64 */
+            ts: number | string;
+            action: string;
+            userName: string;
+            result: string;
+            revision: null | string;
+            details: null | string;
+            /** @default false */
+            pendingDelivery: boolean;
+        };
+        GatewayConfigurationAuditReport: {
+            /** Format: int32 */
+            gatewayId: number | string;
+            currentRevision: string;
+            appliedRevision: null | string;
+            revisions: components["schemas"]["GatewayConfigurationRevisionInfo"][];
+            audit: components["schemas"]["GatewayConfigurationAuditEntry"][];
+        };
+        GatewayConfigurationRevisionInfo: {
+            revision: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int32 */
+            deviceCount: number | string;
+            /** Format: int32 */
+            enabledDeviceCount: number | string;
+            /** Format: int32 */
+            tagCount: number | string;
+            current: boolean;
+            applied: boolean;
+        };
         GatewayCreateRequest: {
             name: string;
+        };
+        GatewayDiagnosticReport: {
+            gateway: components["schemas"]["GatewayAdminInfo"];
+            recovery: components["schemas"]["GatewayRecoveryReport"];
+            configuration: components["schemas"]["GatewayConfigurationAuditReport"];
+            releases: components["schemas"]["GatewayReleaseOperationInfo"][];
+            warnings: components["schemas"]["GatewayDiagnosticWarning"][];
+            /** Format: int64 */
+            generatedTs: number | string;
+        };
+        GatewayDiagnosticWarning: {
+            code: string;
+            message: string;
+            /** @default Warning */
+            severity: string;
         };
         GatewayEngineeringReply: {
             /** Format: uuid */
@@ -5058,6 +5693,8 @@ export interface components {
             capabilities?: null | string[];
             storage?: null | components["schemas"]["GatewayStorageReport"];
             health?: null | components["schemas"]["GatewayHostHealth"];
+            lifecycle?: null | components["schemas"]["GatewayLifecycleStatus"];
+            certificate?: null | components["schemas"]["GatewayCertificateReport"];
         };
         GatewayHello: {
             /** Format: int32 */
@@ -5068,6 +5705,11 @@ export interface components {
             streamId: string;
             agentVersion: string;
             capabilities?: null | string[];
+            /**
+             * Format: int32
+             * @default 1
+             */
+            dataVersion: number | string;
         };
         GatewayHostHealth: {
             processAlive: components["schemas"]["GatewayFacet"];
@@ -5103,6 +5745,31 @@ export interface components {
             /** Format: int64 */
             oldestPendingTs: null | number | string;
             devices: components["schemas"]["GatewayImpactDevice"][];
+        };
+        GatewayKeyRotationInfo: {
+            phase: string;
+            /** Format: int64 */
+            requestedTs: number | string;
+            /** Format: int64 */
+            expiresTs: number | string;
+            requestedBy: null | string;
+            /** Format: int64 */
+            completedTs: null | number | string;
+            completedBy: null | string;
+        };
+        GatewayLifecycleStatus: {
+            state: string;
+            reason?: null | string;
+            currentVersion?: null | string;
+            targetVersion?: null | string;
+            previousVersion?: null | string;
+            operationId?: null | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            updatedTs: number | string;
+            detailedState?: null | string;
         };
         GatewayPauseInterval: {
             /** Format: int64 */
@@ -5207,9 +5874,88 @@ export interface components {
             id: number | string;
             name: string;
         };
+        GatewayReleaseAcknowledgement: {
+            /** Format: uuid */
+            operationId: string;
+            state: string;
+        };
+        GatewayReleaseOffer: {
+            /** Format: int64 */
+            serverTs: number | string;
+            operation: null | components["schemas"]["GatewayReleaseOperation"];
+            /** Format: uuid */
+            activeOperationId?: null | string;
+        };
+        GatewayReleaseOperation: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            targetVersion: string;
+            releaseId: null | string;
+            sha256: null | string;
+            /** Format: int64 */
+            sizeBytes: null | number | string;
+            downloadPath: null | string;
+            /** Format: int64 */
+            expiresTs: number | string;
+            rollbackOnFailure: boolean;
+            fromVersion?: null | string;
+        };
+        GatewayReleaseOperationInfo: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            gatewayId: number | string;
+            kind: string;
+            targetVersion: string;
+            fromVersion: null | string;
+            releaseId: null | string;
+            sha256: null | string;
+            /** Format: int64 */
+            sizeBytes: null | number | string;
+            state: string;
+            error: null | string;
+            errorCode: null | string;
+            rollbackOnFailure: boolean;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            requestedBy: null | string;
+            resultVersion?: null | string;
+            /** Format: int64 */
+            completedTs?: null | number | string;
+        };
+        GatewayReleasePackageInfo: {
+            id: string;
+            version: string;
+            sha256: string;
+            /** Format: int64 */
+            sizeBytes: number | string;
+            product: string;
+            /** Format: int64 */
+            uploadedTs: number | string;
+            uploadedBy: string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            fileCount: number | string;
+        };
+        GatewayReleaseReport: {
+            /** Format: uuid */
+            operationId: string;
+            phase: string;
+            message?: null | string;
+            currentVersion?: null | string;
+            errorCode?: null | string;
+        };
         GatewayRevocationVersionRequest: {
             /** Format: int32 */
             version: number | string;
+        };
+        GatewayRollbackRequest: {
+            reason?: null | string;
         };
         GatewayStorageReport: {
             level: string;
@@ -5285,6 +6031,11 @@ export interface components {
         GatewayUpdateRequest: {
             name: string;
             enabled: boolean;
+        };
+        GatewayUpgradeRequest: {
+            releaseId: string;
+            /** @default true */
+            rollbackOnFailure: boolean;
         };
         GatewayUploadBudgetStatus: {
             /** Format: int32 */
@@ -5487,6 +6238,68 @@ export interface components {
             /** Format: int64 */
             term: number | string;
             actor?: null | string;
+        };
+        HaFaultDrillAcceptance: {
+            code: string;
+            description: string;
+            passed: boolean;
+            evidence: string;
+        };
+        HaFaultDrillArchiveEntry: {
+            id: string;
+            directoryName: string;
+            fileName: string;
+            markdownFileName: string;
+            checksumsFileName: string;
+            sha256: string;
+            markdownSha256: string;
+            /** Format: int64 */
+            bytes: number | string;
+            /** Format: date-time */
+            archivedAt: string;
+            ok: boolean;
+            /** Format: int32 */
+            scenarioCount: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            coversFullMatrix: boolean;
+        };
+        HaFaultDrillCheck: {
+            code: string;
+            description: string;
+            passed: boolean;
+            detail: string;
+        };
+        HaFaultDrillReport: {
+            /** Format: int32 */
+            version?: number | string;
+            id?: string;
+            nodeId?: string;
+            executedBy?: string;
+            environment?: string;
+            topology?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: int64 */
+            durationMs?: number | string;
+            ok?: boolean;
+            coversFullMatrix?: boolean;
+            scenarios?: components["schemas"]["HaFaultDrillScenario"][];
+            acceptance?: components["schemas"]["HaFaultDrillAcceptance"][];
+            artifacts?: string[];
+            summary?: null | string;
+        };
+        HaFaultDrillScenario: {
+            id: string;
+            name: string;
+            injection: string;
+            outcome: string;
+            passed: boolean;
+            /** Format: int64 */
+            durationMs: number | string;
+            checks: components["schemas"]["HaFaultDrillCheck"][];
         };
         HaForwardRequest: {
             actor: string;
@@ -5931,6 +6744,59 @@ export interface components {
         HistoryArchiveRestoreRequest: {
             targetDirectory: null | string;
             overwrite: null | boolean;
+        };
+        HistoryBackendCapabilities: {
+            providerId: string;
+            supportsRaw: boolean;
+            supportsFiveMinuteAggregates: boolean;
+            supportsHourAggregates: boolean;
+            supportsRetentionPreview: boolean;
+            supportsArchive: boolean;
+            supportsBackupPacking: boolean;
+            supportsReplication: boolean;
+            supportsIdempotentBatchWrite: boolean;
+            supportsCompression: boolean;
+            supportsPartitioning: boolean;
+            supportsConcurrentQueries: boolean;
+            /** @default false */
+            experimental: boolean;
+        };
+        HistoryBackendCapabilityView: {
+            key: string;
+            name: string;
+            supported: boolean;
+            experimental: boolean;
+            detail: string;
+        };
+        HistoryBackendStatusView: {
+            /** Format: date-time */
+            generatedAt: string;
+            providerId: string;
+            displayName: string;
+            experimental: boolean;
+            supportLevel: string;
+            notice: string;
+            capabilities: components["schemas"]["HistoryBackendCapabilities"];
+            capabilityItems: components["schemas"]["HistoryBackendCapabilityView"][];
+            storageLayout: string;
+            partitionStrategy: null | string;
+            /** Format: int32 */
+            partitionCount: number | string;
+            partitions: string[];
+            archiveRoot: string;
+            /** Format: int32 */
+            archiveCount: number | string;
+            /** Format: int64 */
+            archiveBytes: number | string;
+            /** Format: int64 */
+            archiveOriginalBytes: number | string;
+            /** Format: double */
+            archiveCompressionRatio: number | string;
+            /** Format: date-time */
+            lastArchiveAt: null | string;
+            backup: null | components["schemas"]["PostgresBackupStatusView"];
+            replication: components["schemas"]["PostgresReplicationStatusView"];
+            warnings: string[];
         };
         HistoryBaseline: {
             /** Format: int64 */
@@ -7658,6 +8524,54 @@ export interface components {
             displayValue: string;
             simulated: boolean;
         };
+        MetricAlertEvaluation: {
+            /** Format: int64 */
+            evaluatedTs: number | string;
+            /** Format: int32 */
+            revision: number | string;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: int32 */
+            rulesEvaluated: number | string;
+            findings: components["schemas"]["MetricAlertFinding"][];
+        };
+        MetricAlertFinding: {
+            ruleId: string;
+            metric: string;
+            labels: string;
+            /** Format: double */
+            value: number | string;
+            comparator: string;
+            /** Format: double */
+            threshold: number | string;
+            severity: string;
+            message: string;
+        };
+        MetricThresholdDocument: {
+            /** Format: int32 */
+            revision: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            updatedBy: string;
+            rules: components["schemas"]["MetricThresholdRule"][];
+        };
+        MetricThresholdRule: {
+            id: string;
+            metric: string;
+            comparator: string;
+            /** Format: double */
+            threshold: number | string;
+            /** @default warning */
+            severity: string;
+            /** @default true */
+            enabled: boolean;
+            description?: null | string;
+        };
+        MetricThresholdUpdateRequest: {
+            /** Format: int32 */
+            revision: number | string;
+            rules: components["schemas"]["MetricThresholdRule"][];
+        };
         NotificationChannelRequest: {
             name: string;
             type: components["schemas"]["NotificationChannelType"];
@@ -7680,6 +8594,35 @@ export interface components {
             /** Format: int32 */
             timeoutMs?: number | string;
         };
+        NotificationChannelStatusView: {
+            /** Format: int32 */
+            channelId: number | string;
+            name: string;
+            type: string;
+            enabled: boolean;
+            status: string;
+            /** Format: int32 */
+            pending: number | string;
+            /** Format: int32 */
+            retrying: number | string;
+            /** Format: int32 */
+            sent24h: number | string;
+            /** Format: int32 */
+            failed24h: number | string;
+            /** Format: int32 */
+            deadLetter: number | string;
+            /** Format: int32 */
+            reassigned24h: number | string;
+            /** Format: int64 */
+            lastSuccessTs: null | number | string;
+            /** Format: int64 */
+            lastFailureTs: null | number | string;
+            lastError: null | string;
+            /** Format: int32 */
+            routes: number | string;
+            /** Format: int64 */
+            revision: number | string;
+        };
         /** @enum {unknown} */
         NotificationChannelType: "Email" | "Webhook" | "SmsHttp";
         NotificationChannelView: {
@@ -7693,6 +8636,30 @@ export interface components {
             settings: null | components["schemas"]["NotificationChannelSettings"];
             hasSecret: boolean;
             secret: null | string;
+        };
+        NotificationOutboxSummary: {
+            /** Format: int32 */
+            pending: number | string;
+            /** Format: int32 */
+            retrying: number | string;
+            /** Format: int32 */
+            sent24h: number | string;
+            /** Format: int32 */
+            finalFailed: number | string;
+            /** Format: int32 */
+            deadLetter: number | string;
+            /** Format: int32 */
+            acknowledgedDeadLetter: number | string;
+            /** Format: int32 */
+            reassigned24h: number | string;
+            /** Format: int32 */
+            maxAttempts: number | string;
+            /** Format: int32 */
+            retryBaseSec: number | string;
+            /** Format: int32 */
+            retryMaxSec: number | string;
+            /** Format: int32 */
+            retentionDays: number | string;
         };
         NotificationRoute: {
             /** Format: int32 */
@@ -8898,6 +9865,143 @@ export interface components {
             operatingSystem: string;
             runtime: string;
             capabilities: components["schemas"]["ProtocolCapability"][];
+        };
+        PostgresBackupFileView: {
+            fileName: string;
+            /** Format: int64 */
+            bytes: number | string;
+            sha256: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: int64 */
+            totalRows: number | string;
+            verified: boolean;
+            problem: null | string;
+        };
+        PostgresBackupResult: {
+            backupId: string;
+            fileName: string;
+            filePath: string;
+            sha256: string;
+            /** Format: int64 */
+            bytes: number | string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: int64 */
+            totalRows: number | string;
+            tables: components["schemas"]["PostgresBackupTableResult"][];
+        };
+        PostgresBackupStatusView: {
+            /** Format: date-time */
+            lastSuccessfulBackupAt: null | string;
+            lastBackupFileName: null | string;
+            lastBackupSha256: null | string;
+            /** Format: int64 */
+            lastBackupBytes: null | number | string;
+            /** Format: int64 */
+            lastBackupTotalRows: null | number | string;
+            /** Format: date-time */
+            lastBackupVerifiedAt: null | string;
+            lastBackupVerifyOk: null | boolean;
+            /** Format: date-time */
+            lastRestoreDrillAt: null | string;
+            lastRestoreDrillOk: null | boolean;
+            lastRestoreDrillDatabase: null | string;
+            /** Format: int64 */
+            lastRestoreDrillDurationMs: null | number | string;
+            lastRestoreDrillError: null | string;
+            /** Format: double */
+            lastBackupAgeHours: null | number | string;
+            backupOverdue: boolean;
+            backupExpired: boolean;
+            /** Format: int32 */
+            backupFileCount: number | string;
+            /** Format: int64 */
+            totalBackupBytes: number | string;
+            backups: components["schemas"]["PostgresBackupFileView"][];
+            warnings: string[];
+        };
+        PostgresBackupTableResult: {
+            table: string;
+            /** Format: int64 */
+            rowCount: number | string;
+            /** Format: int64 */
+            payloadBytes: number | string;
+            payloadSha256: string;
+            months: string[];
+        };
+        PostgresBackupTableVerification: {
+            table: string;
+            hashOk: boolean;
+            countOk: boolean;
+            /** Format: int64 */
+            expectedRows: number | string;
+            /** Format: int64 */
+            actualRows: number | string;
+            /** Format: int64 */
+            payloadBytes: number | string;
+            expectedSha256: string;
+            actualSha256: string;
+            problems: string[];
+        };
+        PostgresBackupVerification: {
+            fileName: string;
+            filePath: string;
+            ok: boolean;
+            fileHashOk: boolean;
+            manifestOk: boolean;
+            tables: components["schemas"]["PostgresBackupTableVerification"][];
+            problems: string[];
+            actualSha256: string;
+            expectedSha256: null | string;
+            /** Format: date-time */
+            checkedAt: string;
+        };
+        PostgresReplicationStatusView: {
+            isInRecovery: boolean;
+            role: string;
+            /** Format: int32 */
+            connectedStandbys: number | string;
+            syncState: null | string;
+            /** Format: int64 */
+            replicationLagBytes: null | number | string;
+            plan: string;
+            notes: string[];
+        };
+        PostgresRestoreDrillResult: {
+            backupFileName: string;
+            ok: boolean;
+            temporaryDatabase: string;
+            /** Format: int64 */
+            durationMs: number | string;
+            restore: null | components["schemas"]["PostgresRestoreResult"];
+            problems: string[];
+            /** Format: date-time */
+            finishedAt: string;
+        };
+        PostgresRestoreResult: {
+            fileName: string;
+            ok: boolean;
+            targetDatabase: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt: string;
+            /** Format: int64 */
+            durationMs: number | string;
+            tables: components["schemas"]["PostgresRestoreTableVerification"][];
+            problems: string[];
+        };
+        PostgresRestoreTableVerification: {
+            table: string;
+            /** Format: int64 */
+            expectedRows: number | string;
+            /** Format: int64 */
+            actualRows: number | string;
+            rowCountOk: boolean;
+            expectedSha256: string;
+            actualSha256: string;
+            checksumOk: boolean;
         };
         ProblemDetails: {
             type?: null | string;
@@ -11064,6 +12168,10 @@ export interface components {
         RetentionCleanupRequest: {
             previewId: null | string;
         };
+        RotateKeyRequest: {
+            /** Format: int32 */
+            gracePeriodMinutes?: null | number | string;
+        };
         /** @enum {unknown} */
         S7Cpu: "S7200" | "S7300" | "S7400" | "S71200" | "S71500";
         ScreenAction: {
@@ -11448,6 +12556,7 @@ export interface components {
         };
         SecurityConfigurationReport: {
             environment: string;
+            configurationLevel: string;
             /** Format: date-time */
             evaluatedAt: string;
             ready: boolean;
@@ -12246,7 +13355,7 @@ export interface components {
             tags: null | components["schemas"]["TagBatchItem"][];
         };
         /** @enum {unknown} */
-        TagDataType: "Bool" | "Int16" | "UInt16" | "Int32" | "UInt32" | "Float" | "Double" | "String" | null;
+        TagDataType: "Bool" | "Int16" | "UInt16" | "Int32" | "UInt32" | "Float" | "Double" | "String";
         TagDeleteCheckItem: {
             /** Format: int32 */
             id: number | string;
@@ -13103,35 +14212,6 @@ export interface components {
             /** Format: int32 */
             cycleTagId?: null | number | string;
         };
-        TraceabilityJobResponse: {
-            /** Format: int32 */
-            id: number | string;
-            name: string;
-            enabled: boolean;
-            /** Format: int32 */
-            triggerTagId: number | string;
-            snSource: components["schemas"]["TraceabilitySnSource"];
-            snFormat: components["schemas"]["TraceabilitySnFormat"];
-            snTagIds: (number | string)[];
-            fields: components["schemas"]["TraceabilityField"][];
-            /** Format: int32 */
-            scanExpirySeconds: number | string;
-            duplicateCheckEnabled: boolean;
-            /** Format: int64 */
-            revision: number | string;
-            canConfigure: boolean;
-            canScan: boolean;
-            status: components["schemas"]["TraceabilityStatus"];
-            scanner: components["schemas"]["TraceabilityScannerOptions"];
-            scannerStatus: components["schemas"]["TraceabilityScannerStatus"];
-            /** Format: int32 */
-            duplicateCheckWindowDays: number | string;
-            warning: null | string;
-            /** @default false */
-            allowSimulated: boolean;
-            /** Format: int32 */
-            cycleTagId?: null | number | string;
-        };
         TraceabilityJobVersionResponse: {
             /** Format: int32 */
             jobId: number | string;
@@ -13552,10 +14632,7 @@ export interface components {
             operator: null | string;
             note: null | string;
         };
-        /**
-         * @default Normal
-         * @enum {unknown}
-         */
+        /** @enum {unknown} */
         TraceabilityRunKind: "Normal" | "Rework" | "Retest";
         /** @enum {unknown} */
         TraceabilityScanEncoding: "Utf8" | "Ascii";
@@ -13574,10 +14651,6 @@ export interface components {
             terminator?: components["schemas"]["TraceabilityScanTerminator"];
             encoding?: components["schemas"]["TraceabilityScanEncoding"];
             allowedSources?: string[];
-        };
-        TraceabilityScannerStatus: {
-            state: string;
-            error?: null | string;
         };
         TraceabilityScanRequest: {
             sn: string;
@@ -13638,22 +14711,6 @@ export interface components {
             lastTs: number | string;
             latestOutcome: string;
             runKinds: string[];
-        };
-        TraceabilityStatus: {
-            /** Format: int32 */
-            jobId: number | string;
-            state: string;
-            pendingSn: null | string;
-            /** Format: int64 */
-            scanExpiresTs: null | number | string;
-            /** Format: int32 */
-            reply: null | number | string;
-            error: null | string;
-            runKind?: components["schemas"]["TraceabilityRunKind"];
-            /** Format: int64 */
-            originalRecordId?: null | number | string;
-            cycleNo?: null | string;
-            rawSn?: null | string;
         };
         /** @enum {unknown} */
         TraceabilityTcpMode: "Client" | "Server";
@@ -13817,6 +14874,37 @@ export interface components {
             basis: string;
             evidence: string;
         };
+        WorkerHealthEntry: {
+            name: string;
+            tier: components["schemas"]["WorkerTier"];
+            status: components["schemas"]["WorkerHealthStatus"];
+            /** Format: int32 */
+            failureCount: number | string;
+            /** Format: int32 */
+            consecutiveFailures: number | string;
+            /** Format: int32 */
+            retryLimit: number | string;
+            /** Format: int32 */
+            queueCapacity: number | string;
+            /** Format: int32 */
+            queueDepth: number | string;
+            /** Format: int64 */
+            lastSuccessTs: number | string;
+            /** Format: int64 */
+            lastFailureTs: number | string;
+            lastError: null | string;
+        };
+        WorkerHealthSnapshot: {
+            /** Format: int64 */
+            generatedTs: number | string;
+            coreReady: boolean;
+            failedCoreWorkers: string[];
+            workers: components["schemas"]["WorkerHealthEntry"][];
+        };
+        /** @enum {unknown} */
+        WorkerHealthStatus: "Healthy" | "Degraded" | "CircuitOpen" | "Stopped";
+        /** @enum {unknown} */
+        WorkerTier: "CoreSafety" | "CoreData" | "NonCore";
         WorkOrderCompletionReviewView: {
             /** Format: int32 */
             workOrderId: number | string;

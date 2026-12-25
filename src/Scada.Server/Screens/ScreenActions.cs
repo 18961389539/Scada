@@ -5,7 +5,9 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Server.Auth;
+using Scada.Server.Control;
 using Scada.Server.Endpoints;
+using Scada.Server.Screens.Dtos;
 using Scada.Server.Services;
 
 namespace Scada.Server.Screens;
@@ -22,7 +24,7 @@ internal static class ScreenActions
         if (screen?.PublishedJson is null) return Results.NotFound();
         if (screen.PublishedRevision != request.PublishedRevision)
             return ApiProblem.Conflict("画面已更新，请刷新后再操作");
-        var published = JsonSerializer.Deserialize<ScreenDocument>(screen.PublishedJson, Json)!;
+        var published = ScreenDocumentCodec.Parse(screen.PublishedJson);
         if (ScreenPublication.RequiresRepublish(published))
             return ApiProblem.Conflict(ScreenPublication.RepublishMessage);
         var node = published.Nodes.FirstOrDefault(x => x.Id == nodeId);
@@ -42,7 +44,7 @@ internal static class ScreenActions
         if (request.RequestId == Guid.Empty || request.CommandId == Guid.Empty) return EndpointHelpers.BadRequest("命令标识无效");
         if (request.Value is double requested && !double.IsFinite(requested)) return EndpointHelpers.BadRequest("命令值无效");
         var type = node?.Type;
-        var actor = ControlEndpoints.Actor(http);
+        var actor = ControlHttp.Actor(http);
         var source = $"画面 {screen.Name} 图元 {nodeId}";
         using var auditScope = string.IsNullOrWhiteSpace(AuditContext.CurrentCommandId) && resolvedCommandId is Guid auditId
             ? AuditContext.WithMetadata(null, auditId.ToString())

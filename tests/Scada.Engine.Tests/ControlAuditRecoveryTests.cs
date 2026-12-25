@@ -76,7 +76,7 @@ public sealed class ControlAuditRecoveryTests
         Assert.Equal(0, await fixture.CountLogsAsync());
 
         var backlog = await audit.GetBacklogAsync();
-        Assert.Equal(2, backlog.PendingCount);
+        Assert.Equal(3, backlog.PendingCount);
         Assert.True(backlog.OldestPendingTs > 0);
         Assert.InRange(backlog.OldestPendingTs, DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds(), DateTimeOffset.UtcNow.AddSeconds(5).ToUnixTimeMilliseconds());
 
@@ -86,18 +86,19 @@ public sealed class ControlAuditRecoveryTests
         var recovery = new ControlAuditRecoveryService(restartedAudit);
         var delivered = await recovery.RecoverOnceAsync();
 
-        Assert.Equal(2, delivered);
+        Assert.Equal(3, delivered);
         Assert.Equal(0, (await restartedAudit.GetBacklogAsync()).PendingCount);
         var logs = await fixture.LoadLogsAsync();
-        Assert.Equal(2, logs.Count);
+        Assert.Equal(3, logs.Count);
         Assert.Contains(logs, x => x.CommandId == commandId.ToString() && x.EventPhase == ControlAuditPhases.Intent);
+        Assert.Contains(logs, x => x.CommandId == commandId.ToString() && x.EventPhase == ControlAuditPhases.Execution);
         Assert.Contains(logs, x => x.CommandId == commandId.ToString() && x.EventPhase == ControlAuditPhases.Result && x.Result.Contains("成功"));
         Assert.Equal(1, fixture.Collector.Writes);
 
         // 重复补偿不会产生重复记录，补偿期间设备写入次数保持为 0。
         var again = await recovery.RecoverOnceAsync();
         Assert.Equal(0, again);
-        Assert.Equal(2, await fixture.CountLogsAsync());
+        Assert.Equal(3, await fixture.CountLogsAsync());
         Assert.Equal(1, fixture.Collector.Writes);
     }
 
@@ -110,7 +111,7 @@ public sealed class ControlAuditRecoveryTests
         fixture.Fault.Unwritable = true;
         var result = await commands.SubmitAsync(new ControlSubmission(fixture.Tag.Id, 9, new ControlActor(1, "op"), ControlOrigin.Operator, "ops"), default);
         Assert.True(result.Success);
-        Assert.Equal(2, (await audit.GetBacklogAsync()).PendingCount);
+        Assert.Equal(3, (await audit.GetBacklogAsync()).PendingCount);
 
         fixture.Fault.Unwritable = false;
         var restartedAudit = fixture.NewAudit();
@@ -121,7 +122,7 @@ public sealed class ControlAuditRecoveryTests
             var deadline = DateTime.UtcNow.AddSeconds(10);
             while (DateTime.UtcNow < deadline)
             {
-                if (await fixture.CountLogsAsync() == 2 && (await restartedAudit.GetBacklogAsync()).PendingCount == 0) break;
+                if (await fixture.CountLogsAsync() == 3 && (await restartedAudit.GetBacklogAsync()).PendingCount == 0) break;
                 await Task.Delay(100);
             }
         }
@@ -130,7 +131,7 @@ public sealed class ControlAuditRecoveryTests
             await recovery.StopAsync(default);
         }
 
-        Assert.Equal(2, await fixture.CountLogsAsync());
+        Assert.Equal(3, await fixture.CountLogsAsync());
         Assert.Equal(0, (await restartedAudit.GetBacklogAsync()).PendingCount);
         Assert.Equal(1, fixture.Collector.Writes);
     }
@@ -248,7 +249,7 @@ public sealed class ControlAuditRecoveryTests
         Assert.Equal(GatewayCommandOutcome.Unknown, result.Outcome);
         Assert.False(result.Success);
         var logs = await fixture.LoadLogsAsync();
-        Assert.Equal(2, logs.Count);
+        Assert.Equal(3, logs.Count);
         var resultRow = Assert.Single(logs, x => x.EventPhase == ControlAuditPhases.Result);
         Assert.StartsWith("结果未知：", resultRow.Result);
         Assert.Contains("\"outcome\":\"Unknown\"", resultRow.Details);
@@ -313,6 +314,7 @@ public sealed class ControlAuditRecoveryTests
             await using (var db = configFactory.CreateDbContext())
             {
                 await db.Database.MigrateAsync();
+                db.Users.Add(new User { Id = 1, UserName = "op", Role = UserRole.Operator, Enabled = true });
                 db.Devices.Add(device);
                 await db.SaveChangesAsync();
                 tag.DeviceId = device.Id;

@@ -23,7 +23,8 @@ public sealed class McpQueryTools(
     IRealtimeCache cache,
     ICollectorControl collector,
     HistoryQueryService history,
-    AlarmService alarms)
+    AlarmService alarms,
+    IHttpContextAccessor? httpAccessor = null)
 {
     [McpServerTool(Name = "search_tags", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Search SCADA tags across all areas by name/description, device, area, data type, unit or writability. areaId matches physical tags by their device's area and other tags by their explicit area. Returns at most 100 tags with areaId and writable, plus nextAfterId for paging. Does not read the field device.")]
@@ -41,17 +42,30 @@ public sealed class McpQueryTools(
         ValidatePage(afterId, limit);
         if (keyword?.Length > 100) throw new McpToolException(McpErrorCodes.InvalidArgument, "keyword must not exceed 100 characters.");
         if (unit is { Length: > 50 }) throw new McpToolException(McpErrorCodes.InvalidArgument, "unit must not exceed 50 characters.");
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        var visibleAreas = McpAccess.VisibleAreas(access);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var query = db.Tags.AsNoTracking().Where(x => x.Id > afterId);
-        if (deviceId is not null)
+        if (visibleAreas is not null)
         {
-            if (deviceId <= 0 || !await db.Devices.AnyAsync(x => x.Id == deviceId, cancellationToken))
+            var areaIds = visibleAreas.ToArray();
+            query = areaIds.Length == 0
+                ? query.Where(_ => false)
+                : query.Where(x =>
+                    (x.Kind == TagKind.Physical && db.Devices.Any(d => d.Id == x.DeviceId && areaIds.Contains(d.AreaId)))
+                    || (x.Kind != TagKind.Physical && x.AreaId != null && areaIds.Contains(x.AreaId.Value)));
+        }
+        if (deviceId is int requestedDevice)
+        {
+            if (requestedDevice <= 0 || !await db.Devices.AnyAsync(x => x.Id == requestedDevice, cancellationToken)
+                || !access.CanDevice(Permission.View, requestedDevice))
                 throw new McpToolException(McpErrorCodes.NotFound, "Device does not exist.");
-            query = query.Where(x => x.DeviceId == deviceId);
+            query = query.Where(x => x.DeviceId == requestedDevice);
         }
         if (areaId is int area)
         {
-            if (area <= 0 || !await db.Areas.AnyAsync(x => x.Id == area, cancellationToken))
+            if (area <= 0 || !await db.Areas.AnyAsync(x => x.Id == area, cancellationToken)
+                || !access.Has(Permission.View, area))
                 throw new McpToolException(McpErrorCodes.NotFound, "Area does not exist.");
             query = query.Where(x =>
                 (x.Kind == TagKind.Physical && db.Devices.Any(d => d.Id == x.DeviceId && d.AreaId == area))
@@ -76,7 +90,8 @@ public sealed class McpQueryTools(
             ? new Dictionary<int, int>()
             : await db.Devices.AsNoTracking().Where(x => pageDeviceIds.Contains(x.Id))
                 .Select(x => new { x.Id, x.AreaId }).ToDictionaryAsync(x => x.Id, x => x.AreaId, cancellationToken);
-        return new(rows.Take(limit).Select(x => new McpTag(x.Id, x.Name, x.DeviceId,
+        var visibleRows = rows.Take(limit).Where(x => access.CanTag(Permission.View, x.Id)).ToArray();
+        return new(visibleRows.Select(x => new McpTag(x.Id, x.Name, x.DeviceId,
                 x.Kind == TagKind.Physical
                     ? (x.DeviceId is int id && deviceAreas.TryGetValue(id, out var area) ? area : (int?)null)
                     : x.AreaId,
@@ -92,8 +107,15 @@ public sealed class McpQueryTools(
         [Description("Page size, 1 to 100.")] int limit = 50)
     {
         ValidatePage(afterId, limit);
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        var visibleAreas = McpAccess.VisibleAreas(access);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var query = db.Devices.AsNoTracking().Where(x => x.Id > afterId);
+        if (visibleAreas is not null)
+        {
+            var areaIds = visibleAreas.ToArray();
+            query = areaIds.Length == 0 ? query.Where(_ => false) : query.Where(x => areaIds.Contains(x.AreaId));
+        }
         var rows = await query.OrderBy(x => x.Id).Take(limit + 1)
             .Select(x => new { x.Id, x.Name, x.Enabled }).ToListAsync(cancellationToken);
         var statuses = collector.GetStatuses().ToDictionary(x => x.DeviceId);
@@ -109,6 +131,7 @@ public sealed class McpQueryTools(
     {
         var ids = ValidateIds(tagIds, 100);
         await factory.RequireTagsAsync(ids, cancellationToken);
+        McpAccess.RequireTags(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken), ids);
         var values = cache.GetMany(ids);
         var present = values.Select(x => x.TagId).ToHashSet();
         return new(values.Select(x => new McpValue(x.TagId, x.Value, x.Quality.ToString(), x.Ts, x.SourceTs, x.Error, x.Text, x.Simulated)).ToArray(),
@@ -129,6 +152,7 @@ public sealed class McpQueryTools(
         if (maxPoints is < 20 or > 1000)
             throw new McpToolException(McpErrorCodes.InvalidArgument, "maxPoints must be between 20 and 1000.");
         await factory.RequireTagsAsync(ids, cancellationToken);
+        McpAccess.RequireTags(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken), ids);
         try
         {
             var result = await history.QueryAsync(ids, from, to, cancellationToken, maxPoints);
@@ -162,8 +186,9 @@ public sealed class McpQueryTools(
             if (from is null || to is null) throw new McpToolException(McpErrorCodes.InvalidArgument, "Alarm history requires from and to.");
             ValidateRange(from.Value, to.Value);
         }
-        var access = new AccessContext(null, [new AccessGrant(Permission.View, null)], await accessModels.GetAsync(cancellationToken));
-        var rows = await alarms.QueryAsync(from, to, activeOnly, limit + 1, cancellationToken, skip: offset);
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        var rows = await alarms.QueryAsync(from, to, activeOnly, limit + 1, cancellationToken, skip: offset,
+            filter: AlarmEndpoints.VisibilityFilter(access, Permission.View));
         var capped = rows.Count > limit && offset + limit > 10000;
         return new(rows.Take(limit).Select(x => AlarmEndpoints.View(x, access)).ToArray(),
             rows.Count > limit && !capped ? offset + limit : null, capped, ScadaTime.NowMs());

@@ -47,6 +47,7 @@ public sealed class NotificationRoutingSnapshot
     // 网关级报警不属于任何区域，只走全区域路由。与 AlarmNotificationDispatcher.AreasOfAsync 保持一致。
     public int[] AreasOf(AlarmEvent alarm)
     {
+        if (alarm.FloodAreaId is int floodArea) return [floodArea];
         if (alarm.TagId is int tag) return TagAreas.TryGetValue(tag, out var areas) ? areas : DefaultAreas;
         if (alarm.DeviceId is int device) return DeviceAreas.TryGetValue(device, out var area) ? [area] : DefaultAreas;
         return [];

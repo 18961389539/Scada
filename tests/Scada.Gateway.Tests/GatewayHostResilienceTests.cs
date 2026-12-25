@@ -24,6 +24,25 @@ namespace Scada.Gateway.Tests;
 public class GatewayHostResilienceTests
 {
     [Fact]
+    public async Task CenterProtocolRejectionMovesGatewayToFailedInsteadOfSilentRetryLoop()
+    {
+        await using var rig = await HostRig.CreateAsync();
+        rig.Incompatible = true;
+        var agent = rig.NewAgent(); await agent.StartAsync(default);
+        try
+        {
+            await Until(async () => await rig.StatusAsync() is { } s
+                && s.TryGetProperty("lifecycleState", out var state) && state.GetString() == GatewayLifecycleStates.Failed);
+            var status = (await rig.StatusAsync())!;
+            Assert.Contains("不兼容", status.GetProperty("error").GetString());
+            Assert.Contains("不兼容", status.GetProperty("lifecycle").GetProperty("reason").GetString());
+            Assert.Equal(GatewayLifecycleStates.Failed, status.GetProperty("lifecycle").GetProperty("state").GetString());
+            Assert.Equal(0, rig.Runtime.Starts);
+        }
+        finally { await agent.StopAsync(default); agent.Dispose(); }
+    }
+
+    [Fact]
     public async Task OfflineColdStartShowsFiveFacetsSeparatelyAndKeepsConfirmedConfiguration()
     {
         await using var rig = await HostRig.CreateAsync();
@@ -239,7 +258,7 @@ public class GatewayHostResilienceTests
         public GatewayAgentOptions Options = null!;
         public readonly FakeRuntime Runtime = new();
         public GatewayConfiguration Configuration = new(new string('A', 64), [], []);
-        public volatile bool Offline, Revoked;
+        public volatile bool Offline, Revoked, Incompatible;
         public readonly ConcurrentQueue<GatewayHeartbeat> Heartbeats = new();
         public string Revision => Configuration.Revision;
         private readonly List<GatewayAgentService> _agents = [];
@@ -254,6 +273,8 @@ public class GatewayHostResilienceTests
             {
                 if (rig.Offline) return Results.StatusCode(503);
                 if (rig.Revoked) return Results.Unauthorized();
+                if (rig.Incompatible && action == "hello")
+                    return Results.Json(new { code = "gateway.version_incompatible", message = "版本不兼容，拒绝连接" }, statusCode: 426);
                 var now = ScadaTime.NowMs();
                 switch (action)
                 {

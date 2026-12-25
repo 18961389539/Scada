@@ -135,7 +135,7 @@ public static class AuthEndpoints
                     loggerFactory.CreateLogger(nameof(AuthEndpoints)).LogWarning("登录失败：用户名 {UserName} 不存在，来源 {Address}", request.UserName, key);
                 }
 
-                return ApiProblem.FromStatus(401, "用户名或密码错误");
+                return ApiProblem.FromStatus(401, "用户名或密码错误", ApiErrorCodes.InvalidCredentials);
             }
 
             throttle.Reset(key);

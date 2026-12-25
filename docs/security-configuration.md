@@ -1,26 +1,41 @@
 # 安全生产配置与密钥来源
 
-本文对应 P0-06。目标是在不改变业务配置和数据库格式的前提下，让生产环境的认证、外部接口和部署密钥默认安全、可诊断、可迁移。
+本文对应 P0-06/P0-2。目标是在不改变业务配置和数据库格式的前提下，让生产环境的认证、外部接口和部署密钥默认安全、可诊断、可迁移，并在启动阶段 fail-fast。
 
-## 1. 生产启动安全门
+## 1. 配置等级与生产启动安全门
 
-非 `Development` 环境启动时统一评估安全配置；所有错误汇总后一次抛出，错误信息只含配置键和修复建议，不回显值。
+通过 `ASPNETCORE_ENVIRONMENT` 映射四档配置等级（未知环境按 Production 处理）：
+
+| 等级 | 用途 | 启动策略 |
+|---|---|---|
+| Development | 本地开发 | 可使用默认值、临时 JWT 密钥与本地 HTTP |
+| Test | 自动化测试 | 可使用临时数据库、临时证书与临时 JWT 密钥 |
+| Staging | 现场预验收 | 启用全部安全门禁，缺少关键配置拒绝启动 |
+| Production | 生产 | 缺少关键安全配置直接在启动阶段失败 |
+
+`Staging` / `Production` 启动时由 `ProductionConfigurationValidator` 统一评估安全配置；所有错误汇总后一次写入 `startup.log`、控制台并抛出，错误信息只含配置键和修复建议，不回显值，不会等到首个登录或请求才暴露。生产环境首次运行不再自动生成明文 HTTP 站点配置，部署时必须从 [appsettings.Production.example.json](../src/Scada.Server/appsettings.Production.example.json) 复制并补齐现场安全配置。
 
 | 检查项 | 生产默认行为 | 修复方式 |
 |---|---|---|
-| `Jwt:Key` | 缺失或不足 32 字节拒绝启动 | 经环境变量或受限权限密钥文件提供随机密钥 |
+| `Jwt:Key` | 缺失、不足 32 字节或使用临时密钥拒绝启动 | 经环境变量或受限权限密钥文件提供随机密钥 |
 | JWT 来源 | 只接受外部 Provider、环境变量、受限权限密钥文件或权限合格的站点文件 | 迁移后关闭 `Security:AllowLegacyConfigSecrets` |
-| HTTPS | 未配置 HTTPS、可信反向代理或显式风险开关时拒绝启动 | 配置 Kestrel HTTPS，或启用反向代理并设置 `Security:ReverseProxyTerminatesTls=true` |
+| HTTPS / `AllowInsecureHttp` | 未配置 HTTPS 或可信反向代理拒绝启动；生产/预验收禁止 `Security:AllowInsecureHttp=true` | 配置 Kestrel HTTPS，或启用反向代理并设置 `Security:ReverseProxyTerminatesTls=true` |
 | Secure Cookie | 未显式配置时默认 `true` | 明文 HTTP 演练才显式设 `Jwt:RequireSecureCookies=false` |
-| MCP 来源 | 可用来源限定为回环、明确网段或显式 `*`（`*` 产生告警） | 正式部署写明确回环或受控网段，或关闭 `Mcp:Enabled` |
+| MCP 来源 | 开启 MCP 但 `AllowedCidrs` 为空或为 `*` 时失败 | 配置明确回环/受控网段，或关闭 `Mcp:Enabled` |
+| 外部 REST 认证 | 开启 REST 但 `AllowApiKey` 与 `AllowJwt` 均关闭时失败 | 至少启用一种认证方式，或关闭 `External:Rest:Enabled` |
+| 反向代理 | 启用反向代理但无可信代理，或声明终结 TLS 却未启用代理时失败 | 配置 `Scada:ReverseProxy:KnownProxies` |
+| 数据库连接 | 使用示例/占位连接串或 `:memory:` 时失败 | 配置现场真实持久化路径/连接串 |
+| 备份/日志目录 | 目录不可写或路径实际为文件时失败 | 授予服务账号写权限 |
+| 证书路径 | Kestrel/对外 TCP/OPC UA/报表/网关 CA 或吊销列表路径不存在时失败 | 放置证书或修正路径 |
+| 网关 mTLS | 要求 `Gateway:MtlsMode=Strict`、客户端 CA 与 `MtlsTrustPath` 完整，禁止回环 HTTP；可信代理头需配置反向代理 | 按生产模板配置网关 mTLS |
 | 主备密钥 | 启用 HA 时要求至少 32 字符并检查来源 | 通过 Secret Provider 提供，不使用明文普通配置 |
 
 ### 显式兼容开关
 
-- `Security:AllowInsecureHttp=true`：允许生产环境在明文 HTTP 上提供认证接口，安全诊断持续告警。只适用于受控内网或反向代理尚未纳入启动声明的过渡期。
+- `Security:AllowInsecureHttp=true`：仅在 Development/Test 等级可用；Staging/Production 会直接启动失败。
 - `Security:AllowLegacyConfigSecrets=true`：允许 `Jwt:Key` / `Ha:SharedKey` 继续来自普通配置或命令行。用于旧部署迁移，生产长期配置应关闭。
 
-便携首启自动生成的 `data/appsettings.Site.json` 与 Windows/Linux 默认安装模板会显式写入内网 HTTP 风险开关，并保持原默认行为可用；正式上线应改为 HTTPS 后移除开关。
+仅 Test 环境便携首启会自动生成临时 `data/appsettings.Site.json`；Staging/Production 不自动生成明文风险配置，缺少配置直接 fail-fast。
 
 ## 2. Secret Provider 与来源优先级
 
@@ -76,6 +91,6 @@ API Key 仍只在创建时返回一次明文，数据库只保存前缀与 SHA-2
 
 1. 升级前备份站点文件与 `data/`。
 2. 将 `Jwt:Key`、`Ha:SharedKey`、备份口令、证书口令迁移到环境变量或 `data/secrets/`，设置文件权限。
-3. HTTPS 部署移除 `Security:AllowInsecureHttp`；仅内网 HTTP 过渡保留显式开关，并同步设置 `Jwt:RequireSecureCookies=false`。
+3. 从站点配置移除 `Security:AllowInsecureHttp` 并配置 HTTPS；Development/Test 如临时使用明文 HTTP，仅在对应等级保留显式开关。
 4. 确认启动日志与 `/api/security/diagnostics` 无错误；如临时启用 `Security:AllowLegacyConfigSecrets`，迁移完成后改回 `false`。
 5. 轮换曾出现在仓库、日志或普通配置中的 JWT/HA 密钥；删除文件不能替代轮换。

@@ -39,6 +39,8 @@ public sealed class ApiContractTests : IClassFixture<AuthorizationTests.Site>
         Assert.Equal("configuration", body.RootElement.GetProperty("category").GetString());
         Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("title").GetString()));
         Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("traceId").GetString()));
+        Assert.False(body.RootElement.GetProperty("retryable").GetBoolean());
+        Assert.Equal(JsonValueKind.Object, body.RootElement.GetProperty("details").ValueKind);
     }
 
     [Fact]
@@ -56,5 +58,65 @@ public sealed class ApiContractTests : IClassFixture<AuthorizationTests.Site>
         Assert.False(string.IsNullOrWhiteSpace(message));
         Assert.Equal(message, body.RootElement.GetProperty("title").GetString());
         Assert.Equal(message, body.RootElement.GetProperty("detail").GetString());
+        Assert.False(body.RootElement.GetProperty("retryable").GetBoolean());
+        Assert.Equal(JsonValueKind.Object, body.RootElement.GetProperty("details").ValueKind);
+        var headerTrace = response.Headers.GetValues("X-Trace-Id").Single();
+        Assert.Equal(headerTrace, body.RootElement.GetProperty("traceId").GetString());
+    }
+
+    [Fact]
+    public async Task EmptyEndpointErrorsAndUnmatchedRoutesAreNormalized()
+    {
+        using var admin = await _site.ClientAsync("admin");
+        using (var missing = await admin.GetAsync("/api/devices/99999999"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            var headerTrace = missing.Headers.GetValues("X-Trace-Id").Single();
+            using var body = JsonDocument.Parse(await missing.Content.ReadAsStringAsync());
+            Assert.Equal("not_found", body.RootElement.GetProperty("code").GetString());
+            Assert.Equal("business", body.RootElement.GetProperty("category").GetString());
+            Assert.False(body.RootElement.GetProperty("retryable").GetBoolean());
+            Assert.Equal(JsonValueKind.Object, body.RootElement.GetProperty("details").ValueKind);
+            Assert.Equal(headerTrace, body.RootElement.GetProperty("traceId").GetString());
+        }
+
+        using (var route = await admin.GetAsync("/api/p1-2-route-that-does-not-exist"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, route.StatusCode);
+            using var body = JsonDocument.Parse(await route.Content.ReadAsStringAsync());
+            Assert.Equal("route_not_found", body.RootElement.GetProperty("code").GetString());
+            Assert.Equal("/api/p1-2-route-that-does-not-exist", body.RootElement.GetProperty("details").GetProperty("path").GetString());
+        }
+
+        using var op = await _site.ClientAsync("opA");
+        using (var forbidden = await op.PostAsJsonAsync("/api/tags", _site.TagBody(_site.DeviceA, "越权")))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            using var body = JsonDocument.Parse(await forbidden.Content.ReadAsStringAsync());
+            Assert.Equal("forbidden", body.RootElement.GetProperty("code").GetString());
+            Assert.False(body.RootElement.GetProperty("retryable").GetBoolean());
+            Assert.Equal("Configure", body.RootElement.GetProperty("details").GetProperty("permission").GetString());
+        }
+
+        using var anonymous = _site.CreateClient();
+        using (var unauthorized = await anonymous.GetAsync("/api/tags"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+            using var body = JsonDocument.Parse(await unauthorized.Content.ReadAsStringAsync());
+            Assert.Equal("unauthorized", body.RootElement.GetProperty("code").GetString());
+            Assert.False(body.RootElement.GetProperty("retryable").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task InvalidLoginUsesStableCodeInsteadOfTextContract()
+    {
+        using var anonymous = _site.CreateClient();
+        using var response = await anonymous.PostAsJsonAsync("/api/auth/login", new { userName = "admin", password = "wrong-password" });
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_credentials", body.RootElement.GetProperty("code").GetString());
+        Assert.Equal("business", body.RootElement.GetProperty("category").GetString());
+        Assert.False(body.RootElement.GetProperty("retryable").GetBoolean());
     }
 }

@@ -96,6 +96,10 @@ public sealed class AlarmFloodEnduranceTests
         try
         {
             await engine.StartAsync(CancellationToken.None);
+            // 必须在引擎完成边沿游标初始化后再发布，否则首批样本会被当成启动前历史跳过，
+            // 之后由缓存重评测时时间戳变成墙钟时间，甚至打乱同批洪水首出判定。
+            await EnduranceWait.UntilAsync(() => bus.Subscriptions.Any(x => x.Lane == "Alarm"),
+                TimeSpan.FromSeconds(10), "报警引擎未订阅报警通道", monitor);
             for (var round = 0; round < totalRounds; round++)
             {
                 monitor.CheckStall();
@@ -115,14 +119,22 @@ public sealed class AlarmFloodEnduranceTests
 
             await using var check = runtimeFactory.CreateDbContext();
             var alarms = await check.AlarmEvents.AsNoTracking().ToListAsync();
-            var criticalDb = alarms.Where(x => x.Level == AlarmLevel.Critical).ToList();
+            // 新报警状态机在进入洪水时额外产生“洪水系统级告警”（RuleId/DeviceId/TagId 为空），
+            // 规则报警数量与关键报警丢失口径只统计规则驱动事件，系统级告警单独核对闭环。
+            var ruleAlarms = alarms.Where(x => x.RuleId != null).ToList();
+            var floodSystemAlarms = alarms.Where(x => x.RuleId == null && x.FloodAreaId != null).ToList();
+            var criticalDb = ruleAlarms.Where(x => x.Level == AlarmLevel.Critical).ToList();
             var firstOutCount = alarms.Count(x => x.FirstOut);
-            var openCount = alarms.Count(x => x.EndTs == null);
+            var openCount = ruleAlarms.Count(x => x.EndTs == null);
+            var openFloodSystemCount = floodSystemAlarms.Count(x => x.EndTs == null);
             var suppressNotifications = notifier.SuppressLevels.ToArray();
             var suppressedWarnings = suppressNotifications.Count(x => x <= AlarmLevel.Warning);
             var suppressedCritical = suppressNotifications.Count(x => x > AlarmLevel.Warning);
+            var criticalLoss = Math.Max(0, totalCritical - criticalDb.Count) + suppressedCritical;
 
-            Assert.Equal(totalAlarms, alarms.Count);
+            Assert.Equal(totalAlarms, ruleAlarms.Count);
+            Assert.True(floodSystemAlarms.Count > 0 && floodSystemAlarms.Count <= areas,
+                $"洪水系统级告警数量异常：{floodSystemAlarms.Count}（区域 {areas}）");
             Assert.Equal(totalCritical, criticalDb.Count);
             Assert.Equal(0, openCount);
             Assert.True(suppressedWarnings > 0, "洪水抑制未实际触发");
@@ -134,14 +146,18 @@ public sealed class AlarmFloodEnduranceTests
             monitor.Counter("区域数", areas);
             monitor.Counter("每区域规则数", rulesPerArea);
             monitor.Counter("洪水轮次", totalRounds);
-            monitor.Counter("报警事件总数", alarms.Count);
+            monitor.Counter("报警事件总数", ruleAlarms.Count);
+            monitor.Counter("洪水系统级告警数", floodSystemAlarms.Count);
+            monitor.Counter("未关闭洪水系统级告警数", openFloodSystemCount);
             monitor.Counter("关键报警数", criticalDb.Count);
+            monitor.Counter("关键报警丢失", criticalLoss);
             monitor.Counter("洪水抑制低等级报警通知数", suppressedWarnings);
             monitor.Counter("洪水抑制关键报警通知数", suppressedCritical);
             monitor.Counter("首出报警记录数", firstOutCount);
+            monitor.Gate("关键报警丢失", "0 条", $"{criticalLoss} 条（应产生 {totalCritical}，落库 {criticalDb.Count}，被抑制 {suppressedCritical}）", criticalLoss == 0);
             monitor.Gate("洪水抑制", "仅抑制 ≤Warning，关键报警全部发声", $"抑制低等级 {suppressedWarnings}，关键被抑制 {suppressedCritical}", suppressedWarnings > 0 && suppressedCritical == 0);
             monitor.Gate("报警恢复", "全部闭环", $"未恢复 {openCount}", openCount == 0);
-            monitor.FinishAndAssert(unexpectedDataLoss: (int)Math.Abs(alarms.Count - totalAlarms), duplicateControl: 0, requireLatency: false);
+            monitor.FinishAndAssert(unexpectedDataLoss: (int)Math.Abs(ruleAlarms.Count - totalAlarms), duplicateControl: 0, requireLatency: false);
         }
         finally
         {
@@ -212,6 +228,8 @@ public sealed class AlarmFloodEnduranceTests
         try
         {
             await engine.StartAsync(CancellationToken.None);
+            await EnduranceWait.UntilAsync(() => bus.Subscriptions.Any(x => x.Lane == "Alarm"),
+                TimeSpan.FromSeconds(10), "报警引擎未订阅报警通道", monitor);
             var stopwatch = Stopwatch.StartNew();
             var sampleTs = ScadaTime.NowMs();
             foreach (var rule in ruleList)
@@ -230,18 +248,29 @@ public sealed class AlarmFloodEnduranceTests
 
             await using var check = runtimeFactory.CreateDbContext();
             var alarms = await check.AlarmEvents.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
-            Assert.Equal(totalAlarms, alarms.Count);
+            var ruleAlarms = alarms.Where(x => x.RuleId != null).ToList();
+            var floodSystemAlarms = alarms.Where(x => x.RuleId == null && x.FloodAreaId != null).ToList();
+            Assert.Equal(totalAlarms, ruleAlarms.Count);
+            Assert.True(floodSystemAlarms.Count > 0, "1000 条报警触发洪水后未产生系统级洪水告警");
             Assert.Equal((long)totalAlarms, notifier.Raises);
             Assert.Equal(0, alarms.Count(x => x.AckTs != null));
+            var expectedCritical = ruleList.Count(x => x.Level == AlarmLevel.Critical);
+            var actualCritical = ruleAlarms.Count(x => x.Level == AlarmLevel.Critical && !x.Suppressed);
+            var criticalLoss = Math.Max(0, expectedCritical - actualCritical);
 
             // 所有应记录报警均可追溯：每条报警都有一条同编号的 raise 活动记录，且事件与活动一一对应。
             var raiseActivities = await check.AlarmActivities.AsNoTracking()
                 .Where(x => x.Action == "raise").OrderBy(x => x.AlarmEventId).ToListAsync();
-            Assert.Equal(totalAlarms, raiseActivities.Count);
-            Assert.Equal(alarms.Select(x => (long)x.Id).ToArray(), raiseActivities.Select(x => (long)x.AlarmEventId).ToArray());
+            var alarmIds = alarms.Select(x => (long)x.Id).ToHashSet();
+            var ruleAlarmIds = ruleAlarms.Select(x => (long)x.Id).ToHashSet();
+            var ruleRaiseActivities = raiseActivities.Where(x => ruleAlarmIds.Contains(x.AlarmEventId)).ToList();
+            Assert.Equal(totalAlarms, ruleRaiseActivities.Count);
+            Assert.Equal(ruleAlarms.Select(x => (long)x.Id).ToArray(), ruleRaiseActivities.Select(x => (long)x.AlarmEventId).ToArray());
+            Assert.Equal(alarms.Count, raiseActivities.Count);
+            Assert.All(raiseActivities, x => Assert.Contains(x.AlarmEventId, alarmIds));
 
             Assert.True(notifier.Suppresses > 0, "洪水抑制未实际触发");
-            Assert.True(alarms.Any(x => x.Level == AlarmLevel.Critical && !x.Suppressed), "关键报警不应被隐藏");
+            Assert.True(ruleAlarms.Any(x => x.Level == AlarmLevel.Critical && !x.Suppressed), "关键报警不应被隐藏");
 
             // 洪水/根因分析：1000 条原始报警全部进入分析结果，关键报警全部保留，无自动确认。
             var deviceDict = deviceList.ToDictionary(d => d.Id, d => new AlarmFloodDevice(d.Id, d.Name, d.AreaId));
@@ -249,25 +278,28 @@ public sealed class AlarmFloodEnduranceTests
                 .Select(i => new AlarmFloodDependency(i, i, i + 1, "产线", "", true)).ToList();
             var now = ScadaTime.NowMs();
             var analysis = AlarmFloodAnalyzer.Analyze(new AlarmFloodAnalyzerInput(
-                alarms, dependencies, deviceDict,
+                ruleAlarms, dependencies, deviceDict,
                 new Dictionary<int, AlarmFloodRuleInfo>(), [], [], new Dictionary<int, int>(),
-                new Dictionary<long, long>(), alarms.Min(x => x.StartTs) - 1, now + 1, now,
+                new Dictionary<long, long>(), ruleAlarms.Min(x => x.StartTs) - 1, now + 1, now,
                 WindowMinutes: 10, FloodThreshold: settings.AlarmFloodThreshold,
                 ChatterCount: 3, ChatterWindowSec: 60));
             Assert.Equal(totalAlarms, analysis.LoadedEvents);
             Assert.Equal(totalAlarms, analysis.Groups.Sum(g => g.EventCount));
-            Assert.Equal(alarms.Count(x => x.Level == AlarmLevel.Critical), analysis.Summary.CriticalEvents);
-            Assert.Equal(alarms.Count(x => x.Suppressed), analysis.Summary.SuppressedEvents);
+            Assert.Equal(ruleAlarms.Count(x => x.Level == AlarmLevel.Critical), analysis.Summary.CriticalEvents);
+            Assert.Equal(ruleAlarms.Count(x => x.Suppressed), analysis.Summary.SuppressedEvents);
             Assert.All(analysis.Groups.SelectMany(g => g.Events), e => Assert.False(e.Acknowledged));
 
-            monitor.Counter("报警事件总数", alarms.Count);
+            monitor.Counter("报警事件总数", ruleAlarms.Count);
+            monitor.Counter("洪水系统级告警数", floodSystemAlarms.Count);
             monitor.Counter("raise 活动记录数", raiseActivities.Count);
+            monitor.Counter("关键报警丢失", criticalLoss);
             monitor.Counter("洪水抑制低等级通知数", (int)notifier.Suppresses);
             monitor.Counter("关键报警数", analysis.Summary.CriticalEvents);
             monitor.Counter("分析事件总数", analysis.Summary.TotalEvents);
+            monitor.Gate("关键报警丢失", "0 条", $"{criticalLoss} 条（应产生 {expectedCritical}，未被抑制且落库 {actualCritical}）", criticalLoss == 0);
             monitor.Gate("10 秒 1000 条报警", "墙钟耗时 ≤ 10s 且无崩溃",
                 $"耗时 {elapsed.TotalSeconds:F2}s，事件 {alarms.Count}，活动 {raiseActivities.Count}",
-                elapsed <= TimeSpan.FromSeconds(10) && alarms.Count == totalAlarms);
+                elapsed <= TimeSpan.FromSeconds(10) && ruleAlarms.Count == totalAlarms && floodSystemAlarms.Count > 0);
             monitor.FinishAndAssert(unexpectedDataLoss: 0, duplicateControl: 0, requireLatency: false);
         }
         finally
@@ -291,7 +323,8 @@ public sealed class AlarmFloodEnduranceTests
         {
             _options = new DbContextOptionsBuilder<RuntimeDbContext>()
                 .UseSqlite($"Data Source={dbPath};Pooling=False;Default Timeout=30")
-                .AddInterceptors(Pragmas).Options;
+                .AddInterceptors(Pragmas)
+                .Options;
         }
 
         public RuntimeFactory(SqliteConnection connection)
@@ -324,6 +357,7 @@ public sealed class AlarmFloodEnduranceTests
     private sealed class FloodNotifier(EnduranceMonitor monitor) : IAlarmNotifier
     {
         private readonly ConcurrentQueue<AlarmLevel> _suppressLevels = new();
+        private readonly ConcurrentQueue<string> _trace = new();
         private readonly SemaphoreSlim _signal = new(0, int.MaxValue);
         private long _raises;
         private long _recovers;
@@ -344,7 +378,8 @@ public sealed class AlarmFloodEnduranceTests
                 if (remaining <= TimeSpan.Zero)
                 {
                     owner.RecordDeadlock(because);
-                    throw new TimeoutException($"{because}（raise={Raises}, recover={Recovers}, suppress={Suppresses}）");
+                    var tail = _trace.Count > 40 ? _trace.Reverse().Take(40).Reverse() : _trace;
+                    throw new TimeoutException($"{because}（raise={Raises}, recover={Recovers}, suppress={Suppresses}；轨迹：{string.Join(",", tail)}）");
                 }
                 await _signal.WaitAsync(remaining < TimeSpan.FromMilliseconds(100) ? remaining : TimeSpan.FromMilliseconds(100));
             }
@@ -352,6 +387,8 @@ public sealed class AlarmFloodEnduranceTests
 
         public Task PublishAlarmAsync(AlarmEvent alarm, string action, CancellationToken cancellationToken = default)
         {
+            while (_trace.Count >= 200) _trace.TryDequeue(out _);
+            _trace.Enqueue($"{alarm.RuleId?.ToString() ?? "system"}:{action}:{alarm.Level}");
             if (action == "raise")
             {
                 Interlocked.Increment(ref _raises);
@@ -370,4 +407,5 @@ public sealed class AlarmFloodEnduranceTests
             return Task.CompletedTask;
         }
     }
+
 }

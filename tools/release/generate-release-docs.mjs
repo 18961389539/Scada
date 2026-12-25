@@ -27,8 +27,12 @@ function git(argsList) {
   catch { return '' }
 }
 
+const generatedNames = new Set([
+  'SHA256SUMS.txt', 'checksums.txt', 'release.json', 'RELEASE_NOTES.md', 'release-notes.md',
+  'DATABASE_MIGRATION.md', 'ROLLBACK.md', 'sbom.cdx.json', 'sbom.spdx.json', 'migration-report.json'
+])
 const assets = readdirSync(assetsDir, { withFileTypes: true })
-  .filter(entry => entry.isFile() && !entry.name.endsWith('.sha256') && !entry.name.endsWith('.verify-public.pem') && entry.name !== 'SHA256SUMS.txt')
+  .filter(entry => entry.isFile() && !entry.name.endsWith('.sha256') && !entry.name.endsWith('.verify-public.pem') && !generatedNames.has(entry.name))
   .map(entry => entry.name).sort()
 
 const packages = []
@@ -41,20 +45,42 @@ for (const name of assets) {
   if (existsSync(sidecar)) declared = readFileSync(sidecar, 'utf8').trim().split(/\s+/)[0] ?? ''
   const actual = sha256(bytes)
   if (declared && declared.toLowerCase() !== actual) throw new Error(`归档摘要不一致：${name}（声明 ${declared}，实际 ${actual}）`)
-  const entry = { name, sha256: actual, size: bytes.length, product: '', version: '', commit: '', dependencies: 0, sbom: null }
+  const entry = {
+    name, sha256: actual, size: bytes.length, product: '', version: '', commit: '',
+    dependencies: 0, sbom: null, sbomSpdx: null, buildInfo: null, migrationReport: null
+  }
   if (name.endsWith('.zip')) {
     try {
       const zipEntries = readZip(bytes, { maxEntryBytes: 1024 * 1024 * 1024, maxTotalBytes: 3 * 1024 * 1024 * 1024 })
       const map = new Map(zipEntries.map(item => [item.name.replaceAll('\\', '/'), item.data]))
+      const requiredInside = [
+        'release-manifest.json', 'dependencies.json', 'sbom.cdx.json', 'sbom.spdx.json',
+        'build-info.json', 'release-notes.md', 'checksums.txt', 'migration-report.json', 'SHA256SUMS.txt'
+      ]
+      const missing = requiredInside.filter(file => !map.has(file))
+      if (missing.length) throw new Error(`缺少统一发布元数据：${missing.join('、')}`)
       const manifest = JSON.parse(map.get('release-manifest.json').toString('utf8'))
+      const buildInfo = JSON.parse(map.get('build-info.json').toString('utf8'))
+      const migrationReport = JSON.parse(map.get('migration-report.json').toString('utf8'))
+      const sbomSpdx = JSON.parse(map.get('sbom.spdx.json').toString('utf8'))
       entry.product = manifest.product
       entry.version = manifest.version
       entry.commit = manifest.commit
       entry.dependencies = (manifest.dependencies ?? []).length
       entry.sbom = map.get('sbom.cdx.json')?.toString('utf8') ?? null
+      entry.sbomSpdx = sbomSpdx
+      entry.buildInfo = buildInfo
+      entry.migrationReport = migrationReport
       if (entry.version !== version || entry.commit.toLowerCase() !== commit.toLowerCase()) {
         throw new Error(`包 ${name} 的版本/提交号不一致：${entry.version} @ ${entry.commit}`)
       }
+      if (buildInfo.version !== version || !entry.commit.toLowerCase().startsWith(String(buildInfo.commit ?? '').toLowerCase())) {
+        throw new Error(`包 ${name} 的 build-info.json 与发布版本/提交号不一致：${buildInfo.version} @ ${buildInfo.commit}`)
+      }
+      if (migrationReport.version !== version || String(migrationReport.commit ?? '').toLowerCase() !== entry.commit.toLowerCase()) {
+        throw new Error(`包 ${name} 的 migration-report.json 与发布版本/提交号不一致`)
+      }
+      if (sbomSpdx.spdxVersion !== 'SPDX-2.3') throw new Error(`包 ${name} 的 sbom.spdx.json 版本不受支持`)
       packages.push(entry)
       if (entry.sbom) {
         const sbom = JSON.parse(entry.sbom)
@@ -87,18 +113,74 @@ if (aggregateSbom) {
   aggregateSbom.components.sort((a, b) => a['bom-ref'].localeCompare(b['bom-ref']))
   writeFileSync(join(outputDir, 'sbom.cdx.json'), JSON.stringify(aggregateSbom, null, 2) + '\n')
 }
-const sumNames = [...assets]
-if (aggregateSbom && !sumNames.includes('sbom.cdx.json')) sumNames.push('sbom.cdx.json')
-const resolveAsset = name => existsSync(join(assetsDir, name)) ? join(assetsDir, name) : join(outputDir, name)
-const sums = sumNames.map(name => `${sha256(readFileSync(resolveAsset(name)))}  ${name}`).join('\n') + '\n'
-writeFileSync(join(outputDir, 'SHA256SUMS.txt'), sums, 'ascii')
+
+let aggregateSpdx = null
+if (packages.length) {
+  const rootId = 'SPDXRef-Package-Scada-Release'
+  const slug = value => String(value).replace(/[^A-Za-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'package'
+  aggregateSpdx = {
+    spdxVersion: 'SPDX-2.3',
+    dataLicense: 'CC0-1.0',
+    SPDXID: 'SPDXRef-DOCUMENT',
+    name: `Scada.Release@${version}`,
+    documentNamespace: `https://scada.invalid/spdx/Scada.Release/${encodeURIComponent(version)}/${encodeURIComponent(commit)}`,
+    creationInfo: {
+      created: new Date().toISOString(),
+      creators: ['Tool: tools/release/generate-release-docs.mjs-1.0', 'Organization: SCADA']
+    },
+    documentDescribes: [rootId],
+    packages: [{
+      SPDXID: rootId, name: 'Scada.Release', versionInfo: version, downloadLocation: 'NOASSERTION',
+      filesAnalyzed: false, licenseConcluded: 'NOASSERTION', licenseDeclared: 'NOASSERTION',
+      copyrightText: 'NOASSERTION', primaryPackagePurpose: 'APPLICATION',
+      comment: `scada:commit=${commit}; scada:build=${build}`
+    }],
+    relationships: [{ spdxElementId: 'SPDXRef-DOCUMENT', relationshipType: 'DESCRIBES', relatedSpdxElement: rootId }]
+  }
+  for (const pkg of packages) {
+    const prefix = slug(pkg.name)
+    const ids = new Map()
+    for (const item of pkg.sbomSpdx?.packages ?? []) {
+      const id = `SPDXRef-${prefix}-${String(item.SPDXID).replace(/^SPDXRef-/, '')}`
+      ids.set(item.SPDXID, id)
+      aggregateSpdx.packages.push({ ...item, SPDXID: id })
+    }
+    for (const relation of pkg.sbomSpdx?.relationships ?? []) {
+      if (relation.relationshipType === 'DESCRIBES') continue
+      const from = ids.get(relation.spdxElementId)
+      const to = ids.get(relation.relatedSpdxElement)
+      if (from && to) aggregateSpdx.relationships.push({ spdxElementId: from, relationshipType: relation.relationshipType, relatedSpdxElement: to })
+    }
+    const appId = ids.get('SPDXRef-Package-App')
+    if (appId) aggregateSpdx.relationships.push({ spdxElementId: rootId, relationshipType: 'CONTAINS', relatedSpdxElement: appId })
+  }
+  writeFileSync(join(outputDir, 'sbom.spdx.json'), JSON.stringify(aggregateSpdx, null, 2) + '\n')
+}
+
+const migrationBase = packages.find(pkg => pkg.migrationReport)?.migrationReport
+if (migrationBase) {
+  const aggregateMigration = {
+    ...migrationBase,
+    product: 'Scada.Release',
+    packages: packages.map(pkg => ({
+      name: pkg.name, product: pkg.product, version: pkg.version, commit: pkg.commit,
+      schema: pkg.migrationReport?.schema ?? pkg.buildInfo?.schema ?? null
+    }))
+  }
+  writeFileSync(join(outputDir, 'migration-report.json'), JSON.stringify(aggregateMigration, null, 2) + '\n')
+}
 
 const gitRange = previousTag ? `${previousTag}..HEAD` : ''
 const changes = git(['log', '--pretty=format:- %h %s', ...(gitRange ? [gitRange] : ['-n', '20'])])
 const releaseData = {
   product: 'Scada', version, commit, build, createdUtc: new Date().toISOString(),
   previousTag: previousTag || null,
-  packages, assets: assets.map(name => ({ name, sha256: sha256(readFileSync(join(assetsDir, name))), size: readFileSync(join(assetsDir, name)).length }))
+  packages: packages.map(({ sbom, sbomSpdx, buildInfo, migrationReport, ...rest }) => ({
+    ...rest,
+    buildTime: buildInfo?.buildTime ?? null,
+    schema: buildInfo?.schema ?? null
+  })),
+  assets: assets.map(name => ({ name, sha256: sha256(readFileSync(join(assetsDir, name))), size: readFileSync(join(assetsDir, name)).length }))
 }
 writeFileSync(join(outputDir, 'release.json'), JSON.stringify(releaseData, null, 2) + '\n')
 
@@ -112,14 +194,18 @@ ${previousTag ? `- 上一版本标签：\`${previousTag}\`` : '- 首次带标签
 
 ## 发布包
 
-每个 ZIP 包内均包含 \`release-manifest.json\`（版本号、构建提交号、依赖清单与逐文件 SHA-256）、
-\`release-manifest.sig\`（发布者 RSA-SHA256 签名）、\`SHA256SUMS.txt\`、\`dependencies.json\` 与 \`sbom.cdx.json\`(CycloneDX 1.5)。
+每个 ZIP 包内均包含 \`build-info.json\`（统一版本/提交号/构建时间/三库 schema）、\`release-notes.md\`、
+\`checksums.txt\`、\`sbom.spdx.json\`（SPDX 2.3）、\`migration-report.json\`，以及
+\`release-manifest.json\`（逐文件 SHA-256）、\`release-manifest.sig\`（发布者 RSA-SHA256 签名）、
+\`SHA256SUMS.txt\`、\`dependencies.json\` 与 \`sbom.cdx.json\`(CycloneDX 1.5)。
 
 | 文件 | 产品 | 版本 | 提交号 | 依赖数 | 大小 | SHA-256 |
 |---|---|---|---|---:|---:|---|
 ${pkgRows || '| — | — | — | — | — | — | — |'}
 
-其他发布资产：\`release-public.pem\`（验签公钥）、\`sbom.cdx.json\`（汇总 SBOM）、\`SHA256SUMS.txt\`（全部资产摘要）、\`RELEASE_NOTES.md\`、\`DATABASE_MIGRATION.md\`、\`ROLLBACK.md\`、\`release.json\`。
+其他发布资产：\`release-public.pem\`（验签公钥）、\`build-info.json\`（顶层统一构建信息）、\`sbom.cdx.json\` / \`sbom.spdx.json\`（汇总 SBOM）、
+\`migration-report.json\`（数据库迁移报告）、\`SHA256SUMS.txt\` / \`checksums.txt\`（全部资产摘要）、
+\`RELEASE_NOTES.md\` / \`release-notes.md\`、\`DATABASE_MIGRATION.md\`、\`ROLLBACK.md\`、\`release.json\`。
 
 ## 安装前验签（必须）
 
@@ -136,6 +222,7 @@ node tools/release/verify-release-package.mjs <包>.zip --public-key release-pub
 ${changes || '- 无可用提交记录'}
 `
 writeFileSync(join(outputDir, 'RELEASE_NOTES.md'), releaseNotes, 'utf8')
+writeFileSync(join(outputDir, 'release-notes.md'), releaseNotes, 'utf8')
 
 const migrationRoot = resolve('src/Scada.Data/Migrations')
 const contexts = ['Config', 'Runtime', 'History']
@@ -231,4 +318,14 @@ SCADA_REQUIRE_SIGNATURE=1 SCADA_PUBLIC_KEY=./release-public.pem sudo ./install.s
 校验失败时返回非零并保留当前可启动版本；请核对下载链路与公钥来源，不要绕过验签。
 `
 writeFileSync(join(outputDir, 'ROLLBACK.md'), rollbackDoc, 'utf8')
+
+const resolveAsset = name => existsSync(join(assetsDir, name)) ? join(assetsDir, name) : join(outputDir, name)
+const generatedTopLevel = [
+  'sbom.cdx.json', 'sbom.spdx.json', 'migration-report.json', 'release-notes.md', 'RELEASE_NOTES.md',
+  'DATABASE_MIGRATION.md', 'ROLLBACK.md', 'release.json'
+].filter(name => existsSync(join(outputDir, name)))
+const sumNames = [...new Set([...assets, ...generatedTopLevel])].sort()
+const sums = sumNames.map(name => `${sha256(readFileSync(resolveAsset(name)))}  ${name}`).join('\n') + '\n'
+writeFileSync(join(outputDir, 'SHA256SUMS.txt'), sums, 'ascii')
+writeFileSync(join(outputDir, 'checksums.txt'), sums, 'ascii')
 console.log(`发行文档完成：${version} @ ${commit.slice(0, 12)}，${packages.length} 个发布包，${assets.length} 个发布资产`)

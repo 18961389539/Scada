@@ -1,4 +1,5 @@
 
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using Scada.Core.Enums;
 using Scada.Core.Models;
@@ -6,6 +7,8 @@ using Scada.Core.Models;
 namespace Scada.Collector.Observability;
 
 public sealed record CollectorLatencyPercentiles(string Protocol, int Samples, double P50Ms, double P95Ms, double P99Ms);
+public sealed record CollectorProtocolReliability(string Protocol, long Polls, long PollFailures, double ReadFailureRate,
+    long LostPoints, long Commands, long CommandFailures, long WriteDurationCount, double WriteDurationAvgMs);
 
 /// <summary>
 /// 采集侧指标。诊断 DTO 只服务人看的面板，趋势与告警需要可聚合的时间序列：
@@ -25,6 +28,9 @@ public static class CollectorMetrics
     private static readonly Histogram<double> BusWait = Meter.CreateHistogram<double>("scada.collector.bus.wait", "ms", "共享总线排队等待");
     private static readonly Histogram<double> StageDuration = Meter.CreateHistogram<double>("scada.collector.stage.duration", "ms", "采集各阶段耗时（排队/传输/解码/回读）");
     private static readonly Counter<long> Commands = Meter.CreateCounter<long>("scada.collector.commands", "{command}", "写命令结果");
+    private static readonly Counter<long> Lost = Meter.CreateCounter<long>("scada.collector.points.lost", "{point}", "采集失败未获得有效样本的测点数");
+    private static readonly Histogram<double> WriteDuration = Meter.CreateHistogram<double>("scada.collector.write.duration", "ms", "设备写入及回读耗时");
+    private static readonly ConcurrentDictionary<ProtocolType, ReliabilityState> Reliability = new();
     private static readonly ObservableGauge<double> PollLatencyP50 = Meter.CreateObservableGauge(
         "scada.collector.latency.p50", () => LatencyMeasurements(static x => x.P50Ms), "ms", "采集延迟 P50（按协议，滑动窗口）");
     private static readonly ObservableGauge<double> PollLatencyP95 = Meter.CreateObservableGauge(
@@ -40,12 +46,14 @@ public static class CollectorMetrics
         var tag = new KeyValuePair<string, object?>("protocol", protocol.ToString());
         Polls.Add(1, tag);
         PollDuration.Record(durationMs, tag);
+        Reliability.GetOrAdd(protocol, static _ => new()).Polls();
         if (double.IsFinite(durationMs) && durationMs >= 0) RecordLatency(protocol, durationMs);
         if (badPoints > 0) DegradedPolls.Add(1, tag);
     }
 
     public static void PollFailed(ProtocolType protocol, CollectorErrorKind kind)
     {
+        Reliability.GetOrAdd(protocol, static _ => new()).Failures();
         PollFailures.Add(1,
             new KeyValuePair<string, object?>("protocol", protocol.ToString()),
             new KeyValuePair<string, object?>("kind", kind.ToString()));
@@ -59,10 +67,34 @@ public static class CollectorMetrics
             new KeyValuePair<string, object?>("protocol", protocol.ToString()),
             new KeyValuePair<string, object?>("stage", stage));
 
-    public static void Commanded(ProtocolType protocol, string outcome) =>
+    public static void Commanded(ProtocolType protocol, string outcome, double durationMs = 0)
+    {
+        if (!double.IsFinite(durationMs) || durationMs < 0) durationMs = 0;
+        Reliability.GetOrAdd(protocol, static _ => new()).Command(outcome == nameof(GatewayCommandOutcome.Confirmed), durationMs);
+        if (durationMs > 0)
+            WriteDuration.Record(durationMs, new KeyValuePair<string, object?>("protocol", protocol.ToString()),
+                new KeyValuePair<string, object?>("outcome", outcome));
         Commands.Add(1,
             new KeyValuePair<string, object?>("protocol", protocol.ToString()),
             new KeyValuePair<string, object?>("outcome", outcome));
+    }
+
+    public static void PointsLost(ProtocolType protocol, int count = 1)
+    {
+        if (count <= 0) return;
+        Reliability.GetOrAdd(protocol, static _ => new()).Lost(count);
+        Lost.Add(count, new KeyValuePair<string, object?>("protocol", protocol.ToString()));
+    }
+
+    public static IReadOnlyList<CollectorProtocolReliability> SnapshotReliability() =>
+        Enum.GetValues<ProtocolType>().Select(protocol =>
+        {
+            var s = Reliability.TryGetValue(protocol, out var found) ? found.Snapshot() : ReliabilitySnapshot.Empty;
+            var attempts = s.Polls + s.Failures;
+            return new CollectorProtocolReliability(protocol.ToString(), s.Polls, s.Failures,
+                attempts == 0 ? 0 : s.Failures / (double)attempts, s.LostPoints, s.Commands, s.CommandFailures,
+                s.WriteDurationCount, s.WriteDurationCount == 0 ? 0 : s.WriteDurationSumMs / s.WriteDurationCount);
+        }).ToArray();
 
     public static IReadOnlyList<CollectorLatencyPercentiles> Snapshot()
     {
@@ -110,4 +142,34 @@ public static class CollectorMetrics
 
     private static double Quantile(double[] sorted, double percentile) =>
         sorted[Math.Clamp((int)Math.Ceiling(sorted.Length * percentile) - 1, 0, sorted.Length - 1)];
+
+    private sealed class ReliabilityState
+    {
+        private long _polls, _failures, _lost, _commands, _commandFailures, _writeCount, _writeSumBits;
+        public void Polls() => Interlocked.Increment(ref _polls);
+        public void Failures() => Interlocked.Increment(ref _failures);
+        public void Lost(int count) { if (count > 0) Interlocked.Add(ref _lost, count); }
+        public void Command(bool success, double durationMs)
+        {
+            Interlocked.Increment(ref _commands);
+            if (!success) Interlocked.Increment(ref _commandFailures);
+            if (durationMs <= 0) return;
+            Interlocked.Increment(ref _writeCount);
+            while (true)
+            {
+                var current = Interlocked.Read(ref _writeSumBits);
+                var next = BitConverter.DoubleToInt64Bits(BitConverter.Int64BitsToDouble(current) + durationMs);
+                if (Interlocked.CompareExchange(ref _writeSumBits, next, current) == current) break;
+            }
+        }
+        public ReliabilitySnapshot Snapshot() => new(Interlocked.Read(ref _polls), Interlocked.Read(ref _failures),
+            Interlocked.Read(ref _lost), Interlocked.Read(ref _commands), Interlocked.Read(ref _commandFailures),
+            Interlocked.Read(ref _writeCount), BitConverter.Int64BitsToDouble(Interlocked.Read(ref _writeSumBits)));
+    }
+
+    private sealed record ReliabilitySnapshot(long Polls, long Failures, long LostPoints, long Commands,
+        long CommandFailures, long WriteDurationCount, double WriteDurationSumMs)
+    {
+        public static readonly ReliabilitySnapshot Empty = new(0, 0, 0, 0, 0, 0, 0);
+    }
 }

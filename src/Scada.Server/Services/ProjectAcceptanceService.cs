@@ -1345,15 +1345,15 @@ public sealed partial class ProjectAcceptanceService
             };
             var json = item.Published ? screen.PublishedJson! : screen.DraftJson;
             ScreenDocument? document = null;
-            try
+            if (ScreenDocumentCodec.TryParse(json ?? "{}", false, out var parsedDocument, out _, out var parseError))
             {
-                document = JsonSerializer.Deserialize<ScreenDocument>(json ?? "{}", ScreenJson);
+                document = parsedDocument;
             }
-            catch (JsonException ex)
+            else
             {
                 item.Issues.Add(new AcceptanceScreenIssue
                 {
-                    Message = item.Published ? $"已发布画面内容无法解析：{ex.Message}" : $"草稿画面内容无法解析：{ex.Message}",
+                    Message = item.Published ? $"已发布画面内容无法解析：{parseError}" : $"草稿画面内容无法解析：{parseError}",
                     Severity = ProjectAcceptanceSeverity.Error
                 });
             }

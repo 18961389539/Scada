@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -114,7 +116,7 @@ public sealed class SecurityConfigurationTests
     }
 
     [Fact]
-    public void ProductionEvaluationAllowsHttpOnlyWithExplicitRiskSwitchAndProtectedJwt()
+    public void ProductionEvaluationRejectsHttpRiskSwitchEvenWithProtectedJwt()
     {
         var root = TempRoot();
         try
@@ -135,8 +137,9 @@ public sealed class SecurityConfigurationTests
                 new SecurityOptions { AllowInsecureHttp = true }, new JwtOptions { Key = StrongJwt, RequireSecureCookies = true },
                 new HaOptions(), new McpOptions(), new AiOptions(), new ExternalIntegrationOptions(), temporaryJwtKey: false);
 
-            Assert.True(report.Ready, string.Join("; ", report.Checks.Where(x => !x.Passed).Select(x => x.Message)));
-            Assert.Contains(report.Checks, x => x.Code == "insecure_transport" && x.Severity == SecuritySeverity.Warning);
+            Assert.False(report.Ready);
+            Assert.Contains(report.Checks, x => x.Code == "insecure_http_forbidden" && x.Severity == SecuritySeverity.Error);
+            Assert.Contains(report.Checks, x => x.Code == "insecure_transport" && x.Severity == SecuritySeverity.Error);
             Assert.Contains(report.Checks, x => x.Code == "jwt_key_source" && x.Passed);
         }
         finally
@@ -148,27 +151,43 @@ public sealed class SecurityConfigurationTests
     [Fact]
     public void ProductionEvaluationRejectsLegacyConfigurationJwtUnlessExplicitlyAllowed()
     {
-        var configuration = Configuration(new Dictionary<string, string?>
+        var root = TempRoot();
+        Directory.CreateDirectory(root);
+        try
         {
-            ["Kestrel:Endpoints:Https:Url"] = "https://0.0.0.0:5443",
-            ["Jwt:Key"] = StrongJwt
-        });
-        var resolver = SecretResolver.Create(configuration, Path.Combine(TempRoot(), "secrets"));
+            var configuration = Configuration(new Dictionary<string, string?>
+            {
+                ["Kestrel:Endpoints:Https:Url"] = "https://0.0.0.0:5443",
+                ["Jwt:Key"] = StrongJwt,
+                ["Gateway:MtlsMode"] = "Strict",
+                ["Gateway:ClientCertificateCaPath"] = PersistentCertificate(root, "gateway-ca.pem"),
+                ["Gateway:MtlsTrustPath"] = Path.Combine(root, "gateway-mtls.json")
+            });
+            var resolver = SecretResolver.Create(configuration, Path.Combine(root, "secrets"));
+            var settings = ProductionSettings(root);
+            var gatewayCa = Path.Combine(root, "gateway-ca.pem");
+            var options = new ExternalIntegrationOptions { Rest = new ExternalRestOptions { Enabled = false, AllowJwt = false, AllowApiKey = false } };
 
-        var strict = SecurityConfigurationEvaluator.Evaluate(
-            false, "Production", configuration, resolver, new ScadaSettings(), new SecurityOptions(),
-            new JwtOptions { Key = StrongJwt, RequireSecureCookies = true }, new HaOptions(), new McpOptions(),
-            new AiOptions(), new ExternalIntegrationOptions(), temporaryJwtKey: false);
-        Assert.False(strict.Ready);
-        Assert.Contains(strict.Checks, x => x.Code == "jwt_key_source" && x.Severity == SecuritySeverity.Error);
+            var strict = SecurityConfigurationEvaluator.Evaluate(
+                false, "Production", configuration, resolver, settings, new SecurityOptions(),
+                new JwtOptions { Key = StrongJwt, RequireSecureCookies = true }, new HaOptions(), new McpOptions { Enabled = false },
+                new AiOptions(), options, temporaryJwtKey: false);
+            Assert.False(strict.Ready);
+            Assert.Contains(strict.Checks, x => x.Code == "jwt_key_source" && x.Severity == SecuritySeverity.Error);
 
-        var migrated = SecurityConfigurationEvaluator.Evaluate(
-            false, "Production", configuration, resolver, new ScadaSettings(),
-            new SecurityOptions { AllowLegacyConfigSecrets = true },
-            new JwtOptions { Key = StrongJwt, RequireSecureCookies = true }, new HaOptions(), new McpOptions(),
-            new AiOptions(), new ExternalIntegrationOptions(), temporaryJwtKey: false);
-        Assert.True(migrated.Ready, string.Join("; ", migrated.Checks.Where(x => !x.Passed).Select(x => x.Message)));
-        Assert.Contains(migrated.Checks, x => x.Code == "jwt_key_source" && x.Severity == SecuritySeverity.Warning);
+            var migrated = SecurityConfigurationEvaluator.Evaluate(
+                false, "Production", configuration, resolver, settings,
+                new SecurityOptions { AllowLegacyConfigSecrets = true },
+                new JwtOptions { Key = StrongJwt, RequireSecureCookies = true }, new HaOptions(), new McpOptions { Enabled = false },
+                new AiOptions(), options, temporaryJwtKey: false);
+            Assert.True(migrated.Ready, string.Join("; ", migrated.Checks.Where(x => !x.Passed).Select(x => x.Message)));
+            Assert.Contains(migrated.Checks, x => x.Code == "jwt_key_source" && x.Severity == SecuritySeverity.Warning);
+            Assert.True(File.Exists(gatewayCa));
+        }
+        finally
+        {
+            TestSqlite.TryDeleteDirectory(root);
+        }
     }
 
     [Fact]
@@ -183,6 +202,66 @@ public sealed class SecurityConfigurationTests
             var text = error.ToString();
             Assert.Contains("jwt_key_missing", text);
             Assert.Contains("insecure_transport", text);
+            var startupLog = Path.Combine(root, "logs", "startup.log");
+            Assert.True(File.Exists(startupLog), "启动配置错误必须落入 startup.log");
+            var logText = File.ReadAllText(startupLog);
+            Assert.Contains("jwt_key_missing", logText);
+            Assert.Contains("insecure_transport", logText);
+        }
+        finally
+        {
+            TestSqlite.TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
+    public async Task ProductionHostFailsWhenMcpIsEnabledWithoutAllowedCidrs()
+    {
+        var root = TempRoot();
+        try
+        {
+            await using var factory = Factory(root, "Production", allowInsecureHttp: false, jwtInFile: true,
+                secureProduction: true, extra: new Dictionary<string, string?> { ["Mcp:Enabled"] = "true" });
+            var error = Record.Exception(() => _ = factory.Server);
+            Assert.NotNull(error);
+            Assert.Contains("mcp_sources", error.ToString());
+        }
+        finally
+        {
+            TestSqlite.TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
+    public async Task ProductionHostFailsWhenAllowInsecureHttpRiskSwitchIsEnabled()
+    {
+        var root = TempRoot();
+        try
+        {
+            await using var factory = Factory(root, "Production", allowInsecureHttp: true, jwtInFile: true,
+                secureProduction: true);
+            var error = Record.Exception(() => _ = factory.Server);
+            Assert.NotNull(error);
+            Assert.Contains("insecure_http_forbidden", error.ToString());
+        }
+        finally
+        {
+            TestSqlite.TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
+    public async Task TestEnvironmentHostStartsWithTemporaryJwtKey()
+    {
+        var root = TempRoot();
+        try
+        {
+            await using var factory = Factory(root, "Test", allowInsecureHttp: true, jwtInFile: false);
+            _ = factory.Server;
+            var report = factory.Services.GetRequiredService<SecurityConfigurationReport>();
+            Assert.True(report.Ready);
+            Assert.Equal("Test", report.ConfigurationLevel);
+            Assert.Contains(report.Checks, x => x.Code == "jwt_key_source" && x.Passed && x.Severity == SecuritySeverity.Warning);
         }
         finally
         {
@@ -197,7 +276,8 @@ public sealed class SecurityConfigurationTests
         try
         {
             var secretValue = "runtime-production-jwt-secret-0123456789abcdef";
-            await using var factory = Factory(root, "Production", allowInsecureHttp: true, jwtInFile: true, secretValue);
+            await using var factory = Factory(root, "Production", allowInsecureHttp: false, jwtInFile: true, secretValue,
+                secureProduction: true);
             _ = factory.Server;
             using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
 
@@ -262,7 +342,7 @@ public sealed class SecurityConfigurationTests
     }
 
     private static WebApplicationFactory<Program> Factory(string root, string environment, bool allowInsecureHttp,
-        bool jwtInFile, string secretValue = StrongJwt, Dictionary<string, string?>? extra = null)
+        bool jwtInFile, string secretValue = StrongJwt, Dictionary<string, string?>? extra = null, bool secureProduction = false)
     {
         var secrets = Path.Combine(root, "secrets");
         Directory.CreateDirectory(root);
@@ -296,6 +376,19 @@ public sealed class SecurityConfigurationTests
             builder.UseSetting("Security:AllowInsecureHttp", allowInsecureHttp ? "true" : "false");
             builder.UseSetting("Mcp:Enabled", "false");
             builder.UseSetting("Scada:Ai:Enabled", "false");
+            if (secureProduction)
+            {
+                Directory.CreateDirectory(Path.Combine(root, "certs"));
+                var certPath = Path.Combine(root, "certs", "server.pfx");
+                var caPath = Path.Combine(root, "certs", "gateway-ca.pem");
+                WriteCertificateFiles(certPath, caPath);
+                builder.UseSetting("Kestrel:Endpoints:Https:Url", "https://127.0.0.1:5443");
+                builder.UseSetting("Kestrel:Endpoints:Http:Url", "");
+                builder.UseSetting("Kestrel:Certificates:Default:Path", certPath);
+                builder.UseSetting("Gateway:MtlsMode", "Strict");
+                builder.UseSetting("Gateway:ClientCertificateCaPath", caPath);
+                builder.UseSetting("Gateway:MtlsTrustPath", Path.Combine(root, "gateway-mtls.json"));
+            }
             if (extra is not null)
                 foreach (var (key, value) in extra) builder.UseSetting(key, value);
         });
@@ -305,6 +398,37 @@ public sealed class SecurityConfigurationTests
         new ConfigurationBuilder().AddInMemoryCollection(values).Build();
 
     private static string TempRoot() => Path.Combine(Path.GetTempPath(), "scada-security-config-" + Guid.NewGuid().ToString("N"));
+
+    private static ScadaSettings ProductionSettings(string root) => new()
+    {
+        ConfigDbPath = Path.Combine(root, "config.db"),
+        RuntimeDbPath = Path.Combine(root, "runtime.db"),
+        HistoryRoot = Path.Combine(root, "history"),
+        BackupRoot = Path.Combine(root, "backups"),
+        LogRoot = Path.Combine(root, "logs")
+    };
+
+    private static string PersistentCertificate(string root, string fileName)
+    {
+        var path = Path.Combine(root, fileName);
+        if (!File.Exists(path))
+        {
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=scada-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+            File.WriteAllText(path, certificate.ExportCertificatePem());
+        }
+        return path;
+    }
+
+    private static void WriteCertificateFiles(string pfxPath, string caPath)
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+        File.WriteAllBytes(pfxPath, certificate.Export(X509ContentType.Pfx, "scada-test"));
+        File.WriteAllText(caPath, certificate.ExportCertificatePem());
+    }
 
     private static void RestrictUnix(string path)
     {

@@ -26,6 +26,77 @@ public partial class SqliteHistoryBackend
 
     private bool HasArchivesCovering(long from, long to) => _archive.FindArchiveIdsCovering(from, to).Count > 0;
 
+    private async IAsyncEnumerable<HistoryValue> ReadRawShardStreamAsync(int year, int month, IReadOnlyCollection<int>? tagIds,
+        long from, long to, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var db = _factory.CreateRaw(year, month);
+        var query = db.HistoryValues.AsNoTracking().Where(x => x.Ts >= from && x.Ts <= to);
+        if (tagIds is { Count: > 0 }) query = query.Where(x => tagIds.Contains(x.TagId));
+        var rows = query
+            .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
+            .Select(x => new HistoryValue(x.TagId, x.Ts, x.Value, (TagQuality)x.Quality, x.Text, x.Simulated));
+        await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(cancellationToken))
+            yield return row;
+    }
+
+    private async IAsyncEnumerable<HistoryValue> ReadArchiveRawStreamAsync(string archiveId, IReadOnlyCollection<int>? tagIds,
+        long from, long to, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var path = await _archive.ResolveReadablePathAsync(archiveId, cancellationToken);
+        if (path is null) yield break;
+        await using var db = OpenReadOnlyHistory(path);
+        var query = db.HistoryValues.AsNoTracking().Where(x => x.Ts >= from && x.Ts <= to);
+        if (tagIds is { Count: > 0 }) query = query.Where(x => tagIds.Contains(x.TagId));
+        var rows = query
+            .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
+            .Select(x => new HistoryValue(x.TagId, x.Ts, x.Value, (TagQuality)x.Quality, x.Text, x.Simulated));
+        await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(cancellationToken))
+            yield return row;
+    }
+
+    /// <summary>全测点原始流（在线月库 + 归档包，在线优先去重），供聚合计算源窗口等需要全量测点的统一路径使用。</summary>
+    private async IAsyncEnumerable<HistoryValue> ReadAllRawStreamAsync(long from, long to,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var sources = new List<IAsyncEnumerable<HistoryValue>>();
+        foreach (var (year, month) in MonthsBetween(from, to))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(_factory.GetRawPath(year, month))) continue;
+            sources.Add(ReadRawShardStreamAsync(year, month, null, from, to, cancellationToken));
+        }
+        if (HasArchivesCovering(from, to))
+            foreach (var archiveId in _archive.FindArchiveIdsCovering(from, to))
+                sources.Add(ReadArchiveRawStreamAsync(archiveId, null, from, to, cancellationToken));
+        if (sources.Count == 0) yield break;
+        if (sources.Count == 1)
+        {
+            await foreach (var row in sources[0].WithCancellation(cancellationToken)) yield return row;
+            yield break;
+        }
+        await foreach (var row in HistoryStreamMerger.MergeAsync(sources, x => (x.TagId, x.Ts), cancellationToken).WithCancellation(cancellationToken))
+            yield return row;
+    }
+
+    private async IAsyncEnumerable<AggregatePoint> ReadAggregateShardStreamAsync(int year, HistoryResolution resolution,
+        IReadOnlyCollection<int> tagIds, long from, long to, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var db = _factory.CreateAggregate(year);
+        var rows = resolution == HistoryResolution.FiveMinute
+            ? db.Agg5Min.AsNoTracking()
+                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
+                .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
+                .AsAsyncEnumerable()
+            : db.AggHour.AsNoTracking()
+                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
+                .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
+                .AsAsyncEnumerable();
+        await foreach (var row in rows.WithCancellation(cancellationToken))
+            yield return row;
+    }
+
     private async Task<List<HistoryValue>> ReadRawRowsFromArchivesAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken)
     {

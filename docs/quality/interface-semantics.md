@@ -5,9 +5,9 @@
 ## 1. 通用约定
 
 - **内部 REST**：`/api/*`，JWT 会话 + 区域/资源权限。请求可选声明 `X-Scada-Api-Version: 1`，未声明按 1 处理；不支持的版本返回 `400 ProblemDetails`（`code=unsupported_api_version`）。所有 `/api` 响应回写 `X-Scada-Api-Version: 1`。
-- **外部 REST**：`/api/v1/*`，路径版本；`X-Api-Key`、`Authorization: Bearer`（API Key 或允许 JWT）认证，按 Key Scope 与区域裁剪数据。请求受密钥级限流（超限 `429`，`Retry-After`）。
-- **统一错误体**：`application/problem+json`（RFC 9457），包含 `status`、`title`、`detail`、`code`、`category`、`message`，可带 `issues` / `traceId` 与扩展字段；`message` 保留给旧客户端。常用端点在 OpenAPI 中同时声明成功响应与 `ProblemDetails` 失败响应。
-- **内部错误码**：参数错误 `bad_request` / `invalid_cursor`；未认证 `unauthorized`；权限不足 `forbidden`；不存在 `not_found`；冲突 `conflict`；限流 `rate_limited`；并发预算耗尽 `query_budget_exhausted`；历史查询 `history_query_busy` / `history_query_timeout`。
+- **外部 REST**：`/api/v1/*`，路径版本；`X-Api-Key`、`Authorization: Bearer`（API Key 或允许 JWT）认证，按 Key Scope 与区域裁剪数据。请求受密钥级限流（响应带 `X-RateLimit-*`；超限 `429`，`Retry-After`）；写请求支持 `Idempotency-Key`；请求追踪 `X-Trace-Id`；请求/响应上限超限返回 `413`。
+- **统一错误体**：`application/problem+json`（RFC 9457），包含 `status`、`title`、`detail`、`code`、`category`、`message`、`traceId`、`retryable` 与 `details` 对象，可带 `issues` 及兼容扩展字段；`message` 保留给旧客户端。`traceId` 与 `X-Trace-Id`、Serilog `TraceId` 一致；前端按 `code`/`category`/`retryable`/`details` 判断逻辑，不依赖中文文本。常用端点在 OpenAPI 中同时声明成功响应与 `ProblemDetails` 失败响应。
+- **内部错误码**：参数错误 `bad_request` / `invalid_cursor` / `validation_failed`；未认证 `unauthorized` / `invalid_credentials`；权限不足 `forbidden` / `csrf_invalid` / `license_blocked`；不存在 `not_found` / `route_not_found`；状态与版本冲突 `conflict` / `config_revision_conflict` / `version_conflict` / `concurrency_conflict`；限流 `rate_limited`；数据库 `database_unavailable` / `database_timeout`；设备超时 `external_device_timeout` / `control.feedback_timeout`（`category=communication`、`retryable=true` 且 `details.requiresReconciliation=true`）；业务拒绝 `control_interlock_failed` / `control.device_local`（`category=business`、`retryable=false`）；并发预算耗尽 `query_budget_exhausted`；历史查询 `history_query_busy` / `history_query_timeout`。完整目录与现场处理见 `docs/api-errors.md`。
 - **质量码**：`Good` / `Uncertain` / `Bad` 三态，与 `Scada.Core.Enums.TagQuality` 一致；原始采样码不因传输层丢失。仅 OPC UA 与从站按各自协议表达（见第 2 节）。
 - **过期口径**：`StaleAfterMs = max(15000, 3 × 有效扫描/计算周期)`（`TagFreshness.StaleAfterMs`），与报警引擎、周期归档共用。`now - ts > StaleAfterMs` 即过期；过期值不再视为有效当前值。
 
@@ -17,7 +17,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | 界面（SignalR + `/api/realtime`） | `/api/realtime` 返回快照，SignalR 推送变化；按区域权限过滤 | 通过 `/api/control/check` + `/api/commands`，见控制闭环 | 支持 `confirmed`、检查授权、双人复核（`pending=true` + `approvalId`） | 原样显示原始 `quality`，同时附 `simulated` 标签 | 未缓存测点不出现在快照/推送中；历史无样本为缺点，不补零 | 界面用 `/api/realtime/freshness` 返回的 `staleAfterMs` 本地判定，过期后以“过期”状态覆盖显示；保留最后数值与原始质量码 |
 | 内部 REST `/api/history*`、`/api/alarms*` | 按权限与时间窗查询；历史原始/降采样、报警列表/分页 | 仅报警确认/备注等专用端点写运行库 | 报警确认走 `AckAlarm` 权限与控制会话；严重报警强制说明 | 历史点逐点保留 `quality` 与 `simulated`；报警视图带 `state` | 无样本不补零；`/api/history/snapshot` 对无数据测点给 `value=null, quality=null` 与原因；`gaps` 单列缺口 | 历史是归档事实，不因当前时间变“过期”；实时看板按新鲜度标记 |
-| 外部 REST `/api/v1/*` | `tags`、`realtime`、`realtime/batch`、`history`、`alarms`，按 Scope + 区域权限过滤 | `POST /commands` 走 `ControlCommandService` | `confirmed` + 检查授权；双人复核返回 `pending=true` 与 `approvalId`；`requestId` 幂等 | 与内部原始质量一致；过期时 `quality` 降为 `Bad` 且 `stale=true`；仿真点保留 `simulated=true` 与原质量 | 未缓存测点从 `realtime` 结果中省略；历史无样本不补零 | 复用 `TagFreshness`：`quality=Bad`、`stale=true`，保留最后数值、`ts` 与 `error` |
+| 外部 REST `/api/v1/*` | `tags`、`tags/page`、`realtime`、`realtime/batch`、`history`、`alarms`、`alarms/page`，按 Scope + 区域权限过滤；游标分页带 `X-Scada-More`/`X-Scada-Next` | `POST /commands` 走 `ControlCommandService`；`exports` 异步历史导出；`webhooks` 复用通知通道/发件箱 | `confirmed` + 检查授权；双人复核返回 `pending=true` 与 `approvalId`；`requestId`/`Idempotency-Key` 幂等 | 与内部原始质量一致；过期时 `quality` 降为 `Bad` 且 `stale=true`；仿真点保留 `simulated=true` 与原质量 | 未缓存测点从 `realtime` 结果中省略；历史无样本不补零 | 复用 `TagFreshness`：`quality=Bad`、`stale=true`，保留最后数值、`ts` 与 `error` |
 | 外部 TCP | `subscribe` 后由服务端推送并可用 `poll` 拉快照；按区域过滤 | `write` 走 `ControlCommandService` | 同外部 REST：`confirmed` + 检查授权；双人复核返回 `pending=true` | 原始质量 + `simulated`；过期按 `TagFreshness` 降为 `Bad` | 未缓存测点不出现在 `snapshot` 中 | 同外部 REST，复用 `TagFreshness` |
 | OPC UA | `Scada/Area*/...` 地址空间读取；每次读/订阅刷新取缓存；按身份与区域权限过滤 | 仅 `tag.Writable && External:OpcUa:AllowWrite` 的变量可写，写入走 `ControlCommandService` | 控制策略中的确认/双人复核/互锁由控制服务执行；拒绝原因放在 StatusCode 消息中 | `Good→Good`、`Uncertain→Uncertain`、`Bad→Bad`；仿真值按 `Uncertain` 上送；无缓存/无质量→`BadNoData` | 读取 StatusCode=`BadNoData`，值 Variant 为空；不伪造 0 | 复用 `TagFreshness`，StatusCode 为 `Bad`，Variant 为空 |
 | Modbus TCP 从站 | 线圈/离散输入/保持/输入寄存器；未映射地址读 0 | 仅 `AllowWrite=true` 且点表槽位 `Writable=true`；所有写入交 `ExportWriteRouter` → `ControlCommandService` | 从站写入视为自动化指令（`Confirmed=true`），双人复核点会被控制层拒绝，主站收到异常码 `0x04` | Modbus 无质量位：默认可配置坏质量替代值（`BadQualityValue`），未配置时保持最后正式好值；仿真点默认按 `Uncertain` 替代上送（`SimulationExportQuality`） | 未缓存测点按坏质量处理（替代值/最后好值/0，时标取当前时间）；未映射地址读 0 | 复用 `TagFreshness`；按坏质量处理，不把冻结值当作当前有效值送出 |
@@ -56,13 +56,16 @@
 | `GET /api/quality/inspections` | `200 QualityInspectionPageResponse` | 400 / 401 / 403 / 429 / 503 |
 | `GET /api/quality/summary` | `200 QualitySummaryView` | 400 / 401 / 403 / 429 / 503 |
 | `GET /api/v1/health`、`/tags`、`/tags/{id}` | `200 External*View` | 401 / 403 / 404 / 429 |
+| `GET /api/v1/meta`、`/tags/page`、`/alarms/page` | `200` 元数据 / `ExternalCursorPage<T>` | 400 / 401 / 403 / 404 / 429 / 413 |
 | `GET /api/v1/realtime`、`POST /realtime/batch` | `200 IReadOnlyList<ExternalValueView>`（含 `stale`） | 400 / 401 / 403 / 429 |
 | `GET /api/v1/history` | `200 ExternalHistoryView` | 400 / 401 / 403 / 429 / 503 / 504 |
 | `GET /api/v1/alarms` | `200 IReadOnlyList<object>` | 400 / 401 / 403 / 429 |
 | `POST /api/v1/commands` | `200 ExternalCommandView` | 400 / 401 / 403 / 409 / 429 |
+| `POST /api/v1/exports`、`GET /api/v1/exports/{id}`、`.../result`、`.../cancel` | `202 ExternalExportView` / `200` 结果（JSON 或 CSV） | 400 / 401 / 403 / 404 / 409 / 413 / 429 |
+| `POST/GET/DELETE /api/v1/webhooks*` | `201`（仅创建返回一次密钥）/ `200` / `204` | 400 / 401 / 403 / 404 |
 | `GET /api/quality/export`、`/api/oee/export`、`/api/alarm-analytics/export`、`/api/reports/export` | `200` PDF/XLSX 二进制 | 400 / 401 / 403 / 429 / 503 / 504 |
 
-OpenAPI 文档由 `/openapi/v1.json` 输出，前端契约由 `npm run api:types` 生成，覆盖门禁记录在 `web/contract-coverage.json`。
+OpenAPI 文档由 `/openapi/v1.json` 输出（全量）；外部集成专用文档为 `/openapi/external-v1.json`（仅 `/api/v1/*`，含 API Key/Bearer 安全方案与弃用策略）。前端契约由 `npm run api:types` 生成，覆盖门禁记录在 `web/contract-coverage.json`。
 
 ## 4. 并发预算与稳定游标
 

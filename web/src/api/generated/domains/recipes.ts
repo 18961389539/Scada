@@ -14,6 +14,7 @@ export interface RecipesPaths {
             parameters: {
                 query?: {
                     templateId?: number | string;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -110,6 +111,7 @@ export interface RecipesPaths {
                     recipeId?: number | string;
                     before?: number | string;
                     attentionOnly?: boolean;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -295,7 +297,9 @@ export interface RecipesPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -636,7 +640,9 @@ export interface RecipesPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path: {
                     id: number;

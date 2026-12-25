@@ -78,7 +78,7 @@ export default {
     activeFilters: '已选条件',
     moreStates: '更多状态',
     flags: '标志',
-    appMeta: 'SCADA v1.0 · .NET 10 / Vue 3'
+    appMeta: 'SCADA · .NET 10 / Vue 3'
   },
   overviewUx: {
     tagsFailed: '测点目录读取失败',
@@ -321,9 +321,18 @@ export default {
     note: '回退说明', noteHint: '必填，去除首尾空白后 1–500 字；当前 {0} 字。', noteRequired: '请输入非空的回退说明。', noteTooLong: '回退说明不能超过 500 字。',
     acknowledge: '我确认切换运行版本并生成新发布记录，草稿不会随之更改。', confirmRollback: '确认回退运行版本',
     diffTitle: '与当前草稿的差异', diffNone: '与当前草稿没有差异', diffSummary: '{0} 个图元有差异', diffMore: '另有 {0} 个图元…',
+    diffKindsSummary: '新增 {0} · 删除 {1} · 修改 {2}', diffKind_added: '新增', diffKind_removed: '删除', diffKind_modified: '修改',
     diffAdded: '仅当前草稿有', diffRemoved: '仅此版本有', diffGeometry: '位置/尺寸', diffText: '文字/字号', diffStyle: '颜色', diffData: '数据绑定', diffAction: '动作', diffStructure: '类型/结构',
     diffActionSummary: '其中 {0} 个图元的控制动作有变更，请重点核对。', diffActionTag: '控制动作变更',
     rollbackSuccess: '已回退运行版本，草稿未更改', kind_publish: '发布', kind_rollback: '回退', kind_import: '导入', kind_migration: '迁移'
+  },
+  screenDocumentMigration: {
+    schemaVersionStep: 'v0→v1：补齐 schemaVersion=1',
+    canvasAndNodeDefaultsStep: 'v0→v1：补齐画布与图元默认字段'
+  },
+  exportJob: {
+    failed: '导出任务失败',
+    timeout: '导出任务超时，请缩小筛选范围后重试'
   },
   hmiTemplateEditing: {
     description: '内置符号采用自研 ISA-101 风格；用户符号仅允许静态 SVG，导入时清洗并由服务端复核。模板通过占位符绑定实例测点，控制动作仍走控制闭环。发布时冻结所用模板和符号；图库修改仅在画面后续重新发布后影响运行画面。图库随工程包和配置快照保存。',
@@ -737,6 +746,7 @@ export default {
     lotReverseHint: '输入原材料批次号，反查使用过该批次的全部受影响产品；结果按可见区域过滤。',
     overviewEmpty: '未找到 SN {0} 的生产记录', overviewFailed: '单件全过程加载失败',
     exportPdf: '导出 PDF', exportXlsx: '导出 Excel', exportFailed: '质量报告导出失败', reportGenerated: '已生成质量报告，正在下载',
+    exportReportTitle: '导出单件追溯报告', exportReportHint: '选择报告格式，导出 SN {0} 的单件全过程追溯报告。', export: '导出',
     bindMaterialLot: '绑定原材料批次', bindLotHint: '记录该产品消耗的原材料批次；绑定后可通过批次反查受影响产品。',
     bindSaved: '原材料批次已绑定', bindFailed: '原材料批次绑定失败', bindRequired: '请填写批次号和 SN',
     materialLot: '原材料批次', materialCode: '物料编码', materialName: '物料名称', supplier: '供应商', quantity: '用量', unitName: '生产单元',
@@ -788,7 +798,44 @@ export default {
     timeout: '请求超时，服务可能繁忙，请稍后重试',
     status: '（HTTP {0}）',
     withTrace: '（追踪号：{0}）',
-    revisionConflict: '配置已被其他用户修改，请重新打开并合并'
+    revisionConflict: '配置已被其他用户修改，请重新打开并合并',
+    codes: {
+      badRequest: '请求参数无效',
+      invalidArgument: '请求参数无效',
+      validationFailed: '请求参数校验失败',
+      unauthorized: '请先登录或凭据已失效',
+      invalidCredentials: '用户名或密码错误',
+      forbidden: '当前账号无权执行该操作',
+      csrfInvalid: '页面安全校验已失效，请刷新后重试',
+      mustChangePassword: '请先修改密码',
+      licenseBlocked: '授权已锁定，请激活或续期',
+      licenseQuotaExceeded: '授权容量已用尽',
+      notFound: '请求的资源不存在',
+      routeNotFound: '接口不存在',
+      conflict: '操作与当前状态冲突，请刷新后重试',
+      configRevisionConflict: '配置已被其他用户修改，请重新打开并合并',
+      versionConflict: '版本已变化，请刷新后重试',
+      concurrencyConflict: '数据已被其他用户修改，请刷新后重试',
+      idempotencyKeyConflict: '重复请求的内容不一致',
+      databaseUnavailable: '数据服务暂不可用，请稍后重试',
+      databaseTimeout: '数据服务响应超时，请稍后重试',
+      deviceTimeout: '设备响应超时，请先核对现场状态',
+      externalDeviceTimeout: '外部设备响应超时，请先核对现场状态',
+      requestTimeout: '请求处理超时，请稍后重试',
+      rateLimited: '请求过于频繁，请稍后重试',
+      serviceUnavailable: '服务暂不可用，请稍后重试',
+      internalError: '服务器内部错误，请稍后重试',
+      platformNotSupported: '当前平台不支持该能力',
+      standbyReadOnly: '当前节点为备机，只读',
+      controlInterlockFailed: '设备当前不满足控制条件（联锁未通过）',
+      controlFeedbackTimeout: '控制已写入但反馈超时，结果未知，请先核对现场',
+      controlOutcomeUnknown: '控制结果未知，请先核对现场，勿自动重发',
+      controlDeviceLocal: '设备处于就地控制模式，不能远程下发',
+      controlLockoutNoOperate: '测点已挂禁止操作牌',
+      controlLockoutMaintenance: '设备处于检修挂牌状态',
+      controlConfirmRequired: '该操作需要先确认',
+      exportRowLimitExceeded: '导出数据量超过上限，请缩小查询范围'
+    }
   },
   shortcuts: {
     title: '键盘快捷键',
@@ -1465,6 +1512,9 @@ export default {
       'image-resource-missing': '图片资源不存在',
       'font-color-abnormal': '字体或颜色配置异常',
       'device-panel-reference-invalid': '设备面板引用失效',
+      'component-incompatible': '图元字段与组件类型不兼容',
+      'component-cycle': '组件模板存在循环引用',
+      'screen-navigation-cycle': '画面跳转存在循环引用',
       'unit-mismatch': '单位不一致',
       'hidden-action': '隐藏控件关联动作',
       'restricted-navigation': '受区域权限限制的跳转',

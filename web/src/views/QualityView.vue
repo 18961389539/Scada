@@ -108,118 +108,26 @@
         </el-tab-pane>
 
         <el-tab-pane :label="$t('quality.tabs.dashboard')" name="dashboard">
-          <div class="toolbar filter-row">
-            <el-select v-model="dashboardDays" style="width: 130px" data-test="quality-dashboard-range" @change="loadSummary">
-              <el-option :label="$t('quality.lastDays', [7])" :value="7" />
-              <el-option :label="$t('quality.lastDays', [30])" :value="30" />
-              <el-option :label="$t('quality.lastDays', [90])" :value="90" />
-            </el-select>
-            <el-select v-model="dashboardAreaId" clearable :placeholder="$t('quality.allAreas')" style="width: 130px" data-test="quality-dashboard-area" @change="loadSummary">
-              <el-option v-for="area in areas" :key="area.id" :label="area.name" :value="area.id" />
-            </el-select>
-            <el-select v-model="dashboardProductId" clearable filterable :placeholder="$t('quality.allProducts')" style="width: 160px" data-test="quality-dashboard-product" @change="loadSummary">
-              <el-option v-for="item in products" :key="item.id" :label="item.name" :value="item.id" />
-            </el-select>
-            <el-input v-model="dashboardBatchNo" :placeholder="$t('quality.batchNo')" clearable style="width: 140px" @keyup.enter="loadSummary" @clear="loadSummary" />
-            <el-select v-model="dashboardDeviceId" clearable filterable :placeholder="$t('quality.allDevices')" style="width: 150px" data-test="quality-dashboard-device" @change="loadSummary">
-              <el-option v-for="device in devices" :key="device.id" :label="device.name" :value="device.id" />
-            </el-select>
-            <el-button @click="loadSummary">{{ $t('quality.query') }}</el-button>
-            <span class="spacer" />
-            <el-button :loading="exporting === 'dashboard'" data-test="quality-export-summary" @click="exportCurrent('dashboard', 'xlsx')">{{ $t('quality.exportExcel') }}</el-button>
-            <el-button :loading="exporting === 'dashboard-pdf'" data-test="quality-export-summary-pdf" @click="exportCurrent('dashboard', 'pdf')">{{ $t('quality.exportPdf') }}</el-button>
-          </div>
-          <el-alert v-if="summaryError" :title="summaryError" type="error" :closable="false" show-icon data-test="quality-summary-error" />
-          <template v-if="summary">
-            <div class="kpi-row">
-              <div class="kpi-card" data-test="quality-production-units-kpi"><span class="kpi-label">{{ $t('quality.productionUnits') }}</span><strong>{{ summary.productionUnits }}</strong></div>
-              <div class="kpi-card"><span class="kpi-label">{{ $t('quality.total') }}</span><strong>{{ summary.total }}</strong></div>
-              <div class="kpi-card" data-test="quality-first-pass-yield">
-                <span class="kpi-label">{{ $t('quality.firstPassYield') }} <el-tooltip :content="$t('quality.firstPassHint')"><span class="info-dot">i</span></el-tooltip></span>
-                <strong>{{ formatPercent(summary.firstPassYield) }}</strong>
-                <span class="tiny muted">{{ summary.firstPassPassed }}/{{ summary.firstPassTotal }}</span>
-                <span class="tiny muted">{{ $t('quality.firstPassFailed') }} {{ summary.firstPassFailed }}</span>
-                <span class="tiny muted">{{ $t('quality.firstPassHint') }}</span>
-              </div>
-              <div class="kpi-card" data-test="quality-pass-rate">
-                <span class="kpi-label">{{ $t('quality.yield') }} <el-tooltip :content="$t('quality.passRateHint')"><span class="info-dot">i</span></el-tooltip></span>
-                <strong>{{ formatPercent(summary.yield) }}</strong>
-                <span class="tiny muted">{{ summary.passed }}/{{ summary.total }}</span>
-                <span class="tiny muted">{{ $t('quality.passRateHint') }}</span>
-              </div>
-              <div class="kpi-card" data-test="quality-product-final-yield">
-                <span class="kpi-label">{{ $t('quality.finalProductYield') }} <el-tooltip :content="$t('quality.finalProductHint')"><span class="info-dot">i</span></el-tooltip></span>
-                <strong>{{ formatPercent(summary.finalProductYield) }}</strong>
-                <span class="tiny muted">{{ summary.finalProductPassed }}/{{ summary.finalProductSettled }}</span>
-                <span class="tiny muted">{{ $t('quality.finalProductFailed') }} {{ summary.finalProductFailed }}</span>
-                <span class="tiny muted">{{ $t('quality.finalProductHint') }}</span>
-              </div>
-              <div class="kpi-card" data-test="quality-pending-units-kpi">
-                <span class="kpi-label">{{ $t('quality.pendingUnits') }}</span><strong>{{ summary.pendingUnits }}</strong>
-              </div>
-              <div class="kpi-card">
-                <span class="kpi-label">{{ $t('quality.defectRate') }}</span><strong>{{ formatPercent(summary.defectRate) }}</strong>
-                <span class="tiny muted">{{ summary.failed + summary.rework + summary.scrap }}/{{ summary.total }}</span>
-              </div>
-              <div class="kpi-card">
-                <span class="kpi-label">{{ $t('quality.scrapRate') }}</span><strong>{{ formatPercent(summary.scrapRate) }}</strong>
-                <span class="tiny muted">{{ summary.scrap }}/{{ summary.total }}</span>
-              </div>
-              <div class="kpi-card clickable" data-test="quality-pending-kpi" @click="openPendingRecords(false)">
-                <span class="kpi-label">{{ $t('quality.periodOpen') }}</span><strong :class="{ danger: summary.pendingDispositions > 0 }">{{ summary.pendingDispositions }}</strong>
-              </div>
-              <div class="kpi-card clickable" data-test="quality-open-all-kpi" @click="openPendingRecords(true)">
-                <span class="kpi-label">{{ $t('quality.allOpen') }}</span><strong :class="{ danger: summary.openDispositionsAll > 0 }">{{ summary.openDispositionsAll }}</strong>
-              </div>
-              <div class="kpi-card clickable" data-test="quality-overdue-kpi" @click="openOverdueRecords(false)">
-                <span class="kpi-label">{{ $t('quality.periodOverdue') }}</span><strong :class="{ danger: summary.overdueDispositions > 0 }">{{ summary.overdueDispositions }}</strong>
-              </div>
-              <div class="kpi-card clickable" data-test="quality-overdue-all-kpi" @click="openOverdueRecords(true)">
-                <span class="kpi-label">{{ $t('quality.allOverdue') }}</span><strong :class="{ danger: summary.overdueDispositionsAll > 0 }">{{ summary.overdueDispositionsAll }}</strong>
-              </div>
-            </div>
-            <div class="chart-grid">
-              <div><div class="panel-subtitle">{{ $t('quality.yieldTrend') }}</div><div ref="trendChartRef" class="quality-chart" data-test="quality-trend-chart" /></div>
-              <div><div class="panel-subtitle">{{ $t('quality.pareto') }} <span class="muted tiny">{{ $t('quality.paretoHint') }}</span></div><div ref="paretoChartRef" class="quality-chart" data-test="quality-pareto-chart" /></div>
-            </div>
-            <div class="panel-subtitle">{{ $t('quality.byDefect') }}</div>
-            <el-table :data="summary.byDefect" size="small" :empty-text="$t('quality.noData')" data-test="quality-by-defect">
-              <el-table-column prop="name" :label="$t('quality.defectName')" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="category" :label="$t('quality.defectCategory')" min-width="120" show-overflow-tooltip />
-              <el-table-column prop="uniqueUnits" :label="$t('quality.uniqueUnits')" width="120" />
-              <el-table-column prop="count" :label="$t('quality.occurrences')" width="120" />
-            </el-table>
-            <div class="panel-subtitle">{{ $t('quality.byDevice') }}</div>
-            <el-table :data="summary.byDevice" size="small" :empty-text="$t('quality.noData')" data-test="quality-by-device" @row-click="drillDevice">
-              <el-table-column prop="deviceName" :label="$t('quality.device')" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="total" :label="$t('quality.total')" width="100" />
-              <el-table-column prop="passed" :label="$t('quality.passed')" width="100" />
-              <el-table-column prop="failed" :label="$t('quality.failed')" width="100" />
-              <el-table-column :label="$t('quality.yield')" width="120">
-                <template #default="{ row }">{{ formatPercent(row.yield) }}</template>
-              </el-table-column>
-            </el-table>
-            <div class="panel-subtitle">{{ $t('quality.byArea') }}</div>
-            <el-table :data="summary.byArea" size="small" :empty-text="$t('quality.noData')" data-test="quality-by-area">
-              <el-table-column prop="areaName" :label="$t('quality.area')" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="total" :label="$t('quality.total')" width="100" />
-              <el-table-column prop="passed" :label="$t('quality.passed')" width="100" />
-              <el-table-column prop="failed" :label="$t('quality.failed')" width="100" />
-              <el-table-column :label="$t('quality.yield')" width="120">
-                <template #default="{ row }">{{ formatPercent(row.yield) }}</template>
-              </el-table-column>
-            </el-table>
-            <div class="panel-subtitle">{{ $t('quality.byProcessUnit') }}</div>
-            <el-table :data="summary.byProcessUnit" size="small" :empty-text="$t('quality.noData')" data-test="quality-by-process-unit" @row-click="drillProcessUnit">
-              <el-table-column prop="processUnitName" :label="$t('quality.processUnit')" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="total" :label="$t('quality.total')" width="100" />
-              <el-table-column prop="passed" :label="$t('quality.passed')" width="100" />
-              <el-table-column prop="failed" :label="$t('quality.failed')" width="100" />
-              <el-table-column :label="$t('quality.yield')" width="120">
-                <template #default="{ row }">{{ formatPercent(row.yield) }}</template>
-              </el-table-column>
-            </el-table>
-          </template>
+          <QualityDashboardPanel
+            ref="dashboardRef"
+            v-model:days="dashboardDays"
+            v-model:area-id="dashboardAreaId"
+            v-model:product-id="dashboardProductId"
+            v-model:batch-no="dashboardBatchNo"
+            v-model:device-id="dashboardDeviceId"
+            :areas="areas"
+            :products="products"
+            :devices="devices"
+            :exporting="exporting"
+            :export-error="dashboardExportError"
+            @export="exportCurrent"
+            @drill-defect="drillDefect"
+            @drill-day="drillDay"
+            @drill-device="drillDevice"
+            @drill-process-unit="drillProcessUnit"
+            @open-pending="openPendingRecords"
+            @open-overdue="openOverdueRecords"
+          />
         </el-tab-pane>
 
         <el-tab-pane :label="$t('quality.tabs.standards')" name="standards">
@@ -740,106 +648,162 @@
 
 <script setup lang="ts">
 import ShiftTimeZoneBar from '../components/ShiftTimeZoneBar.vue'
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import * as echarts from '../charts'
-import { areaApi, deviceApi, processUnitApi, productionProductApi, qualityApi, tagApi } from '../api'
+import { qualityApi } from '../api'
+import { downloadExport } from '../api/exports'
 import { errorMessage } from '../api/http'
 import { can } from '../access/policies'
 import { tr } from '../i18n'
-import { chartPalette, onThemeChanged } from '../theme'
 import { useAuthStore } from '../stores/auth'
-import { downloadBlob, formatTime, levelLabel, levelType } from '../utils'
+import { formatTime, levelLabel, levelType } from '../utils'
 import type {
-  Area, Device, ProcessUnitItem, ProductionProductItem, QualityDefectCode, QualityDefectCodeInput,
-  QualityDisposition, QualityDispositionState, QualityInspection, QualityInspectionContext, QualityInspectionInput,
-  QualityMatchStatus, QualityResult, QualityRevision, QualitySnBinding,
-  QualitySnBindingInput, QualitySnCandidate, QualitySnTrace, QualityStandard, QualityStandardItemInput,
-  QualityStandardState, QualitySummary, Tag
+  QualityDefectCode, QualityDefectCodeInput, QualityDisposition, QualityInspection,
+  QualityInspectionInput, QualityResult, QualityRevision, QualityStandard, Tag
 } from '../types'
+import {
+  actionLabel,
+  candidateKey,
+  diffRows as mapRevisionDiffRows,
+  dispositionActionLabel,
+  dispositionLabel,
+  dispositionLabels,
+  dispositionOptions,
+  dispositionType,
+  isRevised,
+  itemPassed,
+  resultLabel,
+  resultLabels,
+  resultOptions,
+  resultType,
+  revisionCorrupt,
+  standardStatusLabel,
+  standardStatusLabels,
+  standardStatusType,
+  standardStatuses,
+  traceKindLabel,
+  traceResultLabel,
+  traceResultType,
+  traceStatusLabel
+} from './quality/quality.mapper'
+import QualityDashboardPanel from './quality/QualityDashboardPanel.vue'
+import { useQualityBindings } from './quality/useQualityBindings'
+import { useQualityRecords } from './quality/useQualityRecords'
+import { useQualitySnLookup } from './quality/useQualitySnLookup'
+import { useQualityStandards } from './quality/useQualityStandards'
 
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 const tab = ref('records')
-const areas = ref<Area[]>([])
-const devices = ref<Device[]>([])
-const tags = ref<Tag[]>([])
-const products = ref<ProductionProductItem[]>([])
-const units = ref<ProcessUnitItem[]>([])
-const defectCodes = ref<QualityDefectCode[]>([])
-const records = ref<QualityInspection[]>([])
-const summary = ref<QualitySummary | null>(null)
-const standards = ref<QualityStandard[]>([])
-const bindings = ref<QualitySnBinding[]>([])
-const recordLoading = ref(false), defectLoading = ref(false), saving = ref(false)
-const standardLoading = ref(false), standardSaving = ref(false)
-const bindingLoading = ref(false), bindingSaving = ref(false), importing = ref(false)
-const recordError = ref(''), summaryError = ref(''), defectError = ref(''), catalogError = ref(''), dialogError = ref('')
-const standardError = ref(''), bindingError = ref('')
+const {
+  areas,
+  devices,
+  tags,
+  products,
+  units,
+  defectCodes,
+  records,
+  recordLoading,
+  defectLoading,
+  recordError,
+  defectError,
+  catalogError,
+  recordSearch,
+  recordResult,
+  recordDefectCodeId,
+  recordAreaId,
+  recordProductId,
+  recordBatchNo,
+  recordDeviceId,
+  recordProcessUnitId,
+  recordDispositionStatus,
+  recordDispositionOpen,
+  recordDispositionOverdue,
+  recordAllTime,
+  recordRange,
+  recordPage,
+  recordPageSize,
+  recordTotal,
+  includeDeleted,
+  defectEnabledOnly,
+  loadCatalogs,
+  loadDefectCodes,
+  loadRecords,
+  queryRecords,
+  onRecordStatusChange,
+  onRecordRangeChange,
+  clearOpenFilter,
+  clearOverdueFilter,
+  clearAllTimeFilter
+} = useQualityRecords()
+const saving = ref(false)
+const dialogError = ref('')
 const exporting = ref('')
 
-const recordSearch = ref('')
-const recordResult = ref<QualityResult | ''>('')
-const recordDefectCodeId = ref<number | null>(null)
-const recordAreaId = ref<number | null>(null)
-const recordProductId = ref<number | null>(null)
-const recordBatchNo = ref('')
-const recordDeviceId = ref<number | null>(null)
-const recordProcessUnitId = ref<number | null>(null)
-const recordDispositionStatus = ref<QualityDispositionState | ''>('')
-const recordDispositionOpen = ref(false), recordDispositionOverdue = ref(false), recordAllTime = ref(false)
-const recordRange = ref<[Date, Date]>([new Date(Date.now() - 7 * 24 * 3600_000), new Date()])
-const recordPage = ref(1), recordPageSize = 50, recordTotal = ref(0)
-const includeDeleted = ref(false)
 const dashboardDays = ref(7), dashboardAreaId = ref<number | null>(null)
 const dashboardProductId = ref<number | null>(null), dashboardBatchNo = ref(''), dashboardDeviceId = ref<number | null>(null)
-const defectEnabledOnly = ref(false)
-const standardFilterProductId = ref<number | null>(null), standardFilterUnitId = ref<number | null>(null)
-const standardFilterStatus = ref<QualityStandardState | ''>('')
-const bindingSearch = ref(''), bindingAreaId = ref<number | null>(null), bindingActiveOnly = ref(false)
 
-const resultOptions: QualityResult[] = ['Passed', 'Failed', 'Rework', 'Scrap']
-const resultLabels: Record<QualityResult, string> = {
-  Passed: tr('quality.resultPassed'), Failed: tr('quality.resultFailed'),
-  Rework: tr('quality.resultRework'), Scrap: tr('quality.resultScrap')
+const dashboardRef = ref<{ loadSummary: () => Promise<void>; renderSummary: () => void } | null>(null)
+const dashboardExportError = ref('')
+function refreshSummary(): Promise<void> {
+  return dashboardRef.value?.loadSummary() ?? Promise.resolve()
 }
-const dispositionOptions: QualityDispositionState[] = ['Pending', 'Rework', 'Scrap', 'Recheck', 'Closed']
-const dispositionLabels: Record<QualityDispositionState, string> = {
-  Pending: tr('quality.statusPending'), Rework: tr('quality.statusRework'), Scrap: tr('quality.statusScrap'),
-  Recheck: tr('quality.statusRecheck'), Closed: tr('quality.statusClosed')
-}
-const standardStatuses: QualityStandardState[] = ['Draft', 'Active', 'Retired']
-const standardStatusLabels: Record<QualityStandardState, string> = {
-  Draft: tr('quality.standardDraft'), Active: tr('quality.standardActive'), Retired: tr('quality.standardRetired')
-}
+
 const canConfigureAny = computed(() => can(auth.user, 'Configure'))
 const canControlAny = computed(() => can(auth.user, 'Control'))
 const controlAreas = computed(() => areas.value.filter(area => can(auth.user, 'Control', area.id)))
 const canConfigureArea = (areaId: number) => can(auth.user, 'Configure', areaId)
+const {
+  standards,
+  standardLoading,
+  standardSaving,
+  standardError,
+  standardDialog,
+  standardFilterProductId,
+  standardFilterUnitId,
+  standardFilterStatus,
+  standardForm,
+  standardUnitOptions,
+  loadStandards,
+  openStandard,
+  onStandardProductChange,
+  addStandardItem,
+  saveStandard,
+  publishStandard,
+  retireStandard
+} = useQualityStandards(products, units)
+const {
+  bindings,
+  bindingLoading,
+  bindingSaving,
+  importing,
+  bindingError,
+  bindingDialog,
+  bindingSearch,
+  bindingAreaId,
+  bindingActiveOnly,
+  importVisible,
+  importCsv,
+  importResult,
+  bindingForm,
+  loadBindings,
+  openBinding,
+  saveBinding,
+  removeBinding,
+  submitImport
+} = useQualityBindings({ defaultAreaId: () => controlAreas.value[0]?.id ?? null })
 
 const inspectionDialog = ref(false), defectDialog = ref(false), revisionDialog = ref(false)
 const dispositionDialog = ref(false), recheckDialog = ref(false)
-const standardDialog = ref(false), bindingDialog = ref(false), importVisible = ref(false)
 const revisions = ref<QualityRevision[]>([])
 const revisionLoading = ref(false), revisionError = ref('')
 const disposition = ref<QualityDisposition | null>(null)
 const dispositionRow = ref<QualityInspection | null>(null)
 const dispositionError = ref(''), dispositionSaving = ref(false)
 const recheckError = ref(''), recheckSaving = ref(false)
-const standardRow = ref<QualityStandard | null>(null)
-const bindingRow = ref<QualitySnBinding | null>(null)
-const importCsv = ref(''), importResult = ref('')
 const versionConflict = ref(false)
-
-const scanValue = ref(''), scanStatus = ref<QualityMatchStatus | ''>('')
-const scanCandidates = ref<QualitySnCandidate[]>([]), selectedCandidateId = ref('')
-const scanAttempted = ref(false), manualConfirmed = ref(false)
-const scanCandidate = computed(() => scanCandidates.value.find(item => candidateKey(item) === selectedCandidateId.value) ?? null)
-const scanStatusText = computed(() => scanStatus.value === 'Unique'
-  ? tr('quality.scanUnique', [scanCandidate.value?.batchNo ?? '', scanCandidate.value?.product ?? ''])
-  : tr('quality.scanNone'))
 
 const inspectionForm = reactive({
   id: 0, sn: '', batchNo: '', product: '', tsDate: new Date() as Date | null,
@@ -848,6 +812,32 @@ const inspectionForm = reactive({
   result: '' as QualityResult | '', defectCodeId: null as number | null,
   inspector: '', instrument: '', note: '', amendmentReason: '', version: 0,
   matchSource: 'Manual' as QualityInspection['matchSource'], snBindingId: null as number | null
+})
+const {
+  scanValue,
+  scanStatus,
+  scanCandidates,
+  selectedCandidateId,
+  scanAttempted,
+  manualConfirmed,
+  scanStatusText,
+  contextOpen,
+  contextLoading,
+  contextError,
+  context,
+  openContext,
+  openContextTrend,
+  traceOpen,
+  traceLoading,
+  traceError,
+  trace,
+  openTrace,
+  lookupSn,
+  chooseCandidate
+} = useQualitySnLookup({
+  inspectionForm,
+  loadStandard,
+  setDialogError: message => { dialogError.value = message }
 })
 const inspectionStandard = ref<QualityStandard | null>(null)
 const standardLoadState = ref<'idle' | 'loading' | 'none' | 'loaded' | 'error'>('idle')
@@ -875,16 +865,6 @@ const recheckItems = ref<Array<{
 }>>([])
 
 const defectForm = reactive({ id: 0, code: '', name: '', category: '', description: '', enabled: true })
-const standardForm = reactive({
-  id: 0, name: '', productId: null as number | null, processUnitId: null as number | null,
-  description: '', revision: 0,
-  items: [] as QualityStandardItemInput[]
-})
-const bindingForm = reactive({
-  id: 0, sn: '', batchNo: '', product: '', productId: null as number | null,
-  areaId: null as number | null, deviceId: null as number | null, processUnitId: null as number | null,
-  active: true, source: 'Manual'
-})
 
 const inspectionAreaOptions = computed(() => areas.value.filter(area =>
   can(auth.user, 'Control', area.id) || (inspectionForm.id > 0 && can(auth.user, 'Configure', area.id))))
@@ -894,125 +874,15 @@ const inspectionUnitOptions = computed(() => units.value.filter(unit =>
   !inspectionForm.areaId || unit.areaId === inspectionForm.areaId))
 const inspectionTagOptions = computed(() => tags.value.filter(tag =>
   !inspectionForm.areaId || tagAreaId(tag) === inspectionForm.areaId))
-const standardUnitOptions = computed(() => {
-  const product = products.value.find(item => item.id === standardForm.productId)
-  return units.value.filter(unit => !product?.areaId || unit.areaId === product.areaId)
-})
-
-let trendChart: echarts.ECharts | null = null
-let paretoChart: echarts.ECharts | null = null
-const trendChartRef = ref<HTMLDivElement>(), paretoChartRef = ref<HTMLDivElement>()
 
 function areaName(id: number): string { return areas.value.find(area => area.id === id)?.name ?? `#${id}` }
 function deviceName(id: number | null): string { return id ? devices.value.find(item => item.id === id)?.name ?? `#${id}` : '-' }
 function unitName(id: number | null): string { return id ? units.value.find(item => item.id === id)?.name ?? `#${id}` : '-' }
-function formatPercent(value: number | null): string { return value == null ? '-' : `${(value * 100).toFixed(1)}%` }
-function resultLabel(result: QualityResult): string { return resultLabels[result] }
-function resultType(result: QualityResult): string {
-  return result === 'Passed' ? 'success' : result === 'Failed' ? 'danger' : result === 'Rework' ? 'warning' : 'info'
-}
-function dispositionLabel(status: QualityDispositionState): string { return dispositionLabels[status] }
-function dispositionType(status: QualityDispositionState): string {
-  return status === 'Closed' ? 'success' : status === 'Pending' ? 'danger' : status === 'Recheck' ? 'warning' : 'info'
-}
-function standardStatusLabel(status: QualityStandardState): string { return standardStatusLabels[status] }
-function standardStatusType(status: QualityStandardState): string {
-  return status === 'Active' ? 'success' : status === 'Draft' ? 'info' : 'info'
-}
+function diffRows(row: QualityRevision) { return mapRevisionDiffRows(row, areaName) }
 function tagAreaId(tag: Tag): number | null {
   if (tag.areaId != null) return tag.areaId
   if (tag.deviceId != null) return devices.value.find(device => device.id === tag.deviceId)?.areaId ?? null
   return null
-}
-function itemPassed(row: { measuredValue: number | null; nominal: number | null; lowerTolerance: number | null; upperTolerance: number | null }): boolean {
-  if (row.measuredValue == null || row.nominal == null) return true
-  const min = row.nominal + (row.lowerTolerance ?? Number.NEGATIVE_INFINITY)
-  const max = row.nominal + (row.upperTolerance ?? Number.POSITIVE_INFINITY)
-  return row.measuredValue >= min && row.measuredValue <= max
-}
-
-async function loadCatalogs() {
-  try {
-    const [areaList, deviceList, tagList, productList, unitList] = await Promise.all([
-      areaApi.list(), deviceApi.list(), tagApi.list(), productionProductApi.list(), processUnitApi.list()
-    ])
-    areas.value = areaList; devices.value = deviceList; tags.value = tagList
-    products.value = productList; units.value = unitList
-    catalogError.value = ''
-  } catch (e) {
-    catalogError.value = errorMessage(e, tr('quality.loadFailed'))
-  }
-}
-async function loadDefectCodes() {
-  defectLoading.value = true
-  try {
-    defectCodes.value = await qualityApi.defectCodes({ enabled: defectEnabledOnly.value || undefined })
-    defectError.value = ''
-  } catch (e) {
-    defectError.value = errorMessage(e, tr('quality.loadFailed'))
-  } finally { defectLoading.value = false }
-}
-let recordsSeq = 0, summarySeq = 0
-async function loadRecords() {
-  const seq = ++recordsSeq
-  recordLoading.value = true
-  try {
-    const from = recordRange.value?.[0]?.getTime()
-    const to = recordRange.value?.[1]?.getTime()
-    const page = await qualityApi.inspections({
-      search: recordSearch.value.trim() || undefined,
-      result: recordResult.value || undefined,
-      defectCodeId: recordDefectCodeId.value ?? undefined,
-      areaId: recordAreaId.value ?? undefined,
-      productId: recordProductId.value ?? undefined,
-      batchNo: recordBatchNo.value.trim() || undefined,
-      deviceId: recordDeviceId.value ?? undefined,
-      processUnitId: recordProcessUnitId.value ?? undefined,
-      dispositionStatus: recordDispositionStatus.value || undefined,
-      dispositionOpen: recordDispositionOpen.value || undefined,
-      dispositionOverdue: recordDispositionOverdue.value || undefined,
-      allTime: recordAllTime.value || undefined,
-      from, to, page: recordPage.value, pageSize: recordPageSize,
-      includeDeleted: includeDeleted.value || undefined
-    })
-    if (seq !== recordsSeq) return
-    records.value = page.items
-    recordTotal.value = page.total
-    recordError.value = ''
-  } catch (e) {
-    if (seq !== recordsSeq) return
-    recordError.value = errorMessage(e, tr('quality.loadFailed'))
-  } finally { if (seq === recordsSeq) recordLoading.value = false }
-}
-function queryRecords() { recordPage.value = 1; void loadRecords() }
-function onRecordStatusChange() {
-  recordDispositionOpen.value = false
-  recordDispositionOverdue.value = false
-  recordAllTime.value = false
-  queryRecords()
-}
-function onRecordRangeChange() {
-  recordAllTime.value = false
-  queryRecords()
-}
-function clearOpenFilter() { recordDispositionOpen.value = false; queryRecords() }
-function clearOverdueFilter() { recordDispositionOverdue.value = false; queryRecords() }
-function clearAllTimeFilter() { recordAllTime.value = false; queryRecords() }
-function isRevised(row: QualityInspection): boolean {
-  return !!row.amendmentReason || (!!row.updatedTs && row.updatedTs > (row.createdTs || 0) && !row.deletedTs)
-}
-function actionLabel(action: string): string {
-  if (action === 'create') return tr('quality.actionCreate')
-  if (action === 'update') return tr('quality.actionUpdate')
-  if (action === 'delete') return tr('quality.actionDelete')
-  return action
-}
-function dispositionActionLabel(action: string): string {
-  const labels: Record<string, string> = {
-    open: tr('quality.actionOpen'), rework: tr('quality.actionRework'), 'scrap-close': tr('quality.actionScrap'),
-    'recheck-pass': tr('quality.actionRecheckPass'), 'recheck-fail': tr('quality.actionRecheckFail'), close: tr('quality.actionClose')
-  }
-  return labels[action] ?? action
 }
 async function openRevisions(row: QualityInspection) {
   revisionDialog.value = true; revisionLoading.value = true; revisionError.value = ''
@@ -1020,51 +890,11 @@ async function openRevisions(row: QualityInspection) {
   catch (e) { revisions.value = []; revisionError.value = errorMessage(e, tr('quality.loadFailed')) }
   finally { revisionLoading.value = false }
 }
-function readField(obj: Record<string, unknown> | null, key: string): unknown {
-  if (!obj) return undefined
-  const found = Object.keys(obj).find(name => name.toLowerCase() === key.toLowerCase())
-  return found ? obj[found] : undefined
-}
-function diffValue(value: unknown, field: string): string {
-  if (value === null || value === undefined || value === '') return '-'
-  if (field === 'result') return resultLabels[value as QualityResult] ?? String(value)
-  if (field === 'ts' && typeof value === 'number') return formatTime(value)
-  if (field === 'areaId' && typeof value === 'number') return areaName(value)
-  return String(value)
-}
-// 区分「没有快照」与「快照损坏」：损坏时必须提示无法核对，不能把缺字段当成新增/删除。
-function parseSnapshotJson(raw?: string | null): { value: Record<string, unknown> | null; corrupt: boolean } {
-  if (!raw) return { value: null, corrupt: false }
-  try {
-    const parsed = JSON.parse(raw)
-    return { value: parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null, corrupt: false }
-  } catch { return { value: null, corrupt: true } }
-}
-function revisionCorrupt(row: QualityRevision): boolean {
-  return parseSnapshotJson(row.beforeJson).corrupt || parseSnapshotJson(row.afterJson).corrupt
-}
-function diffRows(row: QualityRevision): Array<{ field: string; before: string; after: string }> {
-  const before = parseSnapshotJson(row.beforeJson), after = parseSnapshotJson(row.afterJson)
-  // 任一侧快照损坏时不做字段级对比，避免生成推测性的差异。
-  if (before.corrupt || after.corrupt) return []
-  if (!before.value && !after.value) return []
-  const fields: Array<[string, string]> = [
-    ['sn', tr('quality.sn')], ['batchNo', tr('quality.batchNo')], ['product', tr('quality.product')],
-    ['areaId', tr('quality.area')], ['result', tr('quality.result')], ['defectCodeId', tr('quality.defectCode')],
-    ['inspector', tr('quality.inspector')], ['ts', tr('quality.time')], ['note', tr('quality.note')],
-    ['standardVersion', tr('quality.standardVersion')], ['matchSource', tr('quality.scanMatchSource')]
-  ]
-  return fields.flatMap(([key, label]) => {
-    const oldValue = readField(before.value, key), newValue = readField(after.value, key)
-    if (JSON.stringify(oldValue ?? null) === JSON.stringify(newValue ?? null)) return []
-    return [{ field: label, before: diffValue(oldValue, key), after: diffValue(newValue, key) }]
-  })
-}
 async function exportCurrent(scope: 'records' | 'dashboard', format: 'xlsx' | 'pdf') {
   const key = format === 'pdf' ? `${scope}-pdf` : scope
   if (exporting.value) return
   exporting.value = key
-  const targetError = scope === 'records' ? recordError : summaryError
+  const targetError = scope === 'records' ? recordError : dashboardExportError
   targetError.value = ''
   try {
     const params: Record<string, unknown> = { format }
@@ -1083,9 +913,9 @@ async function exportCurrent(scope: 'records' | 'dashboard', format: 'xlsx' | 'p
       params.from = recordRange.value?.[0]?.getTime()
       params.to = recordRange.value?.[1]?.getTime()
     } else {
-      const to = summary.value?.toTs ?? Date.now()
+      const to = Date.now()
       params.to = to
-      params.from = summary.value?.fromTs ?? to - dashboardDays.value * 24 * 3600_000
+      params.from = to - dashboardDays.value * 24 * 3600_000
       params.areaId = dashboardAreaId.value ?? undefined
       params.productId = dashboardProductId.value ?? undefined
       params.batchNo = dashboardBatchNo.value.trim() || undefined
@@ -1093,112 +923,10 @@ async function exportCurrent(scope: 'records' | 'dashboard', format: 'xlsx' | 'p
     }
     const url = qualityApi.exportUrl(params)
     const token = auth.token
-    const r = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-    if (!r.ok) {
-      const body = await r.text().catch(() => '')
-      let detail = body
-      try { detail = (JSON.parse(body) as { message?: string }).message ?? body } catch { /* 非 JSON 就按原文 */ }
-      targetError.value = detail.slice(0, 200) || tr('quality.loadFailed')
-      return
-    }
-    downloadBlob(await r.blob(), `quality.${format}`)
+    await downloadExport(url, `quality.${format}`, token)
   } catch (e) {
     targetError.value = errorMessage(e, tr('quality.loadFailed'))
   } finally { exporting.value = '' }
-}
-async function loadSummary() {
-  const seq = ++summarySeq
-  try {
-    const to = Date.now()
-    const from = to - dashboardDays.value * 24 * 3600_000
-    const result = await qualityApi.summary({
-      from, to, areaId: dashboardAreaId.value ?? undefined,
-      productId: dashboardProductId.value ?? undefined,
-      batchNo: dashboardBatchNo.value.trim() || undefined,
-      deviceId: dashboardDeviceId.value ?? undefined
-    })
-    if (seq !== summarySeq) return
-    summary.value = result
-    summaryError.value = ''
-    await nextTick()
-    if (seq !== summarySeq) return
-    renderSummary()
-  } catch (e) {
-    if (seq !== summarySeq) return
-    summaryError.value = errorMessage(e, tr('quality.loadFailed'))
-  }
-}
-function renderSummary() {
-  if (!summary.value) return
-  if (trendChartRef.value && !trendChart) trendChart = echarts.init(trendChartRef.value)
-  if (paretoChartRef.value && !paretoChart) paretoChart = echarts.init(paretoChartRef.value)
-  const data = summary.value
-  const p = chartPalette()
-  const tooltip = { backgroundColor: p.annotationBg, borderColor: p.split, textStyle: { color: p.annotationText } }
-  const split = { lineStyle: { color: p.split } }
-  const trendTooltip = {
-    trigger: 'axis',
-    ...tooltip,
-    formatter: (params: unknown) => {
-      const list = Array.isArray(params) ? params as Array<{ dataIndex?: number }> : [params as { dataIndex?: number }]
-      const day = list[0]?.dataIndex == null ? null : data.byDay[list[0].dataIndex]
-      if (!day) return ''
-      if (day.total === 0) return `${day.date}<br/>${tr('quality.noInspectionRecord')}`
-      return `${day.date}<br/>${tr('quality.passed')} ${day.passed} / ${tr('quality.total')} ${day.total}<br/>${tr('quality.yield')} ${formatPercent(day.yield)}`
-    }
-  }
-  trendChart?.setOption({
-    textStyle: { color: p.text },
-    tooltip: trendTooltip,
-    grid: { left: 50, right: 20, top: 20, bottom: 34 },
-    xAxis: { type: 'category', data: data.byDay.map(day => day.date), axisLabel: { color: p.muted }, splitLine: split },
-    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%', color: p.muted }, splitLine: split },
-    series: [{ name: tr('quality.yield'), type: 'line', smooth: true, showSymbol: true, connectNulls: false,
-      data: data.byDay.map(day => day.yield == null ? null : Number((day.yield * 100).toFixed(2))) }]
-  }, true)
-  const totalDefects = data.byDefect.reduce((sum, point) => sum + point.count, 0)
-  let running = 0
-  paretoChart?.setOption({
-    textStyle: { color: p.text },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, ...tooltip },
-    grid: { left: 50, right: 50, top: 20, bottom: 60 },
-    xAxis: { type: 'category', data: data.byDefect.map(point => point.name), axisLabel: { interval: 0, rotate: 25, color: p.muted }, splitLine: split },
-    yAxis: [
-      { type: 'value', name: tr('quality.defectCount'), nameTextStyle: { color: p.muted }, axisLabel: { color: p.muted }, splitLine: split },
-      { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%', color: p.muted }, splitLine: split }
-    ],
-    series: [
-      { name: tr('quality.defectCount'), type: 'bar', data: data.byDefect.map(point => point.count), barMaxWidth: 28 },
-      { name: tr('quality.cumulative'), type: 'line', yAxisIndex: 1, smooth: false, showSymbol: true,
-        data: data.byDefect.map(point => { running += point.count; return totalDefects > 0 ? Number((running / totalDefects * 100).toFixed(2)) : 0 }) }
-    ]
-  }, true)
-  type ChartClickParams = { componentType?: string; seriesType?: string; dataIndex?: number }
-  paretoChart?.off('click')
-  paretoChart?.on('click', params => {
-    const event = params as ChartClickParams
-    if (event.componentType !== 'series' || event.seriesType !== 'bar' || event.dataIndex == null) return
-    const point = data.byDefect[event.dataIndex]
-    if (!point?.defectCodeId) return
-    applyDashboardToRecords()
-    recordDefectCodeId.value = point.defectCodeId
-    recordDispositionStatus.value = ''
-    tab.value = 'records'; queryRecords()
-  })
-  trendChart?.off('click')
-  trendChart?.on('click', params => {
-    const event = params as ChartClickParams
-    if (event.componentType !== 'series' || event.dataIndex == null) return
-    const day = data.byDay[event.dataIndex]
-    if (!day || day.total === 0) return
-    const start = Math.max(day.startTs, data.fromTs)
-    const end = Math.min(day.endTs, data.toTs)
-    if (start > end) return
-    applyDashboardToRecords()
-    recordRange.value = [new Date(start), new Date(end)]
-    recordDispositionStatus.value = ''
-    tab.value = 'records'; queryRecords()
-  })
 }
 function applyDashboardToRecords() {
   recordAreaId.value = dashboardAreaId.value
@@ -1213,9 +941,23 @@ function applyDashboardToRecords() {
   recordDispositionOpen.value = false
   recordDispositionOverdue.value = false
   recordAllTime.value = false
-  const to = summary.value?.toTs ?? Date.now()
-  const from = summary.value?.fromTs ?? to - dashboardDays.value * 24 * 3600_000
+  const to = Date.now()
+  const from = to - dashboardDays.value * 24 * 3600_000
   recordRange.value = [new Date(from), new Date(to)]
+}
+function drillDefect(defectCodeId: number) {
+  applyDashboardToRecords()
+  recordDefectCodeId.value = defectCodeId
+  recordDispositionStatus.value = ''
+  tab.value = 'records'
+  queryRecords()
+}
+function drillDay(start: number, end: number) {
+  applyDashboardToRecords()
+  recordRange.value = [new Date(start), new Date(end)]
+  recordDispositionStatus.value = ''
+  tab.value = 'records'
+  queryRecords()
 }
 function drillDevice(row: { deviceId: number }) {
   applyDashboardToRecords()
@@ -1228,50 +970,6 @@ function drillProcessUnit(row: { processUnitId: number }) {
   recordProcessUnitId.value = row.processUnitId
   recordDispositionStatus.value = ''
   tab.value = 'records'; queryRecords()
-}
-const contextOpen = ref(false), contextLoading = ref(false), contextError = ref('')
-const context = ref<QualityInspectionContext | null>(null)
-async function openContext(row: QualityInspection): Promise<void> {
-  contextOpen.value = true; contextLoading.value = true; contextError.value = ''; context.value = null
-  try { context.value = await qualityApi.context(row.id) }
-  catch (e) { contextError.value = errorMessage(e, tr('quality.loadFailed')) }
-  finally { contextLoading.value = false }
-}
-function openContextTrend(): void {
-  const value = context.value
-  if (!value?.trendTagId) return
-  void router.push({ path: '/trends', query: { tagId: String(value.trendTagId), from: String(value.trendFrom), to: String(value.trendTo) } })
-}
-const traceOpen = ref(false), traceLoading = ref(false), traceError = ref('')
-const trace = ref<QualitySnTrace | null>(null)
-async function openTrace(sn: string): Promise<void> {
-  traceOpen.value = true; traceLoading.value = true; traceError.value = ''; trace.value = null
-  try { trace.value = await qualityApi.snTrace(sn) }
-  catch (e) { traceError.value = errorMessage(e, tr('quality.traceLoadFailed')) }
-  finally { traceLoading.value = false }
-}
-function traceStatusLabel(status: QualitySnTrace['finalStatus']): string {
-  if (status === 'Released') return tr('quality.traceReleased')
-  if (status === 'Rejected') return tr('quality.traceRejected')
-  return tr('quality.tracePending')
-}
-function traceKindLabel(kind: string): string {
-  const labels: Record<string, string> = {
-    first: tr('quality.traceKindFirst'), recheck: tr('quality.traceKindRecheck'),
-    disposition_open: tr('quality.traceKindDispositionOpen'), rework: tr('quality.traceKindRework'),
-    recheck_pass: tr('quality.traceKindRecheckPass'), recheck_fail: tr('quality.traceKindRecheckFail'),
-    final_release: tr('quality.traceKindFinalRelease'), scrap: tr('quality.traceKindScrap')
-  }
-  return labels[kind] ?? kind
-}
-function traceResultLabel(result: string): string {
-  return resultLabels[result as QualityResult] ?? result
-}
-function traceResultType(result: string): string {
-  if (result === 'Passed') return 'success'
-  if (result === 'Failed' || result === 'Scrap') return 'danger'
-  if (result === 'Rework') return 'warning'
-  return 'info'
 }
 function openPendingRecords(allTime: boolean) {
   applyDashboardToRecords()
@@ -1287,47 +985,12 @@ function openOverdueRecords(allTime: boolean) {
   tab.value = 'records'; queryRecords()
 }
 watch(tab, value => {
-  if (value === 'dashboard') void nextTick().then(renderSummary)
+  if (value === 'dashboard') void nextTick().then(() => dashboardRef.value?.renderSummary())
   else if (value === 'defectCodes') void loadDefectCodes()
   else if (value === 'standards') void loadStandards()
   else if (value === 'bindings') void loadBindings()
 })
 
-function candidateKey(candidate: QualitySnCandidate): string {
-  return `${candidate.source}-${candidate.bindingId ?? candidate.batchNo}-${candidate.product}-${candidate.areaId}`
-}
-async function lookupSn() {
-  const sn = scanValue.value.trim()
-  if (!sn) return
-  scanAttempted.value = true
-  try {
-    const result = await qualityApi.snMatch(sn)
-    scanStatus.value = result.status
-    scanCandidates.value = result.candidates
-    selectedCandidateId.value = result.candidates.length === 1 ? candidateKey(result.candidates[0]) : ''
-    if (result.status === 'Unique' && result.candidates[0]) applyCandidate(result.candidates[0])
-    else { inspectionForm.sn = sn; inspectionForm.snBindingId = null; inspectionForm.matchSource = 'Manual' }
-  } catch (e) {
-    dialogError.value = errorMessage(e, tr('quality.loadFailed'))
-  }
-}
-function chooseCandidate(row: QualitySnCandidate | null) {
-  if (!row) return
-  selectedCandidateId.value = candidateKey(row)
-  applyCandidate(row)
-}
-function applyCandidate(candidate: QualitySnCandidate) {
-  inspectionForm.sn = candidate.sn
-  inspectionForm.batchNo = candidate.batchNo
-  inspectionForm.product = candidate.product
-  inspectionForm.productId = candidate.productId
-  inspectionForm.areaId = candidate.areaId
-  inspectionForm.deviceId = candidate.deviceId
-  inspectionForm.processUnitId = candidate.processUnitId
-  inspectionForm.snBindingId = candidate.bindingId
-  inspectionForm.matchSource = candidate.bindingId ? 'Scan' : 'ScanFallback'
-  if (candidate.productId && candidate.processUnitId) void loadStandard()
-}
 function openInspection(row?: QualityInspection) {
   inspectionForm.id = row?.id ?? 0
   inspectionForm.sn = row?.sn ?? ''
@@ -1479,7 +1142,7 @@ async function saveInspection() {
       }
     }
     inspectionDialog.value = false
-    await Promise.all([loadRecords(), loadSummary()])
+    await Promise.all([loadRecords(), refreshSummary()])
     ElMessage.success(tr('quality.saved'))
   } catch (e) {
     const status = (e as { response?: { status?: number } }).response?.status
@@ -1493,7 +1156,7 @@ async function removeInspection(row: QualityInspection) {
     const { value } = await ElMessageBox.prompt(tr('quality.confirmDeleteInspection', [row.sn || row.id]), tr('quality.delete'),
       { inputPlaceholder: tr('quality.deleteReason'), inputValidator: (text: string) => !!text?.trim() || tr('quality.reasonRequired'), type: 'warning' })
     await qualityApi.removeInspection(row.id, String(value).trim(), row.version)
-    await Promise.all([loadRecords(), loadSummary()])
+    await Promise.all([loadRecords(), refreshSummary()])
     ElMessage.success(tr('quality.deleted'))
   } catch (e) {
     if (e === 'cancel' || e === 'close') return
@@ -1551,7 +1214,7 @@ async function decideDisposition() {
       method: dispositionForm.method, owner: dispositionForm.owner.trim(), basis: dispositionForm.basis.trim(),
       dueTs: dispositionForm.dueDate?.getTime() ?? null
     })
-    await Promise.all([loadRecords(), loadSummary()])
+    await Promise.all([loadRecords(), refreshSummary()])
     if (disposition.value.status === 'Closed') ElMessage.success(tr('quality.dispositionClosedMessage'))
   } catch (e) { dispositionError.value = errorMessage(e, tr('quality.saveFailed')) }
   finally { dispositionSaving.value = false }
@@ -1589,7 +1252,7 @@ async function saveRecheck() {
       }))
     })
     recheckDialog.value = false
-    await Promise.all([loadRecords(), loadSummary()])
+    await Promise.all([loadRecords(), refreshSummary()])
     ElMessage.success(tr('quality.recheckSaved'))
   } catch (e) { recheckError.value = errorMessage(e, tr('quality.saveFailed')) }
   finally { recheckSaving.value = false }
@@ -1599,7 +1262,7 @@ async function closeDisposition() {
   dispositionSaving.value = true; dispositionError.value = ''
   try {
     disposition.value = await qualityApi.closeDisposition(disposition.value.id, dispositionForm.closeNote.trim())
-    await Promise.all([loadRecords(), loadSummary()])
+    await Promise.all([loadRecords(), refreshSummary()])
     ElMessage.success(tr('quality.dispositionClosedMessage'))
   } catch (e) { dispositionError.value = errorMessage(e, tr('quality.saveFailed')) }
   finally { dispositionSaving.value = false }
@@ -1632,156 +1295,18 @@ async function removeDefectCode(row: QualityDefectCode) {
   catch (e) { defectError.value = errorMessage(e, tr('quality.deleteFailed')) }
 }
 
-async function loadStandards() {
-  standardLoading.value = true
-  try {
-    standards.value = await qualityApi.standards({
-      productId: standardFilterProductId.value ?? undefined,
-      processUnitId: standardFilterUnitId.value ?? undefined,
-      status: standardFilterStatus.value || undefined
-    })
-    standardError.value = ''
-  } catch (e) { standardError.value = errorMessage(e, tr('quality.loadFailed')) }
-  finally { standardLoading.value = false }
-}
-function openStandard(row?: QualityStandard) {
-  standardRow.value = row ?? null
-  standardForm.id = row?.id ?? 0
-  standardForm.name = row?.name ?? ''
-  standardForm.productId = row?.productId ?? null
-  standardForm.processUnitId = row?.processUnitId ?? null
-  standardForm.description = row?.description ?? ''
-  standardForm.revision = row?.revision ?? 0
-  standardForm.items = (row?.items ?? []).map(item => ({
-    id: item.id, seq: item.seq, name: item.name, unit: item.unit, nominal: item.nominal,
-    lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
-    required: item.required, method: item.method ?? '', tagId: item.tagId, description: item.description ?? ''
-  }))
-  if (!standardForm.items.length) addStandardItem()
-  standardError.value = ''; standardDialog.value = true
-}
-function onStandardProductChange() {
-  if (standardForm.processUnitId && !standardUnitOptions.value.some(unit => unit.id === standardForm.processUnitId)) standardForm.processUnitId = null
-}
-function addStandardItem() {
-  standardForm.items.push({
-    id: null, seq: standardForm.items.length + 1, name: '', unit: '', nominal: null,
-    lowerTolerance: null, upperTolerance: null, required: true, method: '', tagId: null, description: ''
-  })
-}
-async function saveStandard() {
-  if (!standardForm.name.trim() || !standardForm.productId || !standardForm.processUnitId) {
-    standardError.value = tr('quality.standardSelectProductUnit'); return
-  }
-  standardSaving.value = true; standardError.value = ''
-  try {
-    const input = {
-      name: standardForm.name.trim(), productId: standardForm.productId, processUnitId: standardForm.processUnitId,
-      description: standardForm.description.trim(), revision: standardForm.id ? standardForm.revision : null,
-      items: standardForm.items.map((item, index) => ({ ...item, seq: index + 1 }))
-    }
-    if (standardForm.id) await qualityApi.updateStandard(standardForm.id, input)
-    else await qualityApi.createStandard(input)
-    standardDialog.value = false
-    await loadStandards()
-    ElMessage.success(tr('quality.standardSaved'))
-  } catch (e) { standardError.value = errorMessage(e, tr('quality.saveFailed')) }
-  finally { standardSaving.value = false }
-}
-async function publishStandard(row: QualityStandard) {
-  try { await qualityApi.publishStandard(row.id); await loadStandards(); ElMessage.success(tr('quality.standardPublished')) }
-  catch (e) { standardError.value = errorMessage(e, tr('quality.saveFailed')) }
-}
-async function retireStandard(row: QualityStandard) {
-  try { await qualityApi.retireStandard(row.id); await loadStandards(); ElMessage.success(tr('quality.standardRetiredMessage')) }
-  catch (e) { standardError.value = errorMessage(e, tr('quality.saveFailed')) }
-}
-
-async function loadBindings() {
-  bindingLoading.value = true
-  try {
-    bindings.value = await qualityApi.snBindings({
-      search: bindingSearch.value.trim() || undefined,
-      areaId: bindingAreaId.value ?? undefined,
-      active: bindingActiveOnly.value || undefined
-    })
-    bindingError.value = ''
-  } catch (e) { bindingError.value = errorMessage(e, tr('quality.loadFailed')) }
-  finally { bindingLoading.value = false }
-}
-function openBinding(row?: QualitySnBinding) {
-  bindingRow.value = row ?? null
-  bindingForm.id = row?.id ?? 0
-  bindingForm.sn = row?.sn ?? ''
-  bindingForm.batchNo = row?.batchNo ?? ''
-  bindingForm.product = row?.product ?? ''
-  bindingForm.productId = row?.productId ?? null
-  bindingForm.areaId = row?.areaId ?? controlAreas.value[0]?.id ?? null
-  bindingForm.deviceId = row?.deviceId ?? null
-  bindingForm.processUnitId = row?.processUnitId ?? null
-  bindingForm.active = row?.active ?? true
-  bindingForm.source = row?.source ?? 'Manual'
-  bindingError.value = ''; bindingDialog.value = true
-}
-async function saveBinding() {
-  if (!bindingForm.sn.trim() || !bindingForm.areaId) { bindingError.value = tr('quality.sn'); return }
-  bindingSaving.value = true; bindingError.value = ''
-  try {
-    const input: QualitySnBindingInput = {
-      sn: bindingForm.sn.trim(), batchNo: bindingForm.batchNo.trim(), product: bindingForm.product.trim(),
-      productId: bindingForm.productId, areaId: bindingForm.areaId, deviceId: bindingForm.deviceId,
-      processUnitId: bindingForm.processUnitId, active: bindingForm.active, source: bindingForm.source
-    }
-    if (bindingForm.id) await qualityApi.updateSnBinding(bindingForm.id, input)
-    else await qualityApi.createSnBinding(input)
-    bindingDialog.value = false
-    await loadBindings()
-    ElMessage.success(tr('quality.saved'))
-  } catch (e) { bindingError.value = errorMessage(e, tr('quality.saveFailed')) }
-  finally { bindingSaving.value = false }
-}
-async function removeBinding(row: QualitySnBinding) {
-  try {
-    await ElMessageBox.confirm(tr('quality.confirmDeleteBinding', [row.sn]), tr('quality.delete'), { type: 'warning' })
-    await qualityApi.removeSnBinding(row.id)
-    await loadBindings()
-    ElMessage.success(tr('quality.deleted'))
-  } catch (e) { if (e !== 'cancel' && e !== 'close') bindingError.value = errorMessage(e, tr('quality.deleteFailed')) }
-}
-async function submitImport() {
-  if (!importCsv.value.trim()) { bindingError.value = tr('quality.importNoData'); return }
-  importing.value = true; bindingError.value = ''; importResult.value = ''
-  try {
-    const result = await qualityApi.importSnBindings(importCsv.value)
-    importResult.value = tr('quality.importResult', [result.imported, result.updated, result.skipped])
-    importCsv.value = ''
-    await loadBindings()
-  } catch (e) { bindingError.value = errorMessage(e, tr('quality.saveFailed')) }
-  finally { importing.value = false }
-}
-
 function refreshActive() {
   if (tab.value === 'records') void loadRecords()
-  else if (tab.value === 'dashboard') void loadSummary()
+  else if (tab.value === 'dashboard') void dashboardRef.value?.loadSummary()
   else if (tab.value === 'standards') void loadStandards()
   else if (tab.value === 'bindings') void loadBindings()
   else void loadDefectCodes()
 }
-function resize() { trendChart?.resize(); paretoChart?.resize() }
-let disposeTheme: (() => void) | undefined
 onMounted(async () => {
   if (route.query.tab === 'records') tab.value = 'records'
   if (typeof route.query.sn === 'string') recordSearch.value = route.query.sn
   await loadCatalogs()
-  await Promise.all([loadDefectCodes(), loadRecords(), loadSummary(), loadStandards(), loadBindings()])
-  window.addEventListener('resize', resize)
-  disposeTheme = onThemeChanged(() => renderSummary())
-})
-onUnmounted(() => {
-  disposeTheme?.()
-  window.removeEventListener('resize', resize)
-  trendChart?.dispose(); paretoChart?.dispose()
-  trendChart = null; paretoChart = null
+  await Promise.all([loadDefectCodes(), loadRecords(), loadStandards(), loadBindings()])
 })
 </script>
 

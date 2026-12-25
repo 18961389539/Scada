@@ -1,4 +1,6 @@
 using Scada.Core.Licensing;
+using Scada.Core.Models;
+using Scada.Server.Endpoints;
 
 namespace Scada.Server.Licensing;
 
@@ -25,15 +27,29 @@ public sealed class LicenseGateMiddleware(RequestDelegate next)
                 return;
             }
 
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            await context.Response.WriteAsJsonAsync(new
-            {
-                code = "license_blocked",
-                status = snapshot.Status.ToString(),
-                message = snapshot.Message,
-                capability = capability?.ToString() ?? "",
-                disposition = nameof(LicenseDisposition.Denied)
-            });
+            var capabilityName = capability?.ToString() ?? "";
+            var disposition = nameof(LicenseDisposition.Denied);
+            var status = snapshot.Status.ToString();
+            await ApiProblem.Create(
+                StatusCodes.Status403Forbidden,
+                ApiErrorCodes.LicenseBlocked,
+                snapshot.Message,
+                ScadaErrorCategory.Business,
+                details: new Dictionary<string, object?>
+                {
+                    ["status"] = status,
+                    ["capability"] = capabilityName,
+                    ["disposition"] = disposition
+                },
+                retryable: false,
+                extra:
+                [
+                    // 兼容旧客户端读取的顶层字段；顶层 status 保持 RFC 9457 的 HTTP 状态码，
+                    // 许可状态放在 details.status 与顶层 licenseStatus。
+                    ("licenseStatus", status),
+                    ("capability", capabilityName),
+                    ("disposition", disposition)
+                ]).ExecuteAsync(context);
             return;
         }
 

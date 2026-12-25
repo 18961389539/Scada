@@ -99,6 +99,19 @@ public sealed partial class GatewayCenterService
                 var caps = JsonSerializer.Deserialize<string[]>(gateway.CapabilitiesJson, GatewayProtocol.Json) ?? [];
                 if (command.Text is not null && !caps.Contains(GatewayProtocol.TextWriteCapability))
                 { TryFinish(command, GatewayCommandEvent.CompleteNotSent, new(GatewayCommandOutcome.NotSent, "此网关版本尚未支持字符串写入"), "gateway.command.text_unsupported"); continue; }
+                var guardRequest = new ControlExecutionRequest(
+                    command.Id, string.IsNullOrWhiteSpace(command.IdempotencyKey) ? command.Id.ToString("D") : command.IdempotencyKey,
+                    command.UserId == 0 ? null : command.UserId, command.UserName, command.DeviceId, command.TagId,
+                    command.Value, command.Text, command.RequestedAt > 0 ? command.RequestedAt : command.CreatedTs,
+                    command.ExpiresTs, command.ExpectedDeviceState, command.InterlockSnapshot, Service: command.UserId == 0);
+                var guardDecision = await _controlGuard.ValidateForExecutionAsync(guardRequest, db, runtime, ct);
+                if (!guardDecision.Allowed)
+                {
+                    TryFinish(command, GatewayCommandEvent.CompleteNotSent,
+                        new(GatewayCommandOutcome.NotSent, guardDecision.Message ?? "执行前校验未通过，命令未下发"),
+                        guardDecision.ResultCode);
+                    continue;
+                }
                 var reserve = GatewayCommandStateMachine.Decide(GatewayCommandStateMachine.Parse(command.State), GatewayCommandEvent.Reserve);
                 if (!reserve.Allowed) { command.ErrorCode = reserve.Reject?.Code; continue; }
                 command.ExpiresTs = Now + _settings.CommandTimeoutMs;
@@ -149,6 +162,8 @@ public sealed partial class GatewayCenterService
             GatewayCommandOutcome.Failed => "gateway.command.failed",
             _ => null
         };
+        command.ResultCode = command.ErrorCode;
+        if (result.Outcome != GatewayCommandOutcome.NotSent) command.ExecutedAt ??= Now;
         command.CorrelationId ??= CorrelationContext.Current;
         return true;
     }

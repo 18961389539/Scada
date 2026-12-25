@@ -209,7 +209,8 @@ public class AlarmResilienceTests
         await using (var db = runtime.CreateDbContext())
         {
             var alarms = await db.AlarmEvents.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
-            var fresh = alarms.Where(x => x.RuleId != 6).ToList();
+            // 洪水同时会产生一条无测点/无规则的系统级洪水告警（P1-9），这里只核对规则报警记录。
+            var fresh = alarms.Where(x => x.RuleId != 6 && x.FloodAreaId == null).ToList();
             Assert.Equal(6, fresh.Count);
             Assert.Equal(new[] { 1, 2, 3, 4, 5, 10 }, fresh.Select(x => x.TagId!.Value).OrderBy(x => x).ToArray());
 

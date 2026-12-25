@@ -16,7 +16,10 @@ public sealed class ExternalApiKeyConfiguration : IEntityTypeConfiguration<Exter
         entity.Property(x => x.Name).IsRequired().HasMaxLength(100);
         entity.Property(x => x.KeyPrefix).IsRequired().HasMaxLength(32);
         entity.Property(x => x.KeyHash).IsRequired().HasMaxLength(64);
+        entity.Property(x => x.PreviousKeyHash).HasMaxLength(64);
+        entity.Property(x => x.KeyVersion).HasDefaultValue(1);
         entity.HasIndex(x => x.KeyHash).IsUnique();
+        entity.HasIndex(x => x.PreviousKeyHash);
         entity.HasIndex(x => x.Name);
         entity.Property(x => x.CreatedBy).HasMaxLength(100);
         entity.Property(x => x.Notes).HasMaxLength(500);

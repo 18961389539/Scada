@@ -2,10 +2,12 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Auth;
+using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
 
@@ -20,6 +22,27 @@ public static class MetricsEndpoints
             if (!await AllowedAsync(http, settings.Value)) return ApiProblem.FromStatus(401, "需要指标令牌或系统权限");
             return Results.Text(await report.RenderAsync(settings.Value, runtime, ct), "text/plain; version=0.0.4; charset=utf-8");
         }).AllowAnonymous();
+
+        var governance = app.MapGroup("/api/metrics").RequireAuthorization(AccessPolicies.GlobalSystem);
+        governance.MapGet("/thresholds", async (MetricAlertService alerts, CancellationToken ct) =>
+            Results.Ok(await alerts.GetThresholdsAsync(ct)))
+            .Produces<MetricThresholdDocument>().MarkReadOnlyQuery();
+        governance.MapPut("/thresholds", async (MetricThresholdUpdateRequest request, MetricAlertService alerts, HttpContext http, CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await alerts.UpdateThresholdsAsync(request.Revision, request.Rules ?? [],
+                    http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
+                return Results.Ok(updated);
+            }
+            catch (MetricThresholdException ex)
+            {
+                return ApiProblem.Create(ex.StatusCode, ex.Code, ex.Message, ScadaErrorCategory.Configuration);
+            }
+        }).Produces<MetricThresholdDocument>().MarkConfigurationWrite();
+        governance.MapGet("/alerts", async (MetricAlertService alerts, CancellationToken ct) =>
+            Results.Ok(alerts.Latest ?? await alerts.EvaluateAsync(ct)))
+            .Produces<MetricAlertEvaluation>().MarkReadOnlyQuery();
     }
 
     private static async Task<bool> AllowedAsync(HttpContext http, ScadaSettings settings)

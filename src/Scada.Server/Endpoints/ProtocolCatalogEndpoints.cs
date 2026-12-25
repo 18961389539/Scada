@@ -38,6 +38,14 @@ public sealed record ProtocolCatalogItem(
     string? AddressHelpKey,
     string? NoticeKey);
 
+public sealed record DriverReconnectPolicyDto(
+    bool Enabled,
+    int MaxAttempts,
+    int InitialDelayMs,
+    int MaxDelayMs,
+    double BackoffFactor,
+    int StableResetMs);
+
 /// <summary>驱动能力矩阵：前端按此动态显示配置项，配置校验按此拒绝驱动不支持的功能。</summary>
 public sealed record DriverCapabilitiesDto(
     bool SupportsBatchRead,
@@ -59,7 +67,15 @@ public sealed record DriverCapabilitiesDto(
     bool SupportsText,
     bool SupportsImmediateRead,
     int ReadBackDelayMs,
-    IReadOnlyList<string> SupportedPlatforms)
+    IReadOnlyList<string> SupportedPlatforms,
+    int ConnectTimeoutMs,
+    int ReadTimeoutMs,
+    int WriteTimeoutMs,
+    int MaxConcurrency,
+    int MaxBatchSize,
+    IReadOnlyList<TagDataType> SupportedDataTypes,
+    IReadOnlyList<ByteOrder> SupportedByteOrders,
+    DriverReconnectPolicyDto Reconnect)
 {
     public static DriverCapabilitiesDto From(DriverCapabilities capabilities) => new(
         capabilities.SupportsBatchRead,
@@ -81,7 +97,21 @@ public sealed record DriverCapabilitiesDto(
         capabilities.SupportsText,
         capabilities.SupportsImmediateRead,
         capabilities.ReadBackDelayMs,
-        capabilities.SupportedPlatforms);
+        capabilities.SupportedPlatforms,
+        capabilities.ConnectTimeoutMs,
+        capabilities.ReadTimeoutMs,
+        capabilities.WriteTimeoutMs,
+        capabilities.MaxConcurrency,
+        capabilities.MaxBatchSize,
+        capabilities.SupportedDataTypes,
+        capabilities.SupportedByteOrders,
+        new DriverReconnectPolicyDto(
+            capabilities.Reconnect.Enabled,
+            capabilities.Reconnect.MaxAttempts,
+            capabilities.Reconnect.InitialDelayMs,
+            capabilities.Reconnect.MaxDelayMs,
+            capabilities.Reconnect.BackoffFactor,
+            capabilities.Reconnect.StableResetMs));
 }
 
 /// <summary>

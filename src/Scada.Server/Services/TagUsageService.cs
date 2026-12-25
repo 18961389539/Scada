@@ -468,7 +468,7 @@ public sealed class TagUsageService
                 }
                 if (!changed) continue;
                 if (!target.Writable) throw new TagRebindException($"目标测点 #{target.Id} 不可写，不能替换顺控「{sequence.Name}」中的写入步骤");
-                if (ControlEndpoints.ValidateSteps(steps, tags) is string error) throw new TagRebindException($"顺控「{sequence.Name}」：{error}");
+                if (Scada.Server.Control.Validators.ControlRules.ValidateSteps(steps, tags) is string error) throw new TagRebindException($"顺控「{sequence.Name}」：{error}");
                 sequence.StepsJson = JsonSerializer.Serialize(steps, ControlWorkflowService.Json);
                 sequence.Revision++;
                 sequence.UpdatedTs = now;
@@ -489,7 +489,7 @@ public sealed class TagUsageService
                 foreach (var parameter in parameters) if (parameter.TagId == source.Id) { parameter.TagId = target.Id; changed = true; }
                 if (!changed) continue;
                 if (!target.Writable) throw new TagRebindException($"目标测点 #{target.Id} 不可写，不能替换配方模板「{template.Name}」中的参数");
-                if (RecipeEndpoints.ValidateParameters(parameters, tags) is string error) throw new TagRebindException($"配方模板「{template.Name}」：{error}");
+                if (Scada.Server.Recipes.Validators.RecipeRules.ValidateParameters(parameters, tags) is string error) throw new TagRebindException($"配方模板「{template.Name}」：{error}");
                 template.ParametersJson = JsonSerializer.Serialize(parameters, RecipeService.Json);
                 template.Revision++;
                 template.UpdatedTs = now;
@@ -693,8 +693,7 @@ public sealed class TagUsageService
     private static ScreenDocument? TryParse(string? json)
     {
         if (json is null) return null;
-        try { return JsonSerializer.Deserialize<ScreenDocument>(json, Json); }
-        catch (JsonException) { return null; }
+        return ScreenDocumentCodec.TryParse(json, false, out var document, out _, out _) ? document : null;
     }
 
     private static string NameList(IEnumerable<TagUsageRef> references) =>

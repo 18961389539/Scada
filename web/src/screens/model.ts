@@ -136,6 +136,13 @@ export interface ScreenStyleClass { color?: string | null; activeColor?: string 
 export interface ScreenDocument { schemaVersion: number; width: number; height: number; background: string; nodes: ScreenNode[]; sourceVersions?: Record<string, number> | null; symbolAssets?: Record<string, string> | null; styleClasses?: Record<string, ScreenStyleClass> | null; allowExternalImages?: boolean | null
   // 画面变量：图元文本中的 ${变量名} 在运行时替换为变量值（另有内置变量 date / time）。
   variables?: Record<string, string> | null }
+export const CURRENT_SCREEN_SCHEMA_VERSION = 1
+export interface ScreenDocumentMigration {
+  document: ScreenDocument
+  fromVersion: number
+  toVersion: number
+  steps: string[]
+}
 export interface ScreenRect { x: number; y: number; width: number; height: number }
 export interface ScreenRefs {
   workstations: string[]; workstationCount: number
@@ -148,7 +155,8 @@ export interface ScreenDetail extends ScreenSummary { document: ScreenDocument; 
 export interface ScreenIssue { nodeId: string; message: string; category?: string | null }
 // 发布前检查的单条结果（与服务端 ScreenValidationItem 对应）：ruleId 稳定、severity 为 error / warning。
 export interface ScreenValidationItem { ruleId: string; ruleTitle: string; severity: 'error' | 'warning'; nodeId: string; message: string; category?: string | null }
-export interface ScreenValidationResponse { issues: ScreenIssue[]; warnings?: ScreenIssue[]; results?: ScreenValidationItem[]; durationMs?: number }
+export interface ScreenMigrationInfo { fromVersion: number; toVersion: number; steps: string[]; changed?: boolean }
+export interface ScreenValidationResponse { issues: ScreenIssue[]; warnings?: ScreenIssue[]; results?: ScreenValidationItem[]; durationMs?: number; schemaVersion?: number; migration?: ScreenMigrationInfo }
 export const palette: { type: NodeType; label: string }[] = PALETTE_ORDER.map(type => ({ type, label: tr(NODE_SPECS[type].labelKey) }))
 export function emptyDocument(): ScreenDocument { return { schemaVersion: 1, width: 1200, height: 720, background: '#101b2d', nodes: [] } }
 
@@ -156,20 +164,60 @@ export function emptyDocument(): ScreenDocument { return { schemaVersion: 1, wid
 // 模板里第一处 document.nodes.length 就会抛错，设计器整页变成空白且没有任何提示。
 // 这里先判可读性：读不了就交给调用方报错，绝不返回一个「空画布」——
 // 否则用户会以为画面本来没有元素，一保存就把原内容覆盖掉。
-export function readableDocument(value: unknown): ScreenDocument | null {
+const legacyNodeAction: ScreenAction = { type: 'none', screenId: null, tagId: null, value: 0 }
+function migrateLegacyNode(value: Partial<ScreenNode> | null | undefined, fallbackId: string): ScreenNode {
+  const raw = value && typeof value === 'object' ? value : {}
+  const defaults: ScreenNode = {
+    id: fallbackId, type: 'text', x: 0, y: 0, width: 120, height: 80, rotation: 0, text: '',
+    color: '#7394b8', activeColor: '#34d399', unit: '', decimals: 1, min: 0, max: 100,
+    activeThreshold: .5, tagId: null, action: { ...legacyNodeAction }
+  }
+  return {
+    ...defaults,
+    ...raw,
+    id: typeof raw.id === 'string' && raw.id ? raw.id : fallbackId,
+    action: { ...legacyNodeAction, ...(raw.action && typeof raw.action === 'object' ? raw.action : {}) }
+  } as ScreenNode
+}
+
+export function migrateScreenDocument(value: unknown): ScreenDocumentMigration | null {
   if (!value || typeof value !== 'object') return null
   const candidate = value as Partial<ScreenDocument>
   if (!Array.isArray(candidate.nodes)) return null
+  const fromVersion = typeof candidate.schemaVersion === 'number' && Number.isInteger(candidate.schemaVersion)
+    ? candidate.schemaVersion : 0
   const base = emptyDocument()
-  return {
+  if (fromVersion === 0) {
+    const document: ScreenDocument = {
+      ...base,
+      ...candidate,
+      schemaVersion: CURRENT_SCREEN_SCHEMA_VERSION,
+      width: candidate.width ?? base.width,
+      height: candidate.height ?? base.height,
+      background: candidate.background ?? base.background,
+      nodes: candidate.nodes.map((node, index) => migrateLegacyNode(node, `node_${index + 1}`))
+    }
+    return {
+      document,
+      fromVersion,
+      toVersion: CURRENT_SCREEN_SCHEMA_VERSION,
+      steps: [tr('screenDocumentMigration.schemaVersionStep'), tr('screenDocumentMigration.canvasAndNodeDefaultsStep')]
+    }
+  }
+  const document: ScreenDocument = {
     ...base,
     ...candidate,
-    schemaVersion: candidate.schemaVersion ?? base.schemaVersion,
+    schemaVersion: fromVersion,
     width: candidate.width ?? base.width,
     height: candidate.height ?? base.height,
     background: candidate.background ?? base.background,
     nodes: candidate.nodes
   }
+  return { document, fromVersion, toVersion: fromVersion, steps: [] }
+}
+
+export function readableDocument(value: unknown): ScreenDocument | null {
+  return migrateScreenDocument(value)?.document ?? null
 }
 const nodeSize: Partial<Record<NodeType, readonly [number, number]>> = Object.fromEntries(
   NODE_TYPES.filter(type => NODE_SPECS[type].defaultSize).map(type => [type, NODE_SPECS[type].defaultSize])

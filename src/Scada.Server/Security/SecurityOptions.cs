@@ -8,8 +8,8 @@ public sealed class SecurityOptions
     public const string SectionName = "Security";
 
     /// <summary>
-    /// 明确接受生产环境在明文 HTTP 上提供认证接口。默认关闭；打开时启动诊断给出告警，
-    /// 且应同时关闭 <c>Jwt:RequireSecureCookies</c> 才能让浏览器在 HTTP 下携带会话 Cookie。
+    /// 仅允许 Development/Test 使用明文 HTTP 的显式风险开关。Staging/Production 设为 true
+    /// 会在启动阶段直接失败；开发/测试环境仍应优先配置 HTTPS。
     /// </summary>
     public bool AllowInsecureHttp { get; set; }
 

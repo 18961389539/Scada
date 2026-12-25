@@ -49,7 +49,19 @@ public sealed class AlarmSink : IAlarmSink
                 .OrderBy(x => x.Id)
                 .Select(x => (int?)x.Id)
                 .FirstOrDefaultAsync(cancellationToken);
-            if (existing is { } existingId) return existingId;
+            if (existing is { } existingId)
+            {
+                // 同一离线区间重复触发合并到既有未关闭记录，只累加合并次数并留痕，不重复创建报警。
+                var open = await db.AlarmEvents.FirstAsync(x => x.Id == existingId, cancellationToken);
+                open.MergedCount++;
+                db.AlarmActivities.Add(new AlarmActivity
+                {
+                    AlarmEventId = existingId, Ts = ts, Action = "merge",
+                    Note = "重复设备离线触发已合并到未关闭报警"
+                });
+                await db.SaveChangesAsync(cancellationToken);
+                return existingId;
+            }
 
             var alarm = new AlarmEvent
             {

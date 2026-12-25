@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using Scada.Core.Enums;
 using Scada.Core.Options;
 
@@ -14,15 +15,21 @@ internal sealed class DriverPluginPolicy
     private readonly HashSet<string> _allowedSha256;
     private readonly HashSet<ProtocolType> _overrideProtocols;
     private readonly IReadOnlySet<ProtocolType> _builtIns;
+    private readonly IReadOnlyList<string> _trustedPublicKeys;
+    private readonly bool _requireSignature;
 
-    private DriverPluginPolicy(HashSet<string> allowedSha256, HashSet<ProtocolType> overrideProtocols, IReadOnlySet<ProtocolType> builtIns)
+    private DriverPluginPolicy(HashSet<string> allowedSha256, HashSet<ProtocolType> overrideProtocols, IReadOnlySet<ProtocolType> builtIns,
+        string[] trustedPublicKeys, bool requireSignature)
     {
         _allowedSha256 = allowedSha256;
         _overrideProtocols = overrideProtocols;
         _builtIns = builtIns;
+        _trustedPublicKeys = trustedPublicKeys;
+        _requireSignature = requireSignature;
     }
 
     public bool HasAllowlist => _allowedSha256.Count > 0;
+    public bool SignatureVerificationRequired => _requireSignature || _trustedPublicKeys.Count > 0;
 
     public static DriverPluginPolicy From(ScadaSettings settings, IReadOnlySet<ProtocolType> builtIns)
     {
@@ -40,7 +47,11 @@ internal sealed class DriverPluginPolicy
                 overrides.Add(protocol);
         }
 
-        return new DriverPluginPolicy(hashes, overrides, builtIns);
+        var publicKeys = (settings.DriverPluginTrustedPublicKeys ?? [])
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim())
+            .ToArray();
+        return new DriverPluginPolicy(hashes, overrides, builtIns, publicKeys, settings.DriverPluginRequireSignature);
     }
 
     // 依赖程序集在首次解析时才加载，同一个 DLL 可能被多个插件重复解析。
@@ -101,5 +112,65 @@ internal sealed class DriverPluginPolicy
         }
         reason = null;
         return true;
+    }
+
+    /// <summary>
+    /// 插件程序集签名验证：签名文件与程序集同目录、命名为 &lt;dll&gt;.sig，
+    /// 内容为 RSA-SHA256 PKCS#1 v1.5 对 DLL 原始字节签名后的 Base64 文本。
+    /// 未配置信任公钥且未强制签名时保留旧版白名单兼容行为。
+    /// </summary>
+    public bool AllowsSignature(string path, out bool verified, out string? reason)
+    {
+        verified = false;
+        if (!SignatureVerificationRequired)
+        {
+            reason = null;
+            return true;
+        }
+        if (_trustedPublicKeys.Count == 0)
+        {
+            reason = "要求驱动插件签名但未配置 Scada:DriverPluginTrustedPublicKeys";
+            return false;
+        }
+        var signaturePath = path + ".sig";
+        if (!File.Exists(signaturePath))
+        {
+            reason = $"缺少驱动插件签名文件 {Path.GetFileName(signaturePath)}";
+            return false;
+        }
+        byte[] signature;
+        try
+        {
+            signature = Convert.FromBase64String(File.ReadAllText(signaturePath, Encoding.ASCII).Trim());
+        }
+        catch (FormatException)
+        {
+            reason = "驱动插件签名文件不是有效的 Base64 文本";
+            return false;
+        }
+        byte[] payload;
+        try { payload = File.ReadAllBytes(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            reason = $"无法读取驱动插件文件进行签名校验：{ex.Message}";
+            return false;
+        }
+        foreach (var pem in _trustedPublicKeys)
+        {
+            try
+            {
+                using var rsa = RSA.Create();
+                rsa.ImportFromPem(pem);
+                if (rsa.VerifyData(payload, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+                {
+                    verified = true;
+                    reason = null;
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException or FormatException) { }
+        }
+        reason = "驱动插件签名验证失败（签名不匹配或签名公钥不受信任）";
+        return false;
     }
 }

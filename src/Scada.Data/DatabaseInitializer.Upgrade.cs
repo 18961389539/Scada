@@ -1,6 +1,10 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging;
+using Scada.Core.Observability;
 using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Data.Infrastructure;
@@ -16,6 +20,7 @@ public static class DatabaseUpgradeContract
     public const int RpoSeconds = 0;
     public const int RtoSeconds = 900;
     public const int AutoRollbackTargetSeconds = 300;
+    public const int MigrationLockTimeoutSeconds = 120;
 }
 
 public static class UpgradeStatuses
@@ -58,6 +63,14 @@ public sealed class DatabaseUpgradeLogEvent
     public string Message { get; set; } = "";
 }
 
+public sealed class DatabaseUpgradeMigrationTiming
+{
+    public string Database { get; set; } = "";
+    public string MigrationId { get; set; } = "";
+    public double DurationMs { get; set; }
+    public long AppliedTs { get; set; }
+}
+
 public sealed class DatabaseUpgradeJournal
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -71,13 +84,34 @@ public sealed class DatabaseUpgradeJournal
     public List<DatabaseUpgradePlanEntry> Plan { get; set; } = [];
     public List<DatabaseUpgradeBackupEntry> Backups { get; set; } = [];
     public List<DatabaseUpgradeLogEvent> Events { get; set; } = [];
+    public List<DatabaseUpgradeMigrationTiming> MigrationTimings { get; set; } = [];
 }
+
+internal sealed class DatabaseUpgradeProcessInterruptedException(string message) : Exception(message);
+
+internal sealed record AppliedMigrationTiming(
+    string Database,
+    string MigrationId,
+    double DurationMs,
+    DateTimeOffset AppliedAt);
 
 public static partial class DatabaseInitializer
 {
     private static readonly JsonSerializerOptions UpgradeJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly AsyncLocal<Action<string>?> BeforeMigrationHook = new();
+    private static readonly AsyncLocal<Action<string, string>?> AfterMigrationStepHook = new();
     /// <summary>仅测试注入升级失败点（runtime/config）；生产不设置。</summary>
-    internal static Action<string>? BeforeMigrationForTest { get; set; }
+    internal static Action<string>? BeforeMigrationForTest
+    {
+        get => BeforeMigrationHook.Value;
+        set => BeforeMigrationHook.Value = value;
+    }
+    /// <summary>仅测试注入单条迁移完成后的进程中断；生产不设置。</summary>
+    internal static Action<string, string>? AfterMigrationStepForTest
+    {
+        get => AfterMigrationStepHook.Value;
+        set => AfterMigrationStepHook.Value = value;
+    }
 
     private static string ResolveBackupRoot(InitContext ctx)
     {
@@ -294,5 +328,114 @@ public static partial class DatabaseInitializer
             ctx.Logger?.LogWarning(ex, "数据库升级操作日志写入运行库失败，升级日志文件仍已保留");
         }
     }
+
+    private static async Task RecordMigrationTimingAsync(
+        InitContext ctx, DatabaseUpgradeJournal journal, AppliedMigrationTiming timing)
+    {
+        if (journal.Status == UpgradeStatuses.Planned) journal.Status = UpgradeStatuses.Migrating;
+        journal.MigrationTimings.Add(new DatabaseUpgradeMigrationTiming
+        {
+            Database = timing.Database,
+            MigrationId = timing.MigrationId,
+            DurationMs = timing.DurationMs,
+            AppliedTs = timing.AppliedAt.ToUnixTimeMilliseconds()
+        });
+        AddEvent(journal, "migration-applied",
+            $"{timing.Database} {timing.MigrationId} 应用完成，耗时 {timing.DurationMs:0.0} ms");
+        await SaveJournalAsync(ctx, journal, archive: false);
+    }
+
+    /// <summary>
+    /// 逐条应用待执行迁移并记录每条耗时：把繁琐的多步升级拆成每条迁移一个事务边界，
+    /// 同时让 DatabaseMetrics、upgrade journal 与 MigrationTelemetry 都能定位到具体迁移。
+    /// </summary>
+    internal static async Task<IReadOnlyList<AppliedMigrationTiming>> ApplyPendingMigrationsWithTimingAsync<TContext>(
+        TContext db,
+        string database,
+        IReadOnlyList<string> pending,
+        Func<AppliedMigrationTiming, Task>? onApplied,
+        CancellationToken cancellationToken)
+        where TContext : DbContext
+    {
+        if (pending.Count == 0) return [];
+        var migrator = db.GetService<IMigrator>();
+        var timings = new List<AppliedMigrationTiming>(pending.Count);
+        foreach (var migrationId in pending)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                await migrator.MigrateAsync(migrationId, cancellationToken);
+            }
+            catch
+            {
+                DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, false,
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                throw;
+            }
+
+            var timing = new AppliedMigrationTiming(
+                database,
+                migrationId,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                DateTimeOffset.UtcNow);
+            DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, true, timing.DurationMs);
+            timings.Add(timing);
+            if (onApplied is not null) await onApplied(timing);
+            AfterMigrationStepForTest?.Invoke(database, migrationId);
+        }
+        return timings;
+    }
+
+    internal static IReadOnlyList<AppliedMigrationTiming> ApplyPendingMigrationsWithTiming<TContext>(
+        TContext db,
+        string database,
+        IReadOnlyList<string> pending,
+        CancellationToken cancellationToken)
+        where TContext : DbContext
+    {
+        if (pending.Count == 0) return [];
+        var migrator = db.GetService<IMigrator>();
+        var timings = new List<AppliedMigrationTiming>(pending.Count);
+        foreach (var migrationId in pending)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                migrator.Migrate(migrationId);
+            }
+            catch
+            {
+                DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, false,
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                throw;
+            }
+            var timing = new AppliedMigrationTiming(
+                database,
+                migrationId,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                DateTimeOffset.UtcNow);
+            DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, true, timing.DurationMs);
+            timings.Add(timing);
+        }
+        return timings;
+    }
+
+    internal static MigrationRunTiming BuildMigrationRunTiming(
+        string database,
+        int pending,
+        int total,
+        double durationSeconds,
+        IReadOnlyList<AppliedMigrationTiming> timings) =>
+        new(
+            database,
+            pending,
+            timings.Count,
+            total,
+            durationSeconds,
+            timings.Select(x => new MigrationStepTiming(x.MigrationId, x.DurationMs, x.AppliedAt)).ToArray(),
+            DateTimeOffset.UtcNow);
 
 }

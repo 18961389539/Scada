@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using Scada.Core.Models;
+using Scada.Server.Endpoints;
 
 namespace Scada.Server.Auth;
 
@@ -24,8 +26,13 @@ public sealed class MustChangePasswordMiddleware(RequestDelegate next)
             && context.User.FindFirstValue("mustChangePassword") == "true"
             && !Allowed.Any(path => context.Request.Path.StartsWithSegments(path)))
         {
-            context.Response.StatusCode = StatusCodes.Status428PreconditionRequired;
-            await context.Response.WriteAsJsonAsync(new { message = "首次登录或密码已被重置，请先修改密码" });
+            await ApiProblem.Create(
+                StatusCodes.Status428PreconditionRequired,
+                ApiErrorCodes.MustChangePassword,
+                "首次登录或密码已被重置，请先修改密码",
+                ScadaErrorCategory.Business,
+                details: new Dictionary<string, object?> { ["mustChangePassword"] = true },
+                retryable: false).ExecuteAsync(context);
             return;
         }
 

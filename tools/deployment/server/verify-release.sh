@@ -30,7 +30,7 @@ done
 
 MANIFEST="$PKG/release-manifest.json"
 [ -f "$MANIFEST" ] || die "缺少 release-manifest.json，拒绝安装"
-for name in dependencies.json sbom.cdx.json SHA256SUMS.txt; do
+for name in dependencies.json sbom.cdx.json sbom.spdx.json build-info.json release-notes.md checksums.txt migration-report.json SHA256SUMS.txt; do
   [ -f "$PKG/$name" ] || die "缺少发布元数据 $name，拒绝安装"
 done
 [ -z "$(find "$PKG" -type l -print -quit)" ] || die "发布包包含符号链接，拒绝安装"
@@ -47,6 +47,12 @@ ALGORITHM="$(field algorithm)"; DEP_FILE="$(field dependenciesFile)"
 if [ -n "$EXPECTED_PRODUCT" ] && [ "$PRODUCT" != "$EXPECTED_PRODUCT" ]; then die "产品不匹配：期望 $EXPECTED_PRODUCT，实际 $PRODUCT"; fi
 if [ -n "$EXPECTED_VERSION" ] && [ "$VERSION" != "$EXPECTED_VERSION" ]; then die "版本不匹配：期望 $EXPECTED_VERSION，实际 $VERSION"; fi
 if [ -n "$EXPECTED_COMMIT" ] && [[ "${COMMIT,,}" != "${EXPECTED_COMMIT,,}" ]]; then die "提交号不匹配：期望 $EXPECTED_COMMIT，实际 $COMMIT"; fi
+
+bi_field() { sed -n "s/^  \"$1\": \"\([^\"]*\)\".*$/\1/p" "$PKG/build-info.json" | head -n 1; }
+BI_VERSION="$(bi_field version)"; BI_COMMIT="$(bi_field commit)"; BI_BUILD_TIME="$(bi_field buildTime)"
+[ -n "$BI_VERSION" ] && [ -n "$BI_COMMIT" ] && [ -n "$BI_BUILD_TIME" ] || die "build-info.json 缺少 version/commit/buildTime，拒绝安装"
+[ "$BI_VERSION" = "$VERSION" ] || die "build-info.json 版本 $BI_VERSION 与发布版本 $VERSION 不一致，拒绝安装"
+[[ "${COMMIT,,}" == "${BI_COMMIT,,}"* ]] || die "build-info.json 提交 $BI_COMMIT 与发布提交 $COMMIT 不一致，拒绝安装"
 
 SBOM_SHA="$(sha256sum "$PKG/sbom.cdx.json" | cut -d' ' -f1)"
 MANIFEST_SBOM_SHA="$(sed -n 's/^    "sha256": "\([0-9a-f]\{64\}\)".*$/\1/p' "$MANIFEST" | head -n 1)"
@@ -69,7 +75,7 @@ while IFS= read -r line; do
   rel="${line% *}"; expected="${line##* }"
   case "$rel" in
     /*|*\\*|[A-Za-z]:*|..|../*|*/..|*/../*) die "清单包含非法路径：$rel" ;;
-    release-manifest.json|release-manifest.sig|SHA256SUMS.txt) die "清单不应包含元数据文件：$rel" ;;
+    release-manifest.json|release-manifest.sig|SHA256SUMS.txt|checksums.txt) die "清单不应包含元数据文件：$rel" ;;
   esac
   target="$PKG/$rel"
   [ -f "$target" ] || die "发布包缺少文件：$rel"
@@ -83,12 +89,13 @@ done < <(printf '%s\n' "$FILES_SECTION" | sed -n 's/^    "\([^"]*\)": "\([0-9a-f
 while IFS= read -r -d '' path; do
   rel="${path#"$PKG"/}"
   case "$rel" in
-    release-manifest.json|release-manifest.sig|SHA256SUMS.txt) continue ;;
+    release-manifest.json|release-manifest.sig|SHA256SUMS.txt|checksums.txt) continue ;;
   esac
   [ -n "${LISTED[$rel]+x}" ] || die "发布包包含清单外文件：$rel"
 done < <(find "$PKG" -type f -print0)
 
 (cd "$PKG" && sha256sum -c --status SHA256SUMS.txt) || die "SHA256SUMS.txt 校验失败"
+(cd "$PKG" && sha256sum -c --status checksums.txt) || die "checksums.txt 校验失败"
 
 SIG_NOTE=""
 if [ "$REQUIRE_SIGNATURE" = "1" ]; then SIG_NOTE="，签名有效"; fi

@@ -51,8 +51,12 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
         {
             NeedGlobal(Permission.Configure, entry);
             var draft = entry.Data!["draft"]?.ToJsonString() ?? "{}";
-            try { _ = JsonSerializer.Deserialize<ObjectTemplateDocument>(draft, ObjectTemplateJson.Options) ?? throw new JsonException("内容为空"); }
-            catch (JsonException ex) { Error(entry, $"模板内容无效：{ex.Message}"); continue; }
+            if (!ObjectTemplateCodec.TryParse(draft, out var parsedTemplate, out _, out var templateError))
+            {
+                Error(entry, $"模板内容无效：{templateError}");
+                continue;
+            }
+            draft = ObjectTemplateJson.Write(parsedTemplate!);
             var template = entry.Action == "update" ? await Db.ObjectTemplates.SingleAsync(x => x.Name == entry.FinalKey, ct) : Db.ObjectTemplates.Add(new DeviceObjectTemplate()).Entity;
             var incomingVersions = entry.Data!["versions"]?.AsArray().OfType<JsonObject>().ToList() ?? [];
             if (entry.Action == "update" && incomingVersions.Count > 0)
@@ -190,13 +194,17 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
             {
                 if (entry.Data![field] is not JsonNode node) return null;
                 var data = Resolve(entry, new JsonObject { ["doc"] = node.DeepClone() }); if (data is null) return null;
-                ScreenDocument document;
-                try { document = data["doc"].Deserialize<ScreenDocument>(ScreenJson)!; }
-                catch (JsonException ex) { Error(entry, $"画面内容无效：{ex.Message}"); return null; }
+                var docNode = data["doc"];
+                string? parseError = null;
+                if (docNode is null || !ScreenDocumentCodec.TryParse(docNode.ToJsonString(), false, out var document, out _, out parseError))
+                {
+                    Error(entry, $"画面内容无效：{parseError ?? "内容为空"}");
+                    return null;
+                }
                 foreach (var issue in ScreenValidator.Validate(document, publishedDocument: field == "published", expandedDocument: field == "published")) Error(entry, $"节点 {issue.NodeId}：{issue.Message}");
                 if (field == "published")
                     foreach (var issue in Screens.ScreenPublication.ValidateAssets(document)) Error(entry, $"节点 {issue.NodeId}：{issue.Message}");
-                return JsonSerializer.Serialize(document, ScreenJson);
+                return ScreenDocumentCodec.Serialize(document);
             }
             screen.DraftJson = Document("draft") ?? JsonSerializer.Serialize(new ScreenDocument(), ScreenJson);
             screen.PublishedJson = Document("published");
@@ -205,8 +213,8 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
                 foreach (var json in new[] { screen.DraftJson, screen.PublishedJson })
                 {
                     if (json is null) continue;
-                    var parsed = JsonSerializer.Deserialize<ScreenDocument>(json, ScreenJson);
-                    if (parsed is not null && await Screens.ScreenAreaRules.MismatchAsync(Db, screen.AreaId, parsed, ct) is string mismatch)
+                    if (ScreenDocumentCodec.TryParse(json, false, out var parsed, out _, out _)
+                        && await Screens.ScreenAreaRules.MismatchAsync(Db, screen.AreaId, parsed, ct) is string mismatch)
                         Error(entry, mismatch);
                 }
             }

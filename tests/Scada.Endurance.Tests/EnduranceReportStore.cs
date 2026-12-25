@@ -545,6 +545,9 @@ public sealed class EnduranceReportStore
         markdown.AppendLine($"- CPU 平均：{metrics.CpuPercent:F2}%");
         markdown.AppendLine($"- 工作集：起始 {metrics.WorkingSetStartBytes / 1024d / 1024d:F1} MB，峰值 {metrics.WorkingSetPeakBytes / 1024d / 1024d:F1} MB，结束 {metrics.WorkingSetEndBytes / 1024d / 1024d:F1} MB");
         markdown.AppendLine($"- 稳态内存增长：{metrics.SteadyStateMemoryGrowthRatio * 100:F2}%（{metrics.SteadyStateMemoryWindow}）");
+        markdown.AppendLine($"- 线程数：峰值 {metrics.PeakThreadCount}，结束 {metrics.EndThreadCount}，稳态增长 {metrics.SteadyStateThreadGrowthRatio * 100:F2}%（持续单调增长={metrics.SustainedThreadGrowth.ToString().ToLowerInvariant()}）");
+        markdown.AppendLine($"- 文件句柄：峰值 {metrics.PeakHandleCount}，结束 {metrics.EndHandleCount}，稳态增长 {metrics.SteadyStateHandleGrowthRatio * 100:F2}%（持续单调增长={metrics.SustainedHandleGrowth.ToString().ToLowerInvariant()}）");
+        markdown.AppendLine($"- 内存持续单调增长：{metrics.SustainedMemoryGrowth.ToString().ToLowerInvariant()}");
         markdown.AppendLine($"- 延迟指标：{metrics.Latencies.Count} 类（口径拆分见下表；总线延迟仅覆盖 RealtimeBus 发布→订阅消费，不等同于经过 SignalR/浏览器/渲染的页面延迟）");
         markdown.AppendLine($"- 线程死锁：{metrics.DeadlockCount}，未处理异常：{metrics.UnhandledExceptions}，注入/观察故障：{metrics.InjectedFaults}/{metrics.TracedFaults}");
         markdown.AppendLine();

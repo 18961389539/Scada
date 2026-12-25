@@ -27,6 +27,11 @@ public class ExternalApiKey
     public string KeyPrefix { get; set; } = "";
     [Sensitive]
     public string KeyHash { get; set; } = "";
+    // 轮换过渡期的上一把密钥哈希；宽限期结束后自动失效，下次轮换时被覆盖。
+    [Sensitive]
+    public string? PreviousKeyHash { get; set; }
+    public long? PreviousKeyExpiresTs { get; set; }
+    public int KeyVersion { get; set; } = 1;
     public ExternalApiScope Scopes { get; set; } = ExternalApiScope.ReadTags;
     // JSON 数组；空/null = 全部区域（仍受 Scopes 限制）。
     public string? AreaIdsJson { get; set; }

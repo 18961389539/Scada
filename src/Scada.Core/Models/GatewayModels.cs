@@ -7,12 +7,49 @@ namespace Scada.Core.Models;
 
 public static class GatewayProtocol
 {
+    // 协议版本与数据结构版本分开治理：协议版本控制会话/端点语义，数据版本控制配置与遥测载荷结构。
+    // 中心只接受 [MinimumSupportedVersion, Version] 范围内的网关；升级中心后可先提升 MinimumSupportedVersion 淘汰旧代理。
     public const int Version = 1;
+    public const int MinimumSupportedVersion = 1;
+    public const int DataSchemaVersion = 1;
+    public const int ConfigurationSchemaVersion = 1;
     public const string EngineeringCapability = "engineering-v1";
     public const string ImmediateReadCapability = "immediate-v1";
     public const string TextWriteCapability = "text-write-v1";
-    public static readonly string[] AgentCapabilities = [EngineeringCapability, ImmediateReadCapability, TextWriteCapability];
+    public const string LifecycleCapability = "lifecycle-v1";
+    public const string CacheGovernanceCapability = "cache-governance-v1";
+    public const string UpgradeCapability = "upgrade-v1";
+    public static readonly string[] AgentCapabilities = [EngineeringCapability, ImmediateReadCapability, TextWriteCapability, LifecycleCapability, CacheGovernanceCapability];
+    public static readonly string[] UpgradeAgentCapabilities = [.. AgentCapabilities, UpgradeCapability];
     public const int MaxValuesPerBatch = 5000;
+    private static readonly Lazy<string> AgentVersionValue = new(ResolveAgentVersion);
+    public static string AgentVersion => AgentVersionValue.Value;
+    private static string ResolveAgentVersion()
+    {
+        // 发布包在程序旁带 build-info.json / release-manifest.json（version 为本次发布版本）；源码/测试运行回退产品基线版本。
+        foreach (var fileName in new[] { "build-info.json", "release-manifest.json" })
+        {
+            try
+            {
+                var path = Path.Combine(AppContext.BaseDirectory, fileName);
+                if (File.Exists(path))
+                {
+                    var info = new FileInfo(path);
+                    if (info.Length is > 0 and <= 64 * 1024)
+                    {
+                        using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+                        if (document.RootElement.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.String)
+                        {
+                            var value = version.GetString()?.Trim();
+                            if (!string.IsNullOrEmpty(value) && value.Length <= 64) return value;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        }
+        return Scada.Core.Versioning.ProductVersion.Current;
+    }
     public static JsonSerializerOptions Json { get; } = CreateJson();
     private static JsonSerializerOptions CreateJson()
     {
@@ -21,21 +58,27 @@ public static class GatewayProtocol
     }
     public static bool IsRevision(string? value) => value?.Length == 64 && value.All(Uri.IsHexDigit);
     public static bool ValidCapabilities(IReadOnlyList<string>? values) => values is null || values.Count <= 8 && values.All(x => !string.IsNullOrEmpty(x) && x.Length <= 32 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
+    public static bool IsProtocolCompatible(int version) => version >= MinimumSupportedVersion && version <= Version;
+    // 0 表示升级前旧报文的缺省字段（STJ 对缺失整型参数可能填 0），按首个兼容版本处理以支持滚动升级。
+    public static bool IsDataSchemaCompatible(int version) => version is 0 or DataSchemaVersion;
+    public static bool IsConfigurationSchemaCompatible(int version) => version is 0 or ConfigurationSchemaVersion;
 }
 
 public sealed record GatewayDeviceConfiguration(Device Device, [property: Sensitive] string? OpcPassword)
 {
     public override string ToString() => $"GatewayDeviceConfiguration {{ DeviceId = {Device.Id}, HasOpcPassword = {OpcPassword is not null} }}";
 }
-public sealed record GatewayConfiguration(string Revision, IReadOnlyList<GatewayDeviceConfiguration> Devices, IReadOnlyList<Tag> Tags);
+public sealed record GatewayConfiguration(string Revision, IReadOnlyList<GatewayDeviceConfiguration> Devices, IReadOnlyList<Tag> Tags,
+    int SchemaVersion = GatewayProtocol.ConfigurationSchemaVersion);
 public sealed record GatewayTelemetry(int Version, Guid StreamId, long Sequence, int DeviceId, string ConfigurationRevision,
-    long CreatedTs, IReadOnlyList<TagValue> Values);
+    long CreatedTs, IReadOnlyList<TagValue> Values, int DataVersion = GatewayProtocol.DataSchemaVersion);
 public sealed record GatewayAcknowledgement(Guid StreamId, long Sequence);
 public sealed record GatewayCommand(Guid Id, int DeviceId, int TagId, double Value, string ConfigurationRevision, long CreatedTs, long ExpiresTs,
     string? Text = null, string? CorrelationId = null);
 public enum GatewayCommandOutcome { Confirmed, Failed, NotSent, Unknown }
 public sealed record GatewayCommandResult(GatewayCommandOutcome Outcome, string Message, double? ReadBack = null, string? ReadBackText = null);
-public sealed record GatewayHello(int Version, Guid InstanceId, Guid StreamId, string AgentVersion, IReadOnlyList<string>? Capabilities = null);
+public sealed record GatewayHello(int Version, Guid InstanceId, Guid StreamId, string AgentVersion, IReadOnlyList<string>? Capabilities = null,
+    int DataVersion = GatewayProtocol.DataSchemaVersion);
 public static class GatewayServerLoadLevels
 {
     public const string Normal = "Normal";
@@ -143,7 +186,8 @@ public sealed record GatewayRecoveryReport(
     long GeneratedTs, IReadOnlyList<string> Notes);
 public sealed record GatewayHeartbeat(string? AppliedRevision, long PendingBatches, long PendingBytes, long? OldestPendingTs,
     string? Error, IReadOnlyList<CollectorDeviceStatus>? Devices = null, IReadOnlyList<string>? Capabilities = null,
-    GatewayStorageReport? Storage = null, GatewayHostHealth? Health = null);
+    GatewayStorageReport? Storage = null, GatewayHostHealth? Health = null, GatewayLifecycleStatus? Lifecycle = null,
+    GatewayCertificateReport? Certificate = null);
 public sealed record GatewayCommandOffers(long ServerTs, IReadOnlyList<GatewayCommand> Commands);
 public sealed record GatewayCommandGrant(Guid CommandId, Guid SessionId, string ConfigurationRevision, [property: Sensitive] string ExecutionToken, long ServerTs, long ExpiresTs)
 { public override string ToString() => $"GatewayCommandGrant {{ CommandId = {CommandId}, ExpiresTs = {ExpiresTs} }}"; }

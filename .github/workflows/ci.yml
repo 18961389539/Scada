@@ -11,6 +11,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-info:
+    name: 生成统一构建信息
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.generate.outputs.version }}
+      commit: ${{ steps.generate.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 生成本次构建 build-info.json
+        id: generate
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci/generate-build-info.mjs --output build-info.json --commit "$GITHUB_SHA"
+          node - <<'NODE' >> "$GITHUB_OUTPUT"
+          const fs = require('fs')
+          const info = JSON.parse(fs.readFileSync('build-info.json', 'utf8'))
+          console.log(`version=${info.version}`)
+          console.log(`commit=${info.commit}`)
+          NODE
+      - name: 上传统一构建信息
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-info
+          path: build-info.json
+          retention-days: 30
+          if-no-files-found: error
+
   # 独立反馈通道：文档、依赖审计、API 契约与代码规范互不遮挡，任一失败不影响其余项给出结果。
   quality-docs:
     name: 生成文档与迁移体检
@@ -24,6 +55,15 @@ jobs:
         id: config-doc
         continue-on-error: true
         run: python tools/config-doc/generate.py --check
+      - name: 统一构建信息与文档基线门禁
+        run: bash tools/check-baseline.sh
+      - name: 统一构建信息与文档基线门禁（PowerShell 入口）
+        shell: pwsh
+        run: pwsh ./tools/check-baseline.ps1
+      - name: 基线门禁负向自测
+        run: python tools/ci/test_check_baseline.py
+      - name: 发布包统一元数据自测
+        run: node tools/release/test-release-metadata.mjs
       - name: 迁移链体检
         id: migration-baseline
         continue-on-error: true
@@ -70,7 +110,7 @@ jobs:
         run: node --test tools/security/scan-secrets.test.mjs
 
   history-postgres-contract:
-    name: 历史后端契约（PostgreSQL）
+    name: 历史后端契约与生产化（PostgreSQL）
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -93,10 +133,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.302
-      - name: 运行 SQLite 与 PostgreSQL 共用历史契约
+      - name: 运行 SQLite 与 PostgreSQL 共用历史契约、P1-5 生产化与 1000 万行验证
         run: >-
           dotnet test tests/Scada.Engine.Tests/Scada.Engine.Tests.csproj -c Release --nologo
-          --filter "FullyQualifiedName~HistoryBackendContractTests|FullyQualifiedName~PostgresHistoryMigrationTests"
+          --filter "FullyQualifiedName~HistoryBackendContractTests|FullyQualifiedName~PostgresHistoryMigrationTests|FullyQualifiedName~PostgresHistoryProductionTests|FullyQualifiedName~PostgresVsSqliteSemanticsTests|FullyQualifiedName~PostgresHistoryTenMillionTests|FullyQualifiedName~PostgresHistoryStreamingTests|FullyQualifiedName~HistoryStreamingQueryTests"
           --logger "console;verbosity=normal"
 
   dependency-audit:
@@ -566,7 +606,7 @@ jobs:
 
   package:
     name: 服务端绿色包
-    needs: [backend-fast, backend-server, coverage, frontend, smoke, e2e]
+    needs: [build-info, backend-fast, backend-server, coverage, frontend, smoke, e2e]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -584,6 +624,11 @@ jobs:
         with:
           name: frontend-dist
           path: web/dist
+      - name: 下载本次 CI 构建信息
+        uses: actions/download-artifact@v4
+        with:
+          name: build-info
+          path: build-info-ci
       - name: 发布自包含包
         run: dotnet publish src/Scada.Server/Scada.Server.csproj -c Release -r win-x64 --self-contained true -o out --nologo
       - name: Publish BackupTool into package
@@ -594,19 +639,22 @@ jobs:
           foreach ($required in @('out/Scada.Server.exe', 'out/appsettings.json', 'out/wwwroot/index.html')) {
             if (-not (Test-Path $required)) { throw "发布包缺少 $required" }
           }
+          Copy-Item build-info-ci/build-info.json out/build-info.json -Force
       - name: 发布包运行、备份恢复和重启验证
         run: |
           dotnet build tools/Scada.BackupTool/Scada.BackupTool.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/deployment/test-server-package.mjs --package out
-      - name: 写入发布元数据及文件校验值
-        run: node tools/deployment/package-manifest.mjs out
-      - name: 压缩
+      - name: 收口统一发布元数据并校验
         shell: pwsh
         run: |
           $zip = "scada-server-win-x64-${{ github.run_number }}.zip"
-          Compress-Archive -Path out/* -DestinationPath $zip -CompressionLevel Optimal
-          (Get-FileHash $zip -Algorithm SHA256).Hash + "  $zip" | Set-Content "$zip.sha256"
+          node tools/release/finalize-package.mjs out --product Scada.Server --version "${{ needs.build-info.outputs.version }}" `
+            --commit "${{ github.sha }}" --runtime win-x64 --build "${{ github.run_number }}" `
+            --web-lock web/package-lock.json --build-info build-info-ci/build-info.json `
+            --require 'Scada.Server.exe,appsettings.json,wwwroot/index.html,tools/Scada.BackupTool.exe' `
+            --zip $zip
+          if ($LASTEXITCODE -ne 0) { throw '绿色包收口失败' }
           Write-Host "包大小 $([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB"
       - name: 上传发布包
         uses: actions/upload-artifact@v4

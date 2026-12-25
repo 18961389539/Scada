@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-12-26",
+  "description": "P1-13 老旧工业电脑前端性能验收配置。正式验收必须在实际目标机上使用 SCADA_P1_13_FORMAL=1 与 SCADA_P1_13_MACHINE_VERIFIED=1 运行。",
+  "workload": {
+    "catalogTags": 5000,
+    "alarms": 8000,
+    "historyPointsPerTag": 4000,
+    "realtimeScreenTags": 1000,
+    "bigTableRows": 500,
+    "smoke": {
+      "pageRounds": 2,
+      "chartRounds": 2,
+      "realtimeRounds": 5,
+      "offlineRounds": 2,
+      "soakSeconds": 15,
+      "soakIntervalMs": 500,
+      "soakSampleIntervalMs": 5000
+    },
+    "formal": {
+      "pageRounds": 20,
+      "chartRounds": 5,
+      "realtimeRounds": 100,
+      "offlineRounds": 10,
+      "soakSeconds": 1800,
+      "soakIntervalMs": 500,
+      "soakSampleIntervalMs": 30000
+    }
+  },
+  "profiles": {
+    "low": {
+      "label": "低配工控机",
+      "hardware": { "cpuCores": "4 核", "memoryGb": 8, "gpu": "集成显卡" },
+      "viewport": { "width": 1024, "height": 768 },
+      "budgets": {
+        "firstScreenP95Ms": 8000,
+        "pageSwitchP95Ms": 3000,
+        "realtime1000P95Ms": 600,
+        "tableScrollP95FrameMs": 50,
+        "chartRenderP95Ms": 5000,
+        "heapGrowthPct": 35,
+        "soakHeapGrowthPct": 30,
+        "offlineRecoveryP95Ms": 8000,
+        "multiTabPages": 3,
+        "lowResViewport": "1024x768",
+        "lowResMaxOverflowPx": 1,
+        "touchMinTargetPx": 32,
+        "touchActionMs": 1200
+      },
+      "formalSoakSeconds": 1800
+    },
+    "standard": {
+      "label": "普通工控机",
+      "hardware": { "cpuCores": "6～8 核", "memoryGb": 16, "gpu": "集成显卡/入门独显" },
+      "viewport": { "width": 1366, "height": 768 },
+      "budgets": {
+        "firstScreenP95Ms": 6000,
+        "pageSwitchP95Ms": 2000,
+        "realtime1000P95Ms": 450,
+        "tableScrollP95FrameMs": 40,
+        "chartRenderP95Ms": 3500,
+        "heapGrowthPct": 30,
+        "soakHeapGrowthPct": 25,
+        "offlineRecoveryP95Ms": 6000,
+        "multiTabPages": 3,
+        "lowResViewport": "1024x768",
+        "lowResMaxOverflowPx": 1,
+        "touchMinTargetPx": 32,
+        "touchActionMs": 1000
+      },
+      "formalSoakSeconds": 1800
+    },
+    "server": {
+      "label": "高配服务器",
+      "hardware": { "cpuCores": "8 核以上", "memoryGb": 32, "gpu": "集成显卡/独显" },
+      "viewport": { "width": 1920, "height": 1080 },
+      "budgets": {
+        "firstScreenP95Ms": 4000,
+        "pageSwitchP95Ms": 1500,
+        "realtime1000P95Ms": 300,
+        "tableScrollP95FrameMs": 33,
+        "chartRenderP95Ms": 2500,
+        "heapGrowthPct": 25,
+        "soakHeapGrowthPct": 20,
+        "offlineRecoveryP95Ms": 4000,
+        "multiTabPages": 3,
+        "lowResViewport": "1024x768",
+        "lowResMaxOverflowPx": 1,
+        "touchMinTargetPx": 32,
+        "touchActionMs": 800
+      },
+      "formalSoakSeconds": 1800
+    }
+  }
+}

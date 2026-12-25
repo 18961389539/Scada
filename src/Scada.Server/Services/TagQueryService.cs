@@ -5,6 +5,7 @@ using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
+using Scada.Server.Infrastructure.Paging;
 
 namespace Scada.Server.Services;
 
@@ -38,12 +39,18 @@ public sealed class TagQueryService(
     // 测点列表的轻量投影：权限/质量/排序都在这层完成，完整实体只给最终一页。
     private sealed record TagListRow(int Id, int? DeviceId, int Address, string Name, int? ScanRateMs, int CalculationIntervalMs);
 
+    /// <summary>
+    /// 实时质量/状态筛选依赖内存缓存，必须逐点判定；用固定候选上限防止百万级测点一次性进内存。
+    /// </summary>
+    public const int MaxCandidateRows = 20_000;
+
     /// <summary>可见测点的全量列表（外部 API 等不分页调用方）。</summary>
-    public async Task<IReadOnlyList<Tag>> ListVisibleAsync(AccessContext access, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<Tag>> ListVisibleAsync(AccessContext access, int? take = null, CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         var query = await ApplyVisibilityAsync(db.Tags.AsNoTracking(), db, access, cancellationToken);
-        return await query.OrderBy(tag => tag.Id).ToListAsync(cancellationToken);
+        var size = PageLimits.Resolve(access, take);
+        return await query.OrderBy(tag => tag.Id).Take(size + 1).ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<TagAnomalySummaryItem>> AnomalySummaryAsync(
@@ -65,7 +72,8 @@ public sealed class TagQueryService(
                 || (tag.DeviceId != null && namedDevices.Contains(tag.DeviceId.Value)));
         }
         query = await ApplyVisibilityAsync(query, db, access, cancellationToken);
-        var rows = await query.OrderBy(tag => tag.DeviceId).ThenBy(tag => tag.Address).ToListAsync(cancellationToken);
+        var rows = await query.OrderBy(tag => tag.DeviceId).ThenBy(tag => tag.Address)
+            .Take(MaxCandidateRows).ToListAsync(cancellationToken);
         var deviceIds = rows.Where(tag => tag.DeviceId is int).Select(tag => tag.DeviceId!.Value).Distinct().ToList();
         var devicesById = deviceIds.Count == 0
             ? new Dictionary<int, Device>()
@@ -140,14 +148,8 @@ public sealed class TagQueryService(
 
         query = await ApplyVisibilityAsync(query, db, access, cancellationToken);
 
-        // 不传 take 时保持原行为：一次返回调用方可见的全部测点，供导出与引用检查使用。
-        if (request.Take is not int pageSize || pageSize <= 0)
-        {
-            var all = await query.OrderBy(tag => tag.DeviceId).ThenBy(tag => tag.Address).ToListAsync(cancellationToken);
-            return new TagQueryResult(all, all.Count, 0, Paged: false);
-        }
-
-        pageSize = Math.Clamp(pageSize, 1, 500);
+        // 默认按角色上限分页：普通用户 ≤100，管理员 ≤500，禁止无上限读取整张测点表。
+        var pageSize = PageLimits.Resolve(access, request.Take);
         var snapshots = new Dictionary<int, TagValue?>();
         var quality = new Dictionary<int, bool>();
         TagValue? Snapshot(int tagId)
@@ -204,8 +206,9 @@ public sealed class TagQueryService(
             {
                 var visibleRows = await query
                     .Select(tag => new TagListRow(tag.Id, tag.DeviceId, tag.Address, tag.Name, tag.ScanRateMs, tag.CalculationIntervalMs))
+                    .Take(MaxCandidateRows)
                     .ToListAsync(cancellationToken);
-                total = visibleRows.Count;
+                total = await query.CountAsync(cancellationToken);
                 var counts = await CountAnomaliesAsync(visibleRows);
                 pageAbnormal = counts.Abnormal; pageBadQuality = counts.BadQuality;
                 pageStale = counts.Stale; pageMissing = counts.Missing;
@@ -225,6 +228,7 @@ public sealed class TagQueryService(
         var candidates = await query
             .OrderBy(tag => tag.DeviceId).ThenBy(tag => tag.Address)
             .Select(tag => new TagListRow(tag.Id, tag.DeviceId, tag.Address, tag.Name, tag.ScanRateMs, tag.CalculationIntervalMs))
+            .Take(MaxCandidateRows)
             .ToListAsync(cancellationToken);
         var candidateCounts = request.IncludeAbnormal
             ? await CountAnomaliesAsync(candidates)

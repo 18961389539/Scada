@@ -60,9 +60,44 @@ public interface IDeviceDriverProvider
 
     string Version { get; }
 
+    /// <summary>插件唯一标识；旧实现默认使用 Name。</summary>
+    string PluginId => Name;
+
+    int SdkVersion => DriverSdkContract.CurrentSdkVersion;
+    int ProtocolVersion => DriverSdkContract.CurrentProtocolVersion;
+    string MinimumRuntimeVersion => DriverSdkContract.MinimumRuntimeVersion;
+
     /// <summary>驱动能力声明（批量读写、订阅、时间戳、质量码、重连、模拟、诊断、地址/批量上限、推荐扫描周期，以及读取上限、文本能力、即时读取、回读延迟、支持平台）。未声明时按保守默认处理。</summary>
     DriverCapabilities Capabilities => DriverCapabilities.Default;
 
     /// <summary>每次为设备创建驱动时调用；实现必须返回新实例，不得缓存复用。</summary>
     IDeviceDriver Create(DriverHostContext context);
+}
+
+/// <summary>
+/// 第三方驱动插件 SDK v1。插件实例按设备创建，必须提供公开无参构造器；
+/// 连接、读取、写入均由宿主适配器按能力声明中的超时、并发与批量上限强制执行。
+/// </summary>
+public interface IScadaDriverPlugin
+{
+    string PluginId { get; }
+    string Version { get; }
+
+    /// <summary>协议名，取值必须能解析为 <see cref="ProtocolType"/>。</summary>
+    string Protocol { get; }
+
+    DriverCapabilities Capabilities { get; }
+
+    /// <summary>插件编译时使用的 SDK 版本；必须与宿主版本一致。</summary>
+    int SdkVersion => DriverSdkContract.CurrentSdkVersion;
+
+    /// <summary>插件实现的协议数据契约版本；必须与宿主版本一致。</summary>
+    int ProtocolVersion => DriverSdkContract.CurrentProtocolVersion;
+
+    /// <summary>插件要求的最低 SCADA 运行时版本；高于当前产品版本时拒绝加载。</summary>
+    string MinimumRuntimeVersion => DriverSdkContract.MinimumRuntimeVersion;
+
+    Task<DriverConnection> ConnectAsync(DriverConnectionOptions options, CancellationToken cancellationToken);
+    Task<ReadResult> ReadAsync(IReadOnlyList<ReadRequest> requests, CancellationToken cancellationToken);
+    Task<WriteResult> WriteAsync(IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken);
 }

@@ -114,6 +114,26 @@ public sealed class TelemetryTests
     }
 
     [Fact]
+    public void ActivityLogEnricher_UsesTheSameRequestTraceIdAsTheErrorResponse()
+    {
+        var traceId = ActivityTraceId.CreateRandom().ToHexString();
+        var logEvent = new LogEvent(DateTimeOffset.UtcNow, LogEventLevel.Warning, null, new MessageTemplate([]), []);
+        var previous = Activity.Current;
+        Activity.Current = null;
+        try
+        {
+            using var scope = RequestTrace.Begin(traceId);
+            new ActivityLogEnricher().Enrich(logEvent, new PropertyFactory());
+        }
+        finally
+        {
+            Activity.Current = previous;
+        }
+
+        Assert.Equal(traceId, Assert.IsType<ScalarValue>(logEvent.Properties["TraceId"]).Value);
+    }
+
+    [Fact]
     public async Task AspNetCoreRequestsReceiveW3cTraceAndHttpClientCallsAreInstrumented()
     {
         var configuration = new ConfigurationBuilder()

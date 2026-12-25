@@ -8,7 +8,9 @@ using Scada.Data;
 
 namespace Scada.Engine.Alarms;
 
-public enum AlarmListState { Active, Unack, RtnUnack, Acked, Shelved, Suppressed }
+public enum AlarmListState { Active, Unack, RtnUnack, Acked, Shelved, Suppressed, Escalated, OutOfService, Returned, Closed }
+
+public sealed record AlarmActionResult(bool Success, string? Error, AlarmEvent? Alarm, string? RejectCode = null);
 
 public sealed record AlarmQueryFilter(
     AlarmListState? State = null,
@@ -49,10 +51,18 @@ public sealed class AlarmService
         bool liveOnly = false,
         bool priorityFirst = false,
         int skip = 0,
-        AlarmQueryFilter? filter = null)
+        AlarmQueryFilter? filter = null,
+        long? beforeStartTs = null,
+        int? beforeId = null)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var query = BuildQuery(db, from, to, activeOnly, unackedOnly, includeShelved, liveOnly, filter);
+        if (beforeStartTs is long start && beforeId is int id)
+            query = query.Where(x => x.StartTs < start || (x.StartTs == start && x.Id < id));
+        else if (beforeStartTs is long startOnly)
+            query = query.Where(x => x.StartTs < startOnly);
+        else if (beforeId is int idOnly)
+            query = query.Where(x => x.Id < idOnly);
         // priorityFirst：严重程度优先，再按时间。操作台横幅必须先看到仍在活动的最高等级，
         // 不能被更新的低等级报警挤出 Take 窗口。
         // 区间标记要留下「这段时间里确认或恢复」的报警。只按开始时间倒序时，更早发生、刚恢复的会被新报警挤出上限。
@@ -158,6 +168,10 @@ public sealed class AlarmService
                 AlarmListState.Acked => query.Where(x => x.EndTs == null && x.AckTs != null && !x.Shelved && !x.Suppressed),
                 AlarmListState.Shelved => query.Where(x => x.EndTs == null && x.Shelved),
                 AlarmListState.Suppressed => query.Where(x => x.EndTs == null && x.Suppressed),
+                AlarmListState.Escalated => query.Where(x => x.EndTs == null && x.AckTs == null && x.Escalated && !x.Shelved && !x.Suppressed),
+                AlarmListState.OutOfService => query.Where(x => x.OutOfService),
+                AlarmListState.Returned => query.Where(x => x.EndTs != null && x.AckTs == null && !x.OutOfService),
+                AlarmListState.Closed => query.Where(x => x.EndTs != null && x.AckTs != null),
                 _ => throw new ArgumentOutOfRangeException(nameof(filter))
             };
             if (filter.Level is { } level) query = query.Where(x => x.Level == level);
@@ -209,13 +223,16 @@ public sealed class AlarmService
         var now = ScadaTime.NowMs();
         // 确认走状态转换表：Unack→Acked、RtnUnack→Normal 为首次确认；Acked/Normal 仅追加备注。
         var decision = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), AlarmLifecycleEvent.Ack);
-        if (!decision.Allowed) return null;
+        var unifiedDecision = AlarmStateMachine.DecideStatus(alarm, AlarmLifecycleEvent.Ack);
+        if (!decision.Allowed || !unifiedDecision.Allowed) return null;
         var first = decision.From is AlarmLifecycleState.Unack or AlarmLifecycleState.RtnUnack;
         if (first)
         {
             alarm.AckUser = user;
             alarm.AckTs = now;
+            alarm.AckNote = note;
         }
+        else if (note is not null && alarm.AckNote is null) alarm.AckNote = note;
         if (first || note is not null)
             db.AlarmActivities.Add(new AlarmActivity
             {
@@ -244,6 +261,110 @@ public sealed class AlarmService
         return alarm;
     }
 
+    /// <summary>人工抑制报警（可设到期分钟数）：记录抑制人/原因/时间与活动时间线，期间不发声、不外发。</summary>
+    public async Task<AlarmActionResult> SuppressAsync(int id, string user, string? reason, int? minutes = null, CancellationToken cancellationToken = default)
+    {
+        reason = reason?.Trim();
+        if (string.IsNullOrWhiteSpace(reason)) return new(false, "报警抑制必须填写原因", null, "alarm.suppress_reason_required");
+        if (reason.Length > 200) return new(false, "抑制原因不能超过 200 字", null, "alarm.suppress_reason_too_long");
+        if (minutes is < 1 or > 10080) return new(false, "抑制时长须在 1～10080 分钟之间", null, "alarm.suppress_minutes_invalid");
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var alarm = await db.AlarmEvents.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (alarm is null) return new(false, "报警不存在", null, "alarm.not_found");
+        var decision = AlarmStateMachine.DecideStatus(alarm, AlarmLifecycleEvent.Suppress);
+        if (!decision.Allowed) return new(false, decision.Effect, alarm, decision.RejectCode);
+        var now = ScadaTime.NowMs();
+        alarm.Suppressed = true;
+        alarm.SuppressReason = reason;
+        alarm.SuppressSource = "Manual";
+        alarm.SuppressedBy = user;
+        alarm.SuppressedTs = now;
+        alarm.SuppressUntilTs = minutes is int duration ? now + duration * 60_000L : null;
+        var note = minutes is int value ? $"人工抑制 {value} 分钟：{reason}" : $"人工抑制：{reason}";
+        db.AlarmActivities.Add(new AlarmActivity
+        {
+            AlarmEventId = id, Ts = now, User = user, Action = "suppress", Note = note, CorrelationId = correlationId
+        });
+        await AlarmEventOutboxWriter.AddAsync(db, alarm, "suppress", now, cancellationToken);
+        db.OperationLogs.Add(new OperationLog
+        {
+            UserName = user, Ts = now, Action = $"报警抑制 #{id}", Result = "已抑制",
+            TargetType = "AlarmEvent", TargetId = id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Details = note, CorrelationId = correlationId
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        await NotifySafeAsync(alarm, "suppress", cancellationToken);
+        return new(true, null, alarm);
+    }
+
+    /// <summary>解除人工/自动抑制：清除抑制标记并重新外发（若报警仍活动且未确认则重新触发通知路由）。</summary>
+    public async Task<AlarmActionResult> UnsuppressAsync(int id, string user, string? note = null, CancellationToken cancellationToken = default)
+    {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var alarm = await db.AlarmEvents.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (alarm is null) return new(false, "报警不存在", null, "alarm.not_found");
+        var decision = AlarmStateMachine.DecideStatus(alarm, AlarmLifecycleEvent.Unsuppress);
+        if (!decision.Allowed) return new(false, decision.Effect, alarm, decision.RejectCode);
+        if (!alarm.Suppressed) return new(true, null, alarm);
+        var now = ScadaTime.NowMs();
+        alarm.Suppressed = false;
+        alarm.SuppressReason = null;
+        alarm.SuppressSource = null;
+        alarm.SuppressedBy = null;
+        alarm.SuppressedTs = null;
+        alarm.SuppressUntilTs = null;
+        var text = string.IsNullOrWhiteSpace(note) ? "人工解除抑制" : note.Trim();
+        db.AlarmActivities.Add(new AlarmActivity
+        {
+            AlarmEventId = id, Ts = now, User = user, Action = "unsuppress", Note = text, CorrelationId = correlationId
+        });
+        await AlarmEventOutboxWriter.AddAsync(db, alarm, "unsuppress", now, cancellationToken);
+        db.OperationLogs.Add(new OperationLog
+        {
+            UserName = user, Ts = now, Action = $"解除报警抑制 #{id}", Result = "已解除",
+            TargetType = "AlarmEvent", TargetId = id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Details = text, CorrelationId = correlationId
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        await NotifySafeAsync(alarm, "unsuppress", cancellationToken);
+        return new(true, null, alarm);
+    }
+
+    /// <summary>人工升级活动未确认报警：进入 Escalated 状态并记录升级次数与操作者。</summary>
+    public async Task<AlarmActionResult> EscalateAsync(int id, string user, string? note = null, CancellationToken cancellationToken = default)
+    {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var alarm = await db.AlarmEvents.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (alarm is null) return new(false, "报警不存在", null, "alarm.not_found");
+        var decision = AlarmStateMachine.DecideStatus(alarm, AlarmLifecycleEvent.Escalate);
+        if (!decision.Allowed) return new(false, decision.Effect, alarm, decision.RejectCode);
+        var now = ScadaTime.NowMs();
+        alarm.Escalated = true;
+        alarm.EscalatedTs ??= now;
+        alarm.EscalationCount++;
+        var text = string.IsNullOrWhiteSpace(note) ? "人工升级报警" : note.Trim();
+        db.AlarmActivities.Add(new AlarmActivity
+        {
+            AlarmEventId = id, Ts = now, User = user, Action = "escalate",
+            Note = $"人工升级（第 {alarm.EscalationCount} 次）：{text}", CorrelationId = correlationId
+        });
+        db.OperationLogs.Add(new OperationLog
+        {
+            UserName = user, Ts = now, Action = $"报警升级 #{id}", Result = "已升级",
+            TargetType = "AlarmEvent", TargetId = id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Details = text, CorrelationId = correlationId
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        await NotifySafeAsync(alarm, "escalate", cancellationToken);
+        return new(true, null, alarm);
+    }
+
     public async Task<AlarmActivity?> AddNoteAsync(int id, string user, string note, CancellationToken cancellationToken = default)
     {
         var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
@@ -268,5 +389,11 @@ public sealed class AlarmService
         var activities = await db.AlarmActivities.AsNoTracking().Where(x => x.AlarmEventId == id).OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(cancellationToken);
         var notifications = await db.AlarmNotificationLogs.AsNoTracking().Where(x => x.AlarmEventId == id).OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(cancellationToken);
         return (alarm, activities, notifications);
+    }
+
+    private async Task NotifySafeAsync(AlarmEvent alarm, string action, CancellationToken cancellationToken)
+    {
+        try { await _notifier.PublishAlarmAsync(alarm, action, cancellationToken); }
+        catch { /* 通知失败不影响报警状态落库 */ }
     }
 }

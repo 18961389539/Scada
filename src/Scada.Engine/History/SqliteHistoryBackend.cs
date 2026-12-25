@@ -74,55 +74,32 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         if (tagIds.Count == 0 || to < from) yield break;
         if (resolution == HistoryResolution.Raw)
         {
-            if (HasArchivesCovering(from, to))
-            {
-                // 该区间有归档包：在线月库 + 归档只读缓存合并去重后返回（单次结果集有界于查询上限）。
-                var mergedRows = await QueryRawRowsIncludingArchiveAsync(tagIds, from, to, cancellationToken);
-                foreach (var row in mergedRows) yield return row;
-                yield break;
-            }
+            // 在线月库与归档包都按 (TagId,Ts) 有序流式读出，多路归并去重（在线优先），内存只保留各源一行头。
+            var sources = new List<IAsyncEnumerable<HistoryValue>>();
             foreach (var (year, month) in MonthsBetween(from, to))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!File.Exists(_factory.GetRawPath(year, month))) continue;
-                await using var db = _factory.CreateRaw(year, month);
-                var rows = db.HistoryValues.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
-                    .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                    .Select(x => new HistoryValue(x.TagId, x.Ts, x.Value, (TagQuality)x.Quality, x.Text, x.Simulated));
-                await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(cancellationToken)) yield return row;
+                sources.Add(ReadRawShardStreamAsync(year, month, tagIds, from, to, cancellationToken));
             }
+            if (HasArchivesCovering(from, to))
+                foreach (var archiveId in _archive.FindArchiveIdsCovering(from, to))
+                    sources.Add(ReadArchiveRawStreamAsync(archiveId, tagIds, from, to, cancellationToken));
+            if (sources.Count == 0) yield break;
+            if (sources.Count == 1)
+            {
+                await foreach (var row in sources[0].WithCancellation(cancellationToken)) yield return row;
+                yield break;
+            }
+            await foreach (var row in HistoryStreamMerger.MergeAsync(sources, x => (x.TagId, x.Ts), cancellationToken).WithCancellation(cancellationToken))
+                yield return row;
             yield break;
         }
         if (resolution is not (HistoryResolution.FiveMinute or HistoryResolution.Hour))
             throw new ArgumentOutOfRangeException(nameof(resolution));
-        foreach (var year in YearsBetween(from, to))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(_factory.GetAggregatePath(year))) continue;
-            await using var db = _factory.CreateAggregate(year);
-            if (resolution == HistoryResolution.FiveMinute)
-            {
-                // 趋势读取统一闭区间 [from, to]：端点上的原始样本与聚合桶都返回，与原始路径、抽稀和导出分块保持一致。
-                var rows = await db.Agg5Min.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
-                    .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                    .Select(x => new { x.TagId, x.Ts, x.Avg, x.Count, x.BadCount, x.SimulatedCount })
-                    .ToListAsync(cancellationToken);
-                foreach (var row in rows)
-                    if (ToHistoryValue(row.TagId, row.Ts, row.Avg, row.Count, row.BadCount, row.SimulatedCount) is { } value)
-                        yield return value;
-            }
-            else
-            {
-                var rows = await db.AggHour.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
-                    .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                    .Select(x => new { x.TagId, x.Ts, x.Avg, x.Count, x.BadCount, x.SimulatedCount })
-                    .ToListAsync(cancellationToken);
-                foreach (var row in rows)
-                    if (ToHistoryValue(row.TagId, row.Ts, row.Avg, row.Count, row.BadCount, row.SimulatedCount) is { } value)
-                        yield return value;
-            }
-        }
+        await foreach (var point in ReadAggregatePointsAsync(tagIds, from, to, resolution, cancellationToken).WithCancellation(cancellationToken))
+            if (point.Count > 0)
+                yield return new HistoryValue(point.TagId, point.Ts, point.Avg, point.BadCount > 0 ? TagQuality.Uncertain : TagQuality.Good);
     }
 
     public async IAsyncEnumerable<AggregatePoint> ReadAggregatePointsAsync(
@@ -132,25 +109,22 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         if (tagIds.Count == 0 || to < from) yield break;
         if (resolution is not (HistoryResolution.FiveMinute or HistoryResolution.Hour))
             throw new ArgumentOutOfRangeException(nameof(resolution));
+        var sources = new List<IAsyncEnumerable<AggregatePoint>>();
         foreach (var year in YearsBetween(from, to))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!File.Exists(_factory.GetAggregatePath(year))) continue;
-            await using var db = _factory.CreateAggregate(year);
-            var rows = resolution == HistoryResolution.FiveMinute
-                ? db.Agg5Min.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
-                    .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
-                    .AsAsyncEnumerable()
-                : db.AggHour.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
-                    .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
-                    .AsAsyncEnumerable();
-            await foreach (var row in rows.WithCancellation(cancellationToken))
-                yield return row;
+            sources.Add(ReadAggregateShardStreamAsync(year, resolution, tagIds, from, to, cancellationToken));
         }
+        if (sources.Count == 0) yield break;
+        if (sources.Count == 1)
+        {
+            await foreach (var row in sources[0].WithCancellation(cancellationToken)) yield return row;
+            yield break;
+        }
+        // 跨年聚合库按 (TagId,Ts) 多路归并，保证与 PostgreSQL 单查询一致的全局顺序且不整年装入内存。
+        await foreach (var row in HistoryStreamMerger.MergeAsync(sources, x => (x.TagId, x.Ts), cancellationToken).WithCancellation(cancellationToken))
+            yield return row;
     }
 
     public async Task<IReadOnlyList<HistoryValue>> LastBeforeAsync(IReadOnlyCollection<int> tagIds, long ts, CancellationToken cancellationToken)
@@ -422,35 +396,10 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         {
             return Array.Empty<HistorySeries>();
         }
-
-        var result = new Dictionary<int, HistorySeries>();
-        if (HasArchivesCovering(from, to))
-        {
-            var merged = await QueryRawRowsIncludingArchiveAsync(tagIds, from, to, cancellationToken);
-            foreach (var row in merged)
-                AddPoint(result, row.TagId, new HistoryPoint(row.Ts, row.Value, (TagQuality)row.Quality, row.Text, row.Simulated));
-            return result.Values.OrderBy(x => x.TagId).ToList();
-        }
-        foreach (var (year, month) in MonthsBetween(from, to))
-        {
-            if (!File.Exists(_factory.GetRawPath(year, month)))
-            {
-                continue;
-            }
-
-            await using var db = _factory.CreateRaw(year, month);
-            var rows = await db.HistoryValues.AsNoTracking()
-                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
-                .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                .ToListAsync(cancellationToken);
-
-            foreach (var row in rows)
-            {
-                AddPoint(result, row.TagId, new HistoryPoint(row.Ts, row.Value, (TagQuality)row.Quality, row.Text, row.Simulated));
-            }
-        }
-
-        return result.Values.OrderBy(x => x.TagId).ToList();
+        // P1-6：兼容物化接口走流式读取（在线月库 + 归档包多路归并）并受源点数上限/超时保护；超限返回 history_query_read_limit。
+        return await HistorySeriesCollector.CollectRawBoundedAsync(
+            token => ReadAsync(tagIds, from, to, HistoryResolution.Raw, token),
+            Math.Max(1, _settings.HistoryQueryMaxReadPoints), _settings.HistoryQueryTimeoutSeconds, cancellationToken);
     }
 
     public Task WriteAggregate5MinAsync(IReadOnlyCollection<AggregateValue> values, CancellationToken cancellationToken) =>
@@ -509,39 +458,44 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
 
     public async Task<IReadOnlyList<AggregateValue>> QueryRawAggregatesAsync(long from, long to, CancellationToken cancellationToken)
     {
-        var partials = new List<AggregateValue>();
-        foreach (var (year, month) in MonthsBetween(from, to))
+        // 与 PostgreSQL 同口径：在线月库 + 归档包多路归并流式读取（在线优先去重），
+        // 按写入时区自然月聚合出局部统计，丢弃 Count=0 且 SimulatedCount=0 的纯坏质量局部后再跨月加权合并。
+        if (to <= from) return [];
+        var byMonth = new Dictionary<(int Year, int Month), Dictionary<int, SqliteRawPartial>>();
+        await foreach (var row in ReadAllRawStreamAsync(from, to - 1, cancellationToken).WithCancellation(cancellationToken))
         {
-            if (!File.Exists(_factory.GetRawPath(year, month)))
+            if (row.Text is not null) continue;
+            var month = HistoryCalendar.WriteMonth(row.Ts, Zone);
+            if (!byMonth.TryGetValue(month, out var tags)) byMonth[month] = tags = new Dictionary<int, SqliteRawPartial>();
+            if (!tags.TryGetValue(row.TagId, out var acc)) tags[row.TagId] = acc = new SqliteRawPartial();
+            if (row.Quality == TagQuality.Good && !row.Simulated)
             {
-                continue;
+                acc.Count++;
+                acc.Sum += row.Value;
+                if (row.Value < acc.Min) acc.Min = row.Value;
+                if (row.Value > acc.Max) acc.Max = row.Value;
             }
-
-            await using var db = _factory.CreateRaw(year, month);
-            var rows = await db.HistoryValues.AsNoTracking()
-                .Where(x => x.Ts >= from && x.Ts < to && x.Text == null)
-                .GroupBy(x => x.TagId)
-                .Select(g => new
-                {
-                    TagId = g.Key,
-                    Avg = g.Where(x => x.Quality == (int)TagQuality.Good && !x.Simulated).Average(x => (double?)x.Value),
-                    Min = g.Where(x => x.Quality == (int)TagQuality.Good && !x.Simulated).Min(x => (double?)x.Value),
-                    Max = g.Where(x => x.Quality == (int)TagQuality.Good && !x.Simulated).Max(x => (double?)x.Value),
-                    Count = g.Count(x => x.Quality == (int)TagQuality.Good && !x.Simulated),
-                    BadCount = g.Count(x => x.Quality != (int)TagQuality.Good),
-                    SimulatedCount = g.Count(x => x.Simulated)
-                })
-                .ToListAsync(cancellationToken);
-
-            // Count==0 且仅有仿真样本时仍落窗（保留 SimulatedCount），均/最小/最大占位 0，读路径不得当作数值点输出。
-            partials.AddRange(rows.Where(x => x.Count > 0 || x.SimulatedCount > 0)
-                .Select(x => new AggregateValue(
-                    x.TagId, to,
-                    x.Count == 0 ? 0 : x.Avg ?? 0, x.Count == 0 ? 0 : x.Min ?? 0, x.Count == 0 ? 0 : x.Max ?? 0,
-                    x.Count, x.BadCount, x.SimulatedCount)));
+            else if (row.Quality != TagQuality.Good) acc.Bad++;
+            if (row.Simulated) acc.Simulated++;
         }
-
+        var partials = new List<AggregateValue>();
+        foreach (var tags in byMonth.Values)
+        {
+            // Count==0 且仅有仿真样本时仍落窗（保留 SimulatedCount），均/最小/最大占位 0，读路径不得当作数值点输出。
+            partials.AddRange(tags.Where(kv => kv.Value.Count > 0 || kv.Value.Simulated > 0).Select(kv =>
+                new AggregateValue(kv.Key, to,
+                    kv.Value.Count == 0 ? 0 : kv.Value.Sum / kv.Value.Count,
+                    kv.Value.Count == 0 ? 0 : kv.Value.Min,
+                    kv.Value.Count == 0 ? 0 : kv.Value.Max,
+                    (int)kv.Value.Count, (int)kv.Value.Bad, (int)kv.Value.Simulated)));
+        }
         return Combine(partials, AlignTo5Min(from));
+    }
+
+    private sealed class SqliteRawPartial
+    {
+        public long Count, Bad, Simulated;
+        public double Sum, Min = double.PositiveInfinity, Max = double.NegativeInfinity;
     }
 
     public async Task<IReadOnlyList<AggregateValue>> Query5MinAggregatesAsync(long from, long to, CancellationToken cancellationToken)

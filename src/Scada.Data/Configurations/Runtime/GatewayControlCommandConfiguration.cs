@@ -20,9 +20,14 @@ public sealed class GatewayControlCommandConfiguration : IEntityTypeConfiguratio
         entity.Property(x => x.CorrelationId).HasMaxLength(100);
         entity.HasIndex(x => x.CorrelationId);
         entity.Property(x => x.UserName).HasMaxLength(100).IsRequired();
+        entity.Property(x => x.IdempotencyKey).HasMaxLength(128);
+        entity.Property(x => x.ExpectedDeviceState).HasMaxLength(120);
+        entity.Property(x => x.InterlockSnapshot).HasMaxLength(8000);
         entity.Property(x => x.Text).HasMaxLength(4000);
         entity.Property(x => x.ExecutionTokenHash).HasMaxLength(64);
         entity.Property(x => x.ReceiptHash).HasMaxLength(64);
+        entity.Property(x => x.ResultCode).HasMaxLength(64);
         entity.HasIndex(x => new { x.GatewayId, x.SessionId, x.State, x.ExpiresTs });
+        entity.HasIndex(x => new { x.UserId, x.IdempotencyKey }).IsUnique();
     }
 }

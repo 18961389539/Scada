@@ -17,11 +17,14 @@ public sealed class CertificateExpiryHealth(
     ReportSigner? signer,
     ExternalTcpHost? tcp,
     GatewayMtlsTrustStore trust,
-    IOptions<GatewaySettings> gateway) : IHealthContributor, IHostedService, IDisposable
+    IOptions<GatewaySettings> gateway,
+    GatewayCertificateReportRegistry? reported = null,
+    TimeProvider? clock = null) : IHealthContributor, IHostedService, IDisposable
 {
     public const int WarnDays = 30;
     private volatile IReadOnlyList<SystemWarning> _warnings = [];
     private Timer? _timer;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public IEnumerable<SystemWarning> HealthWarnings() => _warnings;
 
@@ -47,9 +50,29 @@ public sealed class CertificateExpiryHealth(
             certs.Add(report);
         if (tcp?.TryGetTlsPublicInfo() is { } tls)
             certs.Add(tls);
-        var warnings = new List<SystemWarning>(Evaluate(DateTime.Now, certs, WarnDays));
-        warnings.AddRange(Evaluate(DateTime.Now, GatewayCertificates(), Math.Clamp(gateway.Value.CertExpiryWarnDays, 1, 365)));
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var warnings = new List<SystemWarning>(Evaluate(now, certs, WarnDays));
+        var gatewayCerts = AllCertificates();
+        warnings.AddRange(Evaluate(now, gatewayCerts,
+            Math.Clamp(gateway.Value.CertExpiryWarnDays, 1, 365)));
         _warnings = warnings;
+    }
+
+    /// <summary>信任库已绑定证书与当前会话自报证书合并去重后的公开信息。</summary>
+    public IReadOnlyList<CertificatePublicInfo> AllCertificates()
+    {
+        var gatewayCerts = GatewayCertificates().ToList();
+        if (reported is not null)
+        {
+            var nowMs = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+            foreach (var (gatewayId, cert) in reported.Current(nowMs))
+            {
+                var notAfter = DateTimeOffset.FromUnixTimeMilliseconds(cert.NotAfterTs).UtcDateTime;
+                gatewayCerts.Add(new CertificatePublicInfo("gateway-client-cert",
+                    $"网关 #{gatewayId}（自报 {cert.Subject}）", cert.Thumbprint, notAfter));
+            }
+        }
+        return gatewayCerts.DistinctBy(x => (x.Role, x.Thumbprint, x.NotAfter)).ToArray();
     }
 
     /// <summary>已绑定网关客户端证书（含提前轮换待生效证书）的公开信息，不含私钥。</summary>

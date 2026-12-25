@@ -13,14 +13,20 @@ public sealed class LocalControlCommand
     public double Value { get; set; }
     public int? UserId { get; set; }
     public string UserName { get; set; } = "";
+    public string? IdempotencyKey { get; set; }
     public string PayloadType { get; set; } = "Number";
     public string? Text { get; set; }
     public string? ContentHash { get; set; }
+    public string? ExpectedDeviceState { get; set; }
+    public string? InterlockSnapshot { get; set; }
+    public long? ExpireAt { get; set; }
     public string State { get; set; } = "Pending";
     public int Attempt { get; set; }
     public string? ResultJson { get; set; }
     public string? ErrorCode { get; set; }
+    public string? ResultCode { get; set; }
     public string? CorrelationId { get; set; }
     public long CreatedTs { get; set; }
+    public long? ExecutedAt { get; set; }
     public long? CompletedTs { get; set; }
 }

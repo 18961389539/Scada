@@ -1,6 +1,7 @@
 using Scada.Core.Options;
 using Scada.Server.Ai;
 using Scada.Server.Auth;
+using Scada.Server.Configuration;
 using Scada.Server.External;
 using Scada.Server.Ha;
 using Scada.Server.Mcp;
@@ -20,6 +21,7 @@ public sealed record ServiceExposure(string Service, bool Enabled, string Policy
 
 public sealed record SecurityConfigurationReport(
     string Environment,
+    string ConfigurationLevel,
     DateTimeOffset EvaluatedAt,
     bool Ready,
     int ErrorCount,
@@ -58,18 +60,24 @@ public static class SecurityConfigurationEvaluator
         ExternalIntegrationOptions external,
         bool temporaryJwtKey)
     {
-        var production = !isDevelopment;
+        var level = isDevelopment
+            ? ConfigurationLevel.Development
+            : ConfigurationLevelResolver.Resolve(environmentName);
+        var production = level.IsStrict();
         var checks = new List<SecurityCheck>();
         var transport = SecurityTransportInspector.Inspect(configuration, scada, security);
         var secretDiagnostics = SecretDiagnostics.Describe(secrets);
         var jwtResolution = secrets.Resolve(DeploymentSecrets.JwtKey);
+        var gateway = configuration.GetSection("Gateway").Get<GatewaySettings>() ?? new GatewaySettings();
 
         // JWT：长度与来源分开报告，便于一次修完。
         if (string.IsNullOrWhiteSpace(jwt.Key))
         {
-            checks.Add(temporaryJwtKey
-                ? Check("jwt_key_missing", SecuritySeverity.Warning, false, "开发环境使用临时 JWT 密钥，重启后已签发令牌会失效")
-                : Check("jwt_key_missing", SecuritySeverity.Error, false, "未配置 Jwt:Key，生产环境禁止使用空密钥启动",
+            var temporaryAllowed = temporaryJwtKey && level.AllowsTemporaryJwtKey();
+            checks.Add(temporaryAllowed
+                ? Check("jwt_key_missing", SecuritySeverity.Warning, false, $"{level} 环境使用临时 JWT 密钥，重启后已签发令牌会失效")
+                : Check("jwt_key_missing", production ? SecuritySeverity.Error : SecuritySeverity.Warning, false,
+                    "未配置 Jwt:Key，生产环境禁止使用空密钥启动",
                     "设置环境变量 SCADA_SECRET_JWT_KEY（兼容 Jwt__Key），或写入受限权限的 secrets/jwt-key 文件"));
         }
         else if (System.Text.Encoding.UTF8.GetByteCount(jwt.Key) < 32)
@@ -85,7 +93,10 @@ public static class SecurityConfigurationEvaluator
 
         if (temporaryJwtKey)
         {
-            checks.Add(Check("jwt_key_source", SecuritySeverity.Warning, true, "开发环境临时密钥不用于生产验收"));
+            checks.Add(level.AllowsTemporaryJwtKey()
+                ? Check("jwt_key_source", SecuritySeverity.Warning, true, $"{level} 环境临时密钥不用于生产验收")
+                : Check("jwt_key_temporary", SecuritySeverity.Error, false, $"{level} 环境禁止使用临时 JWT 密钥",
+                    "通过受保护的持久密钥来源配置 Jwt:Key"));
         }
         else if (jwtResolution.Error is not null)
         {
@@ -122,26 +133,36 @@ public static class SecurityConfigurationEvaluator
                 "迁移到环境变量 SCADA_SECRET_JWT_KEY 或 secrets/jwt-key；临时兼容可显式设置 Security:AllowLegacyConfigSecrets=true"));
         }
 
-        if (!transport.Protected)
+        var secureTransport = transport.HttpsEndpoint || transport.ReverseProxyTrusted;
+        if (production && security.AllowInsecureHttp)
         {
-            if (security.AllowInsecureHttp)
+            checks.Add(Check("insecure_http_forbidden", SecuritySeverity.Error, false,
+                $"{level} 环境禁止 Security:AllowInsecureHttp=true",
+                "配置 Kestrel HTTPS 端点或启用受信任反向代理终止 TLS，并删除该风险开关"));
+        }
+        if (!secureTransport)
+        {
+            if (production)
+            {
+                checks.Add(Check("insecure_transport", SecuritySeverity.Error, false,
+                    "生产认证接口未配置 HTTPS 或受信任反向代理终止 TLS",
+                    "配置 Kestrel HTTPS 端点，或启用 Scada:ReverseProxy 与 Security:ReverseProxyTerminatesTls"));
+            }
+            else if (security.AllowInsecureHttp)
             {
                 checks.Add(Check("insecure_transport", SecuritySeverity.Warning, false,
-                    "生产认证接口运行在明文 HTTP；已由 Security:AllowInsecureHttp 显式放行",
+                    $"{level} 环境认证接口运行在明文 HTTP；已由 Security:AllowInsecureHttp 显式放行",
                     "配置 HTTPS 或受信任的反向代理终止 TLS 后关闭该开关"));
             }
             else
             {
-                checks.Add(Check("insecure_transport", production ? SecuritySeverity.Error : SecuritySeverity.Warning,
-                    !production, "生产认证接口未配置 HTTPS，且未声明反向代理终止 TLS 或显式风险开关",
-                    "配置 Kestrel HTTPS 端点，或启用 Scada:ReverseProxy 与 Security:ReverseProxyTerminatesTls；仅内网 HTTP 演示可显式设置 Security:AllowInsecureHttp=true"));
+                checks.Add(Check("insecure_transport", SecuritySeverity.Warning, true,
+                    $"{level} 环境未配置 HTTPS（本地开发允许，生产环境将阻断启动）"));
             }
         }
-        else if (transport.InsecureAllowed && !transport.HttpsEndpoint && !transport.ReverseProxyTrusted)
+        else if (production && security.AllowInsecureHttp)
         {
-            checks.Add(Check("insecure_transport", SecuritySeverity.Warning, false,
-                "生产认证接口运行在明文 HTTP；已由 Security:AllowInsecureHttp 显式放行",
-                "配置 HTTPS 或受信任的反向代理终止 TLS 后关闭该开关"));
+            // 已在上面给出 insecure_http_forbidden；即使已配置 HTTPS，也不允许生产保留该风险开关。
         }
         else
         {
@@ -150,7 +171,7 @@ public static class SecurityConfigurationEvaluator
 
         if (!jwt.RequireSecureCookies)
         {
-            checks.Add(production && !security.AllowInsecureHttp
+            checks.Add(production
                 ? Check("secure_cookie_disabled", SecuritySeverity.Error, false, "生产环境未启用 Secure Cookie",
                     "设置 Jwt:RequireSecureCookies=true 或移除显式 false 以使用生产默认值")
                 : Check("secure_cookie_disabled", SecuritySeverity.Warning, false,
@@ -174,12 +195,21 @@ public static class SecurityConfigurationEvaluator
         }
         else if (mcp.AllowedCidrs.Contains(McpSourceGuard.AnySource, StringComparer.Ordinal))
         {
-            checks.Add(Check("mcp_sources", SecuritySeverity.Warning, false, "MCP 允许任意来源（Mcp:AllowedCidrs 含 \"*\"）",
-                "改为明确的回环或受控网段"));
+            checks.Add(Check("mcp_sources", production ? SecuritySeverity.Error : SecuritySeverity.Warning, false,
+                production ? "生产环境 MCP 禁止允许任意来源（Mcp:AllowedCidrs 含 \"*\"）" : "MCP 允许任意来源（Mcp:AllowedCidrs 含 \"*\"）",
+                production ? "改为明确的回环或受控网段" : "改为明确的回环或受控网段"));
+        }
+        else if (mcp.AllowedCidrs.Length == 0)
+        {
+            checks.Add(production
+                ? Check("mcp_sources", SecuritySeverity.Error, false,
+                    "Mcp:Enabled=true，但生产环境未配置 Mcp:AllowedCidrs 允许网段",
+                    "配置明确的回环/受控 CIDR（例如 127.0.0.1/32、::1/128），或设置 Mcp:Enabled=false")
+                : Check("mcp_sources", SecuritySeverity.Info, true, "MCP 允许来源：仅本机回环"));
         }
         else
         {
-            var sources = mcp.AllowedCidrs.Length == 0 ? "仅本机回环" : string.Join(",", mcp.AllowedCidrs);
+            var sources = string.Join(",", mcp.AllowedCidrs);
             checks.Add(Check("mcp_sources", SecuritySeverity.Info, true, "MCP 允许来源：" + sources));
         }
 
@@ -189,6 +219,9 @@ public static class SecurityConfigurationEvaluator
         if (external.Rest.DefaultRateLimitPerMinute is < 1 or > 100_000)
             checks.Add(Check("external_rest_rate_limit", SecuritySeverity.Error, false, "External:Rest:DefaultRateLimitPerMinute 超出 1～100000",
                 "修正限流配置"));
+
+        checks.AddRange(ProductionConfigurationValidator.EvaluateAdditional(
+            level, configuration, scada, security, jwt, gateway, mcp, external));
 
         if (external.Tcp.Enabled && !external.Tcp.Tls && external.Tcp.IpAllowlist.Length > 0)
         {
@@ -212,7 +245,7 @@ public static class SecurityConfigurationEvaluator
 
         var errors = checks.Count(x => x.Severity == SecuritySeverity.Error);
         var warnings = checks.Count(x => x.Severity == SecuritySeverity.Warning);
-        return new SecurityConfigurationReport(environmentName, DateTimeOffset.UtcNow, errors == 0, errors, warnings,
+        return new SecurityConfigurationReport(environmentName, level.ToString(), DateTimeOffset.UtcNow, errors == 0, errors, warnings,
             transport.Description, checks, secretDiagnostics, exposures);
     }
 

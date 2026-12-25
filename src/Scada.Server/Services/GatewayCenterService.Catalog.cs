@@ -35,17 +35,21 @@ public sealed partial class GatewayCenterService
         var deadLetters = await runtime.GatewayInbox.Where(x => x.DeadLetteredTs != null).GroupBy(x => x.GatewayId)
             .Select(g => new { Id = g.Key, Count = g.LongCount(), Bytes = g.Sum(x => (long)x.PayloadBytes) }).ToDictionaryAsync(x => x.Id, ct);
         var storageReports = await LoadStorageReportsAsync(runtime, ct);
-        var now = Now;
+        var activeReleases = await LoadActiveReleasesAsync(ct); var now = Now;
         var result = gateways.Select(x =>
         {
             var assigned = ActiveDevicesFor(devices, x.Id).ToArray(); var revision = ConfigurationMetadata(assigned, assigned.SelectMany(d => tagGroups[d.Id]).OrderBy(t => t.Id).ToArray()).Revision;
             var connected = x.Enabled && x.SessionId != null && x.LeaseUntilTs > now;
+            var storage = storageReports.GetValueOrDefault(x.Id); var health = HostHealthFor(x, connected, revision, now);
+            var lifecycle = ApplyReleaseLifecycle(LifecycleFor(x, connected, revision, health, storage, now),
+                activeReleases.GetValueOrDefault(x.Id));
+            var certificate = _certificateReports?.Get(x.Id, now, _settings.LeaseSeconds * 1000L);
             return new GatewayAdminInfo(x.Id, x.Name, x.Enabled, connected, x.LastSeenTs, x.LeaseUntilTs, x.AgentVersion, x.AppliedRevision,
                 assigned.Length, x.PendingBatches, x.PendingBytes, x.OldestPendingTs, inbox.GetValueOrDefault(x.Id)?.Count ?? 0, inbox.GetValueOrDefault(x.Id)?.Bytes ?? 0,
                 failures.GetValueOrDefault(x.Id) ?? x.LastError, revision, connected && x.AppliedRevision == revision, assigned.Count(d => d.Enabled),
                 JsonSerializer.Deserialize<string[]>(x.CapabilitiesJson, GatewayProtocol.Json) ?? [], AdminRevision(x), now, x.LastError, failures.GetValueOrDefault(x.Id),
-                deadLetters.GetValueOrDefault(x.Id)?.Count ?? 0, deadLetters.GetValueOrDefault(x.Id)?.Bytes ?? 0, storageReports.GetValueOrDefault(x.Id),
-                HostHealthFor(x, connected, revision, now), KeyRotationInfo(x, now));
+                deadLetters.GetValueOrDefault(x.Id)?.Count ?? 0, deadLetters.GetValueOrDefault(x.Id)?.Bytes ?? 0, storage,
+                health, KeyRotationInfo(x, now), lifecycle, certificate);
         }).ToArray();
         await transaction.CommitAsync(ct); return result;
     }
@@ -91,7 +95,7 @@ public sealed partial class GatewayCenterService
                 // 停用/释放会话时同时撤销未完成的轮换，避免重新启用后还留着一条旧的待生效密钥。
                 gateway.PendingTokenHash = null; gateway.PendingTokenExpiresTs = 0; gateway.KeyRotationStartedTs = 0; gateway.KeyRotationStartedBy = null;
                 gateway.KeyRotationCompletedTs = null; gateway.KeyRotationCompletedBy = null;
-                ForgetHostHealth(id);
+                ForgetSessionState(id);
             }
             var action = rotateKey
                 ? $"发起网关密钥轮换（第一阶段）：#{id} {gateway.Name}，旧密钥在宽限期内继续有效，待新密钥首次认证后生效"
@@ -139,8 +143,9 @@ public sealed partial class GatewayCenterService
         var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(gatewayId).ToListAsync(ct), gatewayId); var ids = devices.Select(x => x.Id).ToArray();
         var tags = await db.Tags.AsNoTracking().Where(x => x.DeviceId.HasValue && ids.Contains(x.DeviceId.Value)).OrderBy(x => x.Id).ToListAsync(ct);
         var configuration = ConfigurationMetadata(devices, tags); var revision = configuration.Revision;
-        if (recordRevision && !await db.GatewayConfigurations.AnyAsync(x => x.GatewayId == gatewayId && x.Revision == revision, ct))
+        if (recordRevision && !await db.GatewayConfigurations.AnyAsync(x => x.GatewayId == gatewayId && x.Revision == revision, ct)) {
             db.GatewayConfigurations.Add(new() { GatewayId = gatewayId, Revision = revision, SnapshotJson = JsonSerializer.Serialize(configuration, GatewayProtocol.Json), CreatedTs = Now });
+            RecordConfigurationGenerationAudit(db, gatewayId, configuration, revision); }
         _revisions[gatewayId] = (_config.Version, revision); return configuration;
     }
     private async Task<string?> AssignmentBlockAsync(ConfigDbContext db, Device device, CancellationToken ct)

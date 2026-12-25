@@ -10,6 +10,7 @@ using HistoryValue = Scada.Core.Models.HistoryValue;
 namespace Scada.Engine.Tests;
 
 /// <summary>仅在 CI 的 PostgreSQL 服务容器（SCADA_TEST_POSTGRES）中执行。</summary>
+[Collection("postgres-shared")]
 public sealed class PostgresHistoryMigrationTests
 {
     [Fact]
@@ -64,7 +65,6 @@ public sealed class PostgresHistoryMigrationTests
             await db.OpenAsync();
             await using var seedPartial = new NpgsqlCommand("""
                 TRUNCATE TABLE "HistoryValue", "Agg5Min", "AggHour", "PendingAggregation", "AggregateState", "HistoryAppliedBatch";
-                INSERT INTO "HistoryValue" ("TagId","Ts","Value","Quality","Text","Simulated") VALUES (1,@ts,10.5,0,NULL,false);
                 INSERT INTO "HistoryMigrationRun" ("RunId","SourceRoot","Fingerprint","Status","StartedAt","FinishedAt","Error")
                 VALUES ('resume-test', @src, @fp, 'Running', 0, NULL, 'simulated interruption');
                 INSERT INTO "HistoryMigrationProgress" ("RunId","Shard","TableName","LastTagId","LastTs","Completed","UpdatedAt")
@@ -75,6 +75,8 @@ public sealed class PostgresHistoryMigrationTests
             seedPartial.Parameters.AddWithValue("fp", preview.Fingerprint);
             await seedPartial.ExecuteNonQueryAsync();
         }
+        // 月分区表按写入时间自动建分区：用后端写入首行（2026-03），保证分区存在后再做断点续传校验。
+        await new PostgresHistoryBackend(connection, settings).WriteRawAsync([new HistoryValue(1, ts, 10.5, TagQuality.Good)], default);
         var resumed = await migration.MigrateAsync("resume-test", resume: true);
         Assert.True(resumed.Status == "Completed" && resumed.Verified, resumed.Error);
         Assert.True((await migration.VerifyAsync("resume-test")).Verified);

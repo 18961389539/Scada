@@ -420,7 +420,9 @@ export interface HmiPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;

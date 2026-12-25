@@ -11,6 +11,7 @@ using Scada.Core.Options;
 using Scada.Data;
 using Scada.Server.Ai;
 using Scada.Server.Auth;
+using Scada.Server.Configuration;
 using Scada.Server.External;
 using Scada.Server.External.Rest;
 using Scada.Server.Hubs;
@@ -34,12 +35,13 @@ internal static class ScadaSecurityServices
 
         var ha = builder.Configuration.GetSection("Ha").Get<Scada.Server.Ha.HaOptions>() ?? new Scada.Server.Ha.HaOptions();
         var jwtOptions = builder.Configuration.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
+        var configurationLevel = ConfigurationLevelResolver.Resolve(builder.Environment.EnvironmentName);
         var jwtKeyIsTemporary = false;
         if (string.IsNullOrWhiteSpace(jwtOptions.Key))
         {
-            if (builder.Environment.IsDevelopment())
+            if (configurationLevel.AllowsTemporaryJwtKey())
             {
-                // 仓库里不保留固定密钥，开发环境改用临时密钥；代价是重启后已签发的令牌失效。
+                // 仓库里不保留固定密钥，开发/测试环境改用临时密钥；代价是重启后已签发的令牌失效。
                 jwtOptions.Key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
                 jwtKeyIsTemporary = true;
             }
@@ -49,7 +51,7 @@ internal static class ScadaSecurityServices
         var configuredSecureCookie = builder.Configuration["Jwt:RequireSecureCookies"];
         jwtOptions.RequireSecureCookies = bool.TryParse(configuredSecureCookie, out var parsedSecure)
             ? parsedSecure
-            : !builder.Environment.IsDevelopment();
+            : configurationLevel.RequiresSecureCookiesByDefault();
 
         var mcpOptions = builder.Configuration.GetSection("Mcp").Get<McpOptions>() ?? new McpOptions();
         var aiOptions = builder.Configuration.GetSection("Scada:Ai").Get<Scada.Server.Ai.AiOptions>() ?? new Scada.Server.Ai.AiOptions();
@@ -63,6 +65,7 @@ internal static class ScadaSecurityServices
         }
         builder.Services.AddSingleton(securityReport);
         builder.Services.AddSingleton(secretResolver);
+        builder.Services.AddHostedService<ProductionConfigurationValidator>();
         builder.Services.Configure<JwtOptions>(options =>
         {
             options.Key = jwtOptions.Key;
@@ -137,26 +140,17 @@ internal static class ScadaSecurityServices
             // 对外 REST：API 密钥 与（可选）登录 JWT 均可；具体 scope 在端点内再判。
             options.AddPolicy(ExternalRestEndpoints.Policy, policy =>
             {
-                var schemes = new List<string> { ApiKeyAuthenticationHandler.SchemeName };
-                if (externalRest.AllowJwt)
-                    schemes.Insert(0, JwtBearerDefaults.AuthenticationScheme);
-                policy.AddAuthenticationSchemes(schemes.ToArray()).RequireAuthenticatedUser();
+                policy.AddAuthenticationSchemes(ExternalSchemes(externalRest)).RequireAuthenticatedUser();
             });
             // AI 只读接口：与对外 REST 同一套鉴权（API 密钥 / 可选 JWT），但只挂只读端点。
             options.AddPolicy(AiEndpoints.Policy, policy =>
             {
-                var schemes = new List<string> { ApiKeyAuthenticationHandler.SchemeName };
-                if (externalRest.AllowJwt)
-                    schemes.Insert(0, JwtBearerDefaults.AuthenticationScheme);
-                policy.AddAuthenticationSchemes(schemes.ToArray()).RequireAuthenticatedUser();
+                policy.AddAuthenticationSchemes(ExternalSchemes(externalRest)).RequireAuthenticatedUser();
             });
             // AI 故障诊断后台任务：同时接受登录 JWT 与 API 密钥；端点内再检查 View/读取范围与任务归属。
             options.AddPolicy(AiDiagnosisJobEndpoints.Policy, policy =>
             {
-                var schemes = new List<string> { ApiKeyAuthenticationHandler.SchemeName };
-                if (externalRest.AllowJwt)
-                    schemes.Insert(0, JwtBearerDefaults.AuthenticationScheme);
-                policy.AddAuthenticationSchemes(schemes.ToArray()).RequireAuthenticatedUser();
+                policy.AddAuthenticationSchemes(ExternalSchemes(externalRest)).RequireAuthenticatedUser();
             });
             AccessPolicies.Register(options);
             options.FallbackPolicy = new AuthorizationPolicyBuilder()
@@ -181,13 +175,21 @@ internal static class ScadaSecurityServices
                 options.AddPolicy("external", policy => policy
                     .WithOrigins(externalOrigins)
                     .AllowAnyHeader()
-                    .AllowAnyMethod());
+                    .AllowAnyMethod()
+                    .WithExposedHeaders(
+                        "Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset",
+                        "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset",
+                        "X-Trace-Id", "X-Correlation-Id", "X-Api-Version", "X-Scada-Api-Version",
+                        "Deprecation", "Sunset", "Link", "X-Scada-More", "X-Scada-Next", "Idempotency-Replayed"));
             }
         });
 
         builder.Services.AddSingleton<IAuthorizationHandler, PermissionHandler>();
         builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, AuditingAuthorizationResultHandler>();
         builder.Services.AddSingleton<RealtimeSubscriptionStore>();
+        builder.Services.AddSingleton<RealtimeContinuityStore>();
+        builder.Services.AddSingleton<RealtimeOutboundDispatcher>();
+        builder.Services.AddHostedService<RealtimeSubscriptionJanitor>();
         builder.Services.AddSingleton<LoginThrottle>();
         builder.Services.AddSingleton<KioskMonitorSessionStore>();
         builder.Services.AddSingleton<WorkerHealthRegistry>();
@@ -199,5 +201,15 @@ internal static class ScadaSecurityServices
         builder.Services.AddHostedService<SessionConnectionHeartbeatWorker>();
 
         return new ScadaSecuritySetup(jwtOptions, jwtKeyIsTemporary);
+    }
+
+    private static string[] ExternalSchemes(ExternalRestOptions externalRest)
+    {
+        var schemes = new List<string>();
+        if (externalRest.AllowJwt) schemes.Add(JwtBearerDefaults.AuthenticationScheme);
+        if (externalRest.AllowApiKey) schemes.Add(ApiKeyAuthenticationHandler.SchemeName);
+        // 显式关闭所有认证方式时配置校验会阻断启动；保留 API Key 方案避免开发环境绕过校验后无 Scheme 可解析。
+        if (schemes.Count == 0) schemes.Add(ApiKeyAuthenticationHandler.SchemeName);
+        return schemes.ToArray();
     }
 }

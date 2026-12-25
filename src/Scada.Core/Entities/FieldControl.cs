@@ -40,7 +40,9 @@ public class DeviceControlState
     public string? ChangedBy { get; set; }
 }
 
-public enum ControlLockoutKind { NoOperate = 0, Maintenance = 1 }
+// NoOperate 拒绝任何人；Maintenance 仅挂牌人可操作；EmergencyStop 表示设备/测点急停状态，
+// 与现场急停测点同时作为最终执行校验的硬拒绝条件。
+public enum ControlLockoutKind { NoOperate = 0, Maintenance = 1, EmergencyStop = 2 }
 
 // 操作挂牌：禁止操作牌拒绝任何人；检修牌只允许挂牌人本人操作（检修调试）。摘牌保留记录。
 public class ControlLockout

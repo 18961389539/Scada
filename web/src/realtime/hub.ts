@@ -6,7 +6,7 @@
 import * as signalR from '@microsoft/signalr'
 import { ref, type Ref } from 'vue'
 import { freshToken, readStoredToken } from '../api/http'
-import type { TagValue } from '../types'
+import type { TagQuality, TagValue } from '../types'
 
 export type HubState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 
@@ -28,6 +28,65 @@ export interface TagSubscriptionStateChange {
 
 export interface TagSubscription {
   dispose: () => void
+}
+
+/**
+ * 当前页面标签页的稳定客户端标识：同一页面内传输层重连或 HubConnection 重建时保持不变，
+ * 通过 /hubs/realtime?clientId=... 传给服务端，用于按「用户 + 客户端实例」恢复逻辑会话与补发事件。
+ */
+export const HUB_CLIENT_ID: string = (() => {
+  const cryptoObj = (globalThis as { crypto?: Crypto }).crypto
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') return cryptoObj.randomUUID().replace(/-/g, '')
+  return `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`
+})()
+
+/** 自动重连的总窗口：覆盖 30 秒及更长的网络中断；超过后转由 onclose 的 5 秒兜底重试接管。 */
+export const HUB_MAX_AUTO_RECONNECT_MS = 300_000
+/** 自动重连退避序列（毫秒）：0/1/2/3/5/5/5/10/10/10/15... 保证 30 秒中断期间持续重试并在恢复后数秒内连上。 */
+export const HUB_RECONNECT_DELAYS_MS: readonly number[] = Object.freeze([0, 1000, 2000, 3000, 5000, 5000, 5000, 10000, 10000, 10000, 15000])
+
+/** SignalR 自动重连策略：网络中断（含 30 秒）期间不停止重试，5 分钟后交由外层重试。 */
+export function nextReconnectDelay(context: { previousRetryCount: number; elapsedMilliseconds?: number }): number | null {
+  const elapsed = typeof context.elapsedMilliseconds === 'number' ? context.elapsedMilliseconds : 0
+  if (elapsed > HUB_MAX_AUTO_RECONNECT_MS) return null
+  const index = Math.max(0, Math.floor(context.previousRetryCount))
+  return HUB_RECONNECT_DELAYS_MS[Math.min(index, HUB_RECONNECT_DELAYS_MS.length - 1)]
+}
+
+/** 客户端未配置服务端新鲜度阈值时的默认过期判定（与实时页回退阈值一致）。 */
+export const HUB_VALUE_STALE_AFTER_MS = 15_000
+
+export type HubHeartbeatStatus = 'idle' | 'healthy' | 'delayed' | 'lost' | 'disabled'
+
+export interface HubHeartbeatSnapshot {
+  status: HubHeartbeatStatus
+  lastReceivedAt: number | null
+  intervalMs: number
+  timeoutMs: number
+  missed: number
+  roundTripMs: number | null
+  serverClockOffsetMs: number
+  lastServerTimestamp: number | null
+  serverLastSequence: number
+  subscriptionVersion: number
+  lastAcknowledgedSequence: number
+  heartbeatsSent: number
+  heartbeatsFailed: number
+}
+
+export interface TagDataFreshness {
+  tagId: number
+  state: 'missing' | 'fresh' | 'stale'
+  stale: boolean
+  /** 自最近一次收到该测点推送以来的本地毫秒数 */
+  ageMs: number | null
+  /** 按服务端时钟估算的采样年龄（当前服务端时间 - 数据时间戳） */
+  sampleAgeMs: number | null
+  sampleTs: number | null
+  receivedAt: number | null
+  quality: TagQuality | null
+  eventSequence: number | null
+  subscriptionVersion: number | null
 }
 
 // 重连对齐期间实时值按测点合并缓存（Map<tagId, TagValue>），每个测点只保留最新有效值。
@@ -248,15 +307,15 @@ interface TimedInvoke<T> {
   cancel: () => void
 }
 
-/** 发出单批请求并附带超时；调用方可在取消/重拉时通过 cancel 清理挂起的计时器。 */
-function startTimedInvoke<T>(current: SharedConnection, method: string, ids: number[], timeoutMs: number): TimedInvoke<T> {
+/** 发出单次 Hub 调用并附带超时；调用方可在取消/重拉时通过 cancel 清理挂起的计时器。 */
+function startTimedInvoke<T>(current: SharedConnection, method: string, args: readonly unknown[], timeoutMs: number): TimedInvoke<T> {
   let cancel = (): void => {}
   const promise = new Promise<T>((resolve, reject) => {
     let settled = false
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
-      reject(new BatchTimeoutError(`Realtime ${method} batch (${ids.length} tags) timed out after ${timeoutMs}ms`))
+      reject(new BatchTimeoutError(`Realtime ${method} request timed out after ${timeoutMs}ms`))
     }, timeoutMs)
     const settle = (action: () => void): void => {
       if (settled) return
@@ -267,7 +326,7 @@ function startTimedInvoke<T>(current: SharedConnection, method: string, ids: num
     cancel = () => settle(() => reject(new BatchCancelledError()))
     let request: Promise<T>
     try {
-      request = Promise.resolve(current.hub.invoke<T>(method, ids))
+      request = Promise.resolve(current.hub.invoke<T>(method, ...args))
     } catch (error) {
       settle(() => reject(error))
       return
@@ -278,6 +337,135 @@ function startTimedInvoke<T>(current: SharedConnection, method: string, ids: num
     )
   })
   return { promise, cancel }
+}
+
+function invokeTimed<T>(current: SharedConnection, method: string, args: readonly unknown[], timeoutMs: number): Promise<T> {
+  return startTimedInvoke<T>(current, method, args, timeoutMs).promise
+}
+
+/** 传输层/协商层字段：服务端新事件带事件序号、服务端时间与订阅版本；旧格式仍按 ts / sample sequence 处理。 */
+type IncomingValue = Partial<TagValue> & {
+  tagId: number
+  timestamp?: number | null
+  sampleSequence?: number | null
+  eventSequence?: number | null
+  serverTimestamp?: number | null
+  subscriptionVersion?: number | null
+}
+
+interface NormalizedValue extends TagValue {
+  eventSequence?: number
+  timestamp: number
+  serverTimestamp?: number
+  subscriptionVersion?: number
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function normalizeIncomingValue(raw: unknown): NormalizedValue | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as IncomingValue
+  if (typeof item.tagId !== 'number' || !Number.isFinite(item.tagId)) return null
+  const envelope = item.timestamp != null || item.serverTimestamp != null || item.subscriptionVersion != null ||
+    item.sampleSequence != null || item.eventSequence != null
+  const serverTimestamp = finiteNumber(item.serverTimestamp)
+  const subscriptionVersion = finiteNumber(item.subscriptionVersion)
+  const rawSequence = finiteNumber(item.sequence ?? null)
+  const sampleSequence = finiteNumber(item.sampleSequence ?? null)
+  // 新消息的 sequence 是服务端事件序号、sampleSequence 才是每测点样本序号；旧消息两者都按样本序号处理。
+  const eventSequence = finiteNumber(item.eventSequence ?? null) ?? (envelope && rawSequence != null ? rawSequence : null)
+  const sequence = sampleSequence ?? (!envelope && rawSequence != null ? rawSequence : null)
+  const timestamp = finiteNumber(item.timestamp) ?? finiteNumber(item.ts) ?? 0
+  const quality = (typeof item.quality === 'string' ? item.quality : 'Good') as TagQuality
+  const normalized: NormalizedValue = {
+    tagId: item.tagId,
+    value: typeof item.value === 'number' && Number.isFinite(item.value) ? item.value : 0,
+    quality,
+    ts: timestamp,
+    timestamp,
+    sequence,
+    ...(item.sourceTs !== undefined ? { sourceTs: item.sourceTs } : {}),
+    ...(item.error !== undefined ? { error: item.error } : {}),
+    ...(item.definitionRevision !== undefined ? { definitionRevision: item.definitionRevision } : {}),
+    ...(item.text !== undefined ? { text: item.text } : {}),
+    ...(item.simulated !== undefined ? { simulated: item.simulated } : {}),
+    ...(item.dataType !== undefined ? { dataType: item.dataType } : {}),
+    ...(item.unit !== undefined ? { unit: item.unit } : {}),
+    ...(item.source !== undefined ? { source: item.source } : {}),
+    ...(item.sourceGeneration !== undefined ? { sourceGeneration: item.sourceGeneration } : {}),
+    ...(eventSequence != null ? { eventSequence } : {}),
+    ...(serverTimestamp != null ? { serverTimestamp } : {}),
+    ...(subscriptionVersion != null ? { subscriptionVersion } : {})
+  }
+  return normalized
+}
+
+interface RemoteInfo {
+  heartbeatIntervalMs: number
+  heartbeatTimeoutMs: number
+  subscriptionIdleTimeoutMs: number
+  maxSubscriptions: number
+  maxClientRequestsPerSecond: number
+}
+
+interface ValueFreshnessMeta {
+  receivedAt: number
+  sampleTs: number
+  quality: TagQuality
+  eventSequence: number | null
+  subscriptionVersion: number | null
+}
+
+interface ContinuityState {
+  /** 已交付/已应用的最大事件序号，也是重连时向服务端请求补发的起点（最后确认序号） */
+  lastSequence: number
+  /** 最近一次收到服务端确认的已确认序号 */
+  acknowledgedSequence: number
+  subscriptionVersion: number
+  serverLastSequence: number
+  lastReplayCount: number
+  totalReplayCount: number
+  replayTruncatedCount: number
+  replayFailureCount: number
+  sequenceGapCount: number
+  duplicateEventsDropped: number
+  staleEventsDropped: number
+  heartbeatStatus: HubHeartbeatStatus
+  lastHeartbeatAt: number | null
+  lastServerTimestamp: number | null
+  lastHeartbeatRttMs: number | null
+  missedHeartbeats: number
+  heartbeatsSent: number
+  heartbeatsFailed: number
+  serverClockOffsetMs: number
+  lastEventSequenceByTag: Map<number, number>
+  valueMeta: Map<number, ValueFreshnessMeta>
+}
+
+const continuity: ContinuityState = {
+  lastSequence: 0,
+  acknowledgedSequence: 0,
+  subscriptionVersion: 0,
+  serverLastSequence: 0,
+  lastReplayCount: 0,
+  totalReplayCount: 0,
+  replayTruncatedCount: 0,
+  replayFailureCount: 0,
+  sequenceGapCount: 0,
+  duplicateEventsDropped: 0,
+  staleEventsDropped: 0,
+  heartbeatStatus: 'idle',
+  lastHeartbeatAt: null,
+  lastServerTimestamp: null,
+  lastHeartbeatRttMs: null,
+  missedHeartbeats: 0,
+  heartbeatsSent: 0,
+  heartbeatsFailed: 0,
+  serverClockOffsetMs: 0,
+  lastEventSequenceByTag: new Map(),
+  valueMeta: new Map()
 }
 
 interface AlignmentState {
@@ -313,12 +501,17 @@ interface SharedConnection {
   // 重连对齐阶段：订阅已恢复但快照未到，期间到达的增量按测点合并缓存（每个测点仅保留最新有效值），
   // 快照对齐后再按水位放行；旧连接迟到值在进入缓存前就会被 isNewerValue 拒绝。
   aligning: boolean
-  bufferedValues: Map<number, TagValue>
+  bufferedValues: Map<number, NormalizedValue>
   align: AlignmentState | null
   // 当前连接在途订阅/取消批次的取消回调：退役或清理订阅时立即撤销计时器，避免旧请求悬挂。
   pendingBatchCancels: Set<() => void>
   // 每个测点最近一次真正交给消费者的值（跨重连保留），用于拒绝旧连接迟到或重复的消息。
-  lastApplied: Map<number, TagValue>
+  lastApplied: Map<number, NormalizedValue>
+  // 服务端会话能力（session 事件下发）；为 null 表示对端未提供连续性扩展（兼容旧服务端与测试桩）。
+  remote: RemoteInfo | null
+  replaySupported: boolean
+  heartbeatTimer: ReturnType<typeof setInterval> | null
+  heartbeatInFlight: boolean
 }
 
 function cancelPendingBatches(current: SharedConnection): void {
@@ -425,6 +618,42 @@ export interface HubDiagnostics {
   batchConfig: HubBatchConfig
   /** 订阅/快照分批进度（总批次、已完成批次、在途数、重试与错误信息） */
   subscriptionProgress: HubSubscriptionProgress
+  /** 当前页面标签页的稳定客户端标识（服务端按它跨物理连接恢复逻辑会话） */
+  clientId: string
+  /** 对端是否提供连续性扩展（收到 session 事件后为 true） */
+  continuityEnabled: boolean
+  /** 已交付/已应用的最大事件序号，重连补发以此为起点 */
+  lastSequence: number
+  /** 最近一次被服务端确认的最后确认序列号 */
+  acknowledgedSequence: number
+  /** 服务端已产生的最大事件序号（来自 session/Resume/心跳） */
+  serverLastSequence: number
+  /** 当前已知订阅版本；订阅集合变化（含清理/回收）时单调递增 */
+  subscriptionVersion: number
+  /** 心跳状态：healthy/delayed/lost/disabled/idle */
+  heartbeatStatus: HubHeartbeatStatus
+  heartbeatIntervalMs: number
+  heartbeatTimeoutMs: number
+  lastHeartbeatAt: number | null
+  heartbeatRoundTripMs: number | null
+  serverClockOffsetMs: number
+  /** 最近一次重连补发实际交付的事件数 */
+  lastReplayCount: number
+  /** 累计补发交付事件数 */
+  totalReplayCount: number
+  /** 服务端补发缓冲淘汰或版本不一致导致截断的次数 */
+  replayTruncatedCount: number
+  replayFailureCount: number
+  /** 实时事件序号跳号次数（服务端合并/丢弃或补发截断时出现） */
+  sequenceGapCount: number
+  /** 因事件序号重复被丢弃的事件数 */
+  duplicateEventsDropped: number
+  /** 因样本时间戳/序号回退被丢弃的事件数 */
+  staleEventsDropped: number
+  /** 当前已应用值中按默认新鲜度阈值判定为过期的测点数 */
+  staleTagCount: number
+  staleAfterMs: number
+  maxSubscriptions: number
 }
 
 export function hubDiagnostics(): HubDiagnostics {
@@ -432,6 +661,14 @@ export function hubDiagnostics(): HubDiagnostics {
   for (const count of tagRefs.values()) tagRefTotal += count
   let tagListenerCount = 0
   for (const listeners of tagListeners.values()) tagListenerCount += listeners.size
+  const now = Date.now()
+  let staleTagCount = 0
+  for (const tagId of tagRefs.keys()) {
+    if (!continuity.valueMeta.has(tagId)) continue
+    if (tagDataFreshness(tagId, HUB_VALUE_STALE_AFTER_MS, now).stale) staleTagCount++
+  }
+  const heartbeat = computeHeartbeatSnapshot(now)
+  const remote = connection?.remote ?? null
   return {
     state: state.value,
     hasConnection: !!connection,
@@ -460,7 +697,103 @@ export function hubDiagnostics(): HubDiagnostics {
     bufferLimitResyncCount: recoveryStats.bufferLimitResyncCount,
     lastError: recoveryStats.lastError,
     batchConfig: hubBatchConfig(),
-    subscriptionProgress: hubSubscriptionProgress()
+    subscriptionProgress: hubSubscriptionProgress(),
+    clientId: HUB_CLIENT_ID,
+    continuityEnabled: !!remote,
+    lastSequence: continuity.lastSequence,
+    acknowledgedSequence: continuity.acknowledgedSequence,
+    serverLastSequence: continuity.serverLastSequence,
+    subscriptionVersion: continuity.subscriptionVersion,
+    heartbeatStatus: heartbeat.status,
+    heartbeatIntervalMs: heartbeat.intervalMs,
+    heartbeatTimeoutMs: heartbeat.timeoutMs,
+    lastHeartbeatAt: continuity.lastHeartbeatAt,
+    heartbeatRoundTripMs: continuity.lastHeartbeatRttMs,
+    serverClockOffsetMs: continuity.serverClockOffsetMs,
+    lastReplayCount: continuity.lastReplayCount,
+    totalReplayCount: continuity.totalReplayCount,
+    replayTruncatedCount: continuity.replayTruncatedCount,
+    replayFailureCount: continuity.replayFailureCount,
+    sequenceGapCount: continuity.sequenceGapCount,
+    duplicateEventsDropped: continuity.duplicateEventsDropped,
+    staleEventsDropped: continuity.staleEventsDropped,
+    staleTagCount,
+    staleAfterMs: HUB_VALUE_STALE_AFTER_MS,
+    maxSubscriptions: remote?.maxSubscriptions ?? 0
+  }
+}
+
+function computeHeartbeatSnapshot(now: number): HubHeartbeatSnapshot {
+  const remote = connection?.remote ?? null
+  const intervalMs = remote?.heartbeatIntervalMs ?? 0
+  const timeoutMs = remote?.heartbeatTimeoutMs ?? 0
+  let status: HubHeartbeatStatus
+  if (!remote) status = continuity.heartbeatStatus === 'lost' ? 'lost' : 'idle'
+  else if (intervalMs <= 0) status = 'disabled'
+  else if (state.value === 'disconnected' || state.value === 'reconnecting') status = continuity.lastHeartbeatAt == null ? 'idle' : 'lost'
+  else if (continuity.lastHeartbeatAt == null) status = 'idle'
+  else {
+    const elapsed = Math.max(0, now - continuity.lastHeartbeatAt)
+    if (timeoutMs > 0 && elapsed > timeoutMs) status = 'lost'
+    else if (elapsed > intervalMs * 1.5) status = 'delayed'
+    else status = 'healthy'
+  }
+  return {
+    status,
+    lastReceivedAt: continuity.lastHeartbeatAt,
+    intervalMs,
+    timeoutMs,
+    missed: continuity.missedHeartbeats,
+    roundTripMs: continuity.lastHeartbeatRttMs,
+    serverClockOffsetMs: continuity.serverClockOffsetMs,
+    lastServerTimestamp: continuity.lastServerTimestamp,
+    serverLastSequence: continuity.serverLastSequence,
+    subscriptionVersion: continuity.subscriptionVersion,
+    lastAcknowledgedSequence: continuity.acknowledgedSequence,
+    heartbeatsSent: continuity.heartbeatsSent,
+    heartbeatsFailed: continuity.heartbeatsFailed
+  }
+}
+
+/** 当前心跳状态：健康、延迟、丢失、禁用或未启用（兼容旧服务端）。 */
+export function hubHeartbeat(now: number = Date.now()): HubHeartbeatSnapshot {
+  return computeHeartbeatSnapshot(now)
+}
+
+/**
+ * 判断单个测点的数据是否过期：连接断开/重连中、距上次收到推送超过阈值、
+ * 或按服务端时钟估算的数据时间戳年龄超过阈值，任一满足即判定 stale。
+ * 默认阈值 15 秒，可由页面按 /api/realtime/freshness 的逐点阈值传入覆盖。
+ */
+export function tagDataFreshness(
+  tagId: number,
+  staleAfterMs: number = HUB_VALUE_STALE_AFTER_MS,
+  now: number = Date.now()
+): TagDataFreshness {
+  const meta = continuity.valueMeta.get(tagId)
+  if (!meta) {
+    return {
+      tagId, state: 'missing', stale: true, ageMs: null, sampleAgeMs: null,
+      sampleTs: null, receivedAt: null, quality: null, eventSequence: null, subscriptionVersion: null
+    }
+  }
+  const threshold = Number.isFinite(staleAfterMs) && staleAfterMs > 0 ? staleAfterMs : HUB_VALUE_STALE_AFTER_MS
+  const ageMs = Math.max(0, now - meta.receivedAt)
+  const serverNow = now + continuity.serverClockOffsetMs
+  const sampleAgeMs = Math.max(0, serverNow - meta.sampleTs)
+  const linkDown = !connection || state.value === 'disconnected' || state.value === 'reconnecting'
+  const stale = linkDown || ageMs > threshold || sampleAgeMs > threshold
+  return {
+    tagId,
+    state: stale ? 'stale' : 'fresh',
+    stale,
+    ageMs,
+    sampleAgeMs,
+    sampleTs: meta.sampleTs,
+    receivedAt: meta.receivedAt,
+    quality: meta.quality,
+    eventSequence: meta.eventSequence,
+    subscriptionVersion: meta.subscriptionVersion
   }
 }
 
@@ -543,6 +876,7 @@ function stopHub(hub: signalR.HubConnection): void {
 
 function retire(current: SharedConnection): void {
   if (connection !== current) return
+  stopHeartbeatLoop(current)
   const affected = new Set([...current.requested, ...current.subscribed, ...current.denied, ...current.pending])
   const before = snapshotTagStates(affected)
   connection = null
@@ -588,9 +922,10 @@ async function invokeSubscriptionBatch<T>(
   batch: number[]
 ): Promise<T> {
   let attempt = 0
+  let rateRetries = 0
   for (;;) {
     const timeoutMs = Math.max(1, batchConfig.batchTimeoutMs)
-    const timed = startTimedInvoke<T>(current, method, batch, timeoutMs)
+    const timed = startTimedInvoke<T>(current, method, [batch], timeoutMs)
     current.pendingBatchCancels.add(timed.cancel)
     try {
       const result = await timed.promise
@@ -606,9 +941,32 @@ async function invokeSubscriptionBatch<T>(
         touchProgress()
         continue
       }
+      const rateDelay = rateLimitRetryDelay(error)
+      if (rateDelay != null && rateRetries < 8 && usable(current, revision)) {
+        rateRetries++
+        progress.retries = attempt + rateRetries
+        progress.lastError = error instanceof Error ? error.message : String(error)
+        touchProgress()
+        await wait(rateDelay)
+        if (!usable(current, revision)) throw error
+        continue
+      }
       throw error
     }
   }
+}
+
+/** 服务端客户端速率限制错误 → 建议等待毫秒；非限流错误返回 null。 */
+function rateLimitRetryDelay(error: unknown): number | null {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  if (!message.includes('realtime_rate_limited')) return null
+  const match = /(\d+)\s*ms/.exec(message)
+  const parsed = match ? Number(match[1]) : NaN
+  return Number.isFinite(parsed) && parsed > 0 ? Math.max(10, Math.min(parsed, 5000)) : 250
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
 }
 
 async function subscribeBatch(current: SharedConnection, revision: number, batch: number[]): Promise<void> {
@@ -716,6 +1074,8 @@ function purgeDeniedValues(current: SharedConnection, tagIds: readonly number[])
   for (const id of denied) {
     current.lastApplied.delete(id)
     current.bufferedValues.delete(id)
+    continuity.valueMeta.delete(id)
+    if (!tagRefs.has(id)) continuity.lastEventSequenceByTag.delete(id)
   }
 }
 
@@ -739,14 +1099,75 @@ function isNewerValue(previous: TagValue | undefined, incoming: TagValue): boole
   return incomingTs > previousTs || (incomingTs === previousTs && incoming.quality !== previous.quality)
 }
 
-function deliverValues(current: SharedConnection, incoming: TagValue[]): void {
+/** 采样排序的平局判定：来源/代次/样本序号不冲突，且采样时间戳与质量相同。 */
+function isOrderingTie(previous: TagValue, incoming: TagValue): boolean {
+  if (previous.tagId !== incoming.tagId) return false
+  const previousSource = previous.source ?? null
+  const incomingSource = incoming.source ?? null
+  if (previousSource !== null && incomingSource !== null && previousSource !== incomingSource) return false
+  if (previous.sourceGeneration != null && incoming.sourceGeneration != null &&
+      previous.sourceGeneration !== incoming.sourceGeneration) return false
+  const previousTs = typeof previous.ts === 'number' ? previous.ts : 0
+  const incomingTs = typeof incoming.ts === 'number' ? incoming.ts : 0
+  return previousTs === incomingTs && previous.quality === incoming.quality
+}
+
+/**
+ * 新格式事件的单调事件序号是同一订阅流内的交付顺序：同一采样毫秒内连续更新的两个值
+ * （采样时间戳与质量相同）按更高事件序号接受；旧格式消息仍完全沿用 isNewerValue 水位。
+ */
+function shouldAcceptValue(previous: TagValue | undefined, incoming: NormalizedValue): boolean {
+  if (!previous) return true
+  if (isNewerValue(previous, incoming)) return true
+  if (incoming.eventSequence == null) return false
+  const previousEventSequence = (previous as NormalizedValue).eventSequence
+  if (previousEventSequence == null || incoming.eventSequence <= previousEventSequence) return false
+  if (previous.sequence != null && incoming.sequence != null && incoming.sequence < previous.sequence) return false
+  return isOrderingTie(previous, incoming)
+}
+
+function recordAppliedValue(value: NormalizedValue): void {
+  continuity.valueMeta.set(value.tagId, {
+    receivedAt: Date.now(),
+    sampleTs: value.ts,
+    quality: value.quality,
+    eventSequence: value.eventSequence ?? null,
+    subscriptionVersion: value.subscriptionVersion ?? null
+  })
+  if (value.eventSequence == null) return
+  const sequence = value.eventSequence
+  const previousMax = continuity.lastSequence
+  if (sequence > previousMax) {
+    // 首个事件不判断跳号；重连补发/实时流中出现 > 上一序号 + 1 说明中间有合并或淘汰，记录数据缺口指标。
+    if (previousMax > 0 && sequence > previousMax + 1) continuity.sequenceGapCount++
+    continuity.lastSequence = sequence
+  }
+  if (sequence > continuity.serverLastSequence) continuity.serverLastSequence = sequence
+  const previousTagSequence = continuity.lastEventSequenceByTag.get(value.tagId)
+  if (previousTagSequence == null || sequence > previousTagSequence) continuity.lastEventSequenceByTag.set(value.tagId, sequence)
+}
+
+function deliverValues(current: SharedConnection, incoming: NormalizedValue[], _options?: { replay?: boolean }): void {
   for (const value of incoming) {
     if (typeof value?.tagId !== 'number') continue
     // 被服务端拒绝的测点即使收到迟到推送也不得进入缓存或交给消费者。
     if (current.denied.has(value.tagId)) continue
+    if (value.eventSequence != null) {
+      const lastTagSequence = continuity.lastEventSequenceByTag.get(value.tagId)
+      if (lastTagSequence != null && value.eventSequence <= lastTagSequence) {
+        // 同一事件因补发与实时流重叠或重复订阅再次到达：按事件序号去重，绝不重复交付。
+        continuity.duplicateEventsDropped++
+        continuity.staleEventsDropped++
+        continue
+      }
+    }
     const previous = current.lastApplied.get(value.tagId)
-    if (!isNewerValue(previous, value)) continue
+    if (!shouldAcceptValue(previous, value)) {
+      continuity.staleEventsDropped++
+      continue
+    }
     current.lastApplied.set(value.tagId, value)
+    recordAppliedValue(value)
     const listeners = tagListeners.get(value.tagId)
     if (!listeners?.size) continue
     for (const listener of [...listeners]) {
@@ -826,7 +1247,7 @@ function resyncAlignment(current: SharedConnection, reason: 'tag-limit' | 'updat
  * 对齐期间到达的增量按测点合并：每个测点仅保留最新有效值，新旧判定沿用 isNewerValue。
  * 只为仍有消费者且未被拒绝的测点缓存，其余值不可能显示，不占用缓存。
  */
-function bufferAlignmentValues(current: SharedConnection, incoming: TagValue[]): void {
+function bufferAlignmentValues(current: SharedConnection, incoming: NormalizedValue[]): void {
   const align = current.align
   if (!align || !Array.isArray(incoming)) return
   const limits = alignmentLimits(current)
@@ -836,9 +1257,22 @@ function bufferAlignmentValues(current: SharedConnection, incoming: TagValue[]):
       align.dropped++
       continue
     }
+    if (value.eventSequence != null) {
+      const lastTagSequence = continuity.lastEventSequenceByTag.get(value.tagId)
+      if (lastTagSequence != null && value.eventSequence <= lastTagSequence) {
+        align.dropped++
+        continuity.duplicateEventsDropped++
+        continue
+      }
+    }
     const buffered = current.bufferedValues.get(value.tagId)
+    if (buffered && value.eventSequence != null && buffered.eventSequence != null && value.eventSequence <= buffered.eventSequence) {
+      align.dropped++
+      continuity.duplicateEventsDropped++
+      continue
+    }
     // 沿用来源/代次/序号/时间戳判定：回退值（含旧连接迟到值）不进入缓存，更不会覆盖最新有效值。
-    if (!isNewerValue(buffered ?? current.lastApplied.get(value.tagId), value)) {
+    if (!shouldAcceptValue(buffered ?? current.lastApplied.get(value.tagId), value)) {
       align.dropped++
       continue
     }
@@ -910,12 +1344,13 @@ function awaitSnapshot(
 
     const requestBatch = async (batch: number[]): Promise<TagValue[] | null> => {
       let attempt = 0
+      let rateRetries = 0
       for (;;) {
         if (settled || failed) return null
         if (!isCurrent(current, revision) || current.align !== align || align.epoch !== epoch) return null
         align.requests++
         const timeoutMs = Math.max(1, batchConfig.batchTimeoutMs)
-        const timed = startTimedInvoke<TagValue[]>(current, 'Snapshot', batch, timeoutMs)
+        const timed = startTimedInvoke<TagValue[]>(current, 'Snapshot', [batch], timeoutMs)
         cancels.add(timed.cancel)
         try {
           const result = await timed.promise
@@ -932,6 +1367,15 @@ function awaitSnapshot(
             progress.snapshot.retries = attempt
             progress.snapshot.lastError = error.message
             touchProgress()
+            continue
+          }
+          const rateDelay = rateLimitRetryDelay(error)
+          if (rateDelay != null && rateRetries < 8) {
+            rateRetries++
+            progress.snapshot.retries = attempt + rateRetries
+            progress.snapshot.lastError = error instanceof Error ? error.message : String(error)
+            touchProgress()
+            await wait(rateDelay)
             continue
           }
           throw error
@@ -1005,7 +1449,8 @@ function completeAlignment(current: SharedConnection, snapshot: TagValue[]): voi
   const buffered = [...current.bufferedValues.values()]
   current.bufferedValues.clear()
   // 快照先抬水位，再按原规则放行合并后的每测点最新增量。
-  deliverValues(current, snapshot)
+  const normalizedSnapshot = snapshot.map(normalizeIncomingValue).filter((value): value is NormalizedValue => value != null)
+  deliverValues(current, normalizedSnapshot)
   deliverValues(current, buffered)
   if (!align) return
   const durationMs = Math.max(0, Date.now() - align.startedAt)
@@ -1044,17 +1489,87 @@ async function alignWithSnapshot(current: SharedConnection, revision: number): P
   }
 }
 
+/**
+ * 断线重连补发：用最后确认序号 + 已知订阅版本向服务端请求断线期间仍保留的事件，
+ * 并附带当前期望订阅集合，让服务端回收断线期间已释放的停放订阅。补发事件直接交付（按事件序号去重），
+ * 随后的 Snapshot 对齐负责补齐最新关键状态；补发失败/截断不会阻断恢复。
+ */
+async function replayMissed(current: SharedConnection, revision: number): Promise<void> {
+  if (!current.remote || !current.replaySupported) return
+  const requestedSequence = continuity.lastSequence
+  const requestedVersion = continuity.subscriptionVersion
+  const desiredTagIds = [...tagRefs.keys()]
+  let rateRetries = 0
+  let result: Record<string, unknown> | undefined
+  for (;;) {
+    try {
+      result = await invokeTimed<Record<string, unknown> | undefined>(
+        current, 'Resume', [requestedSequence, requestedVersion, desiredTagIds], Math.max(1000, batchConfig.batchTimeoutMs))
+      break
+    } catch (error) {
+      if (!usable(current, revision)) return
+      if (isMissingMethodError(error)) {
+        current.replaySupported = false
+        return
+      }
+      const delay = rateLimitRetryDelay(error)
+      if (delay != null && rateRetries < 8) {
+        rateRetries++
+        await wait(delay)
+        if (!usable(current, revision)) return
+        continue
+      }
+      continuity.replayFailureCount++
+      console.warn('[realtime] replay request failed; snapshot alignment will restore latest state', error)
+      return
+    }
+  }
+  if (!usable(current, revision)) return
+  if (!result || typeof result !== 'object') return
+  const serverTimestamp = finiteNumber(result.serverTimestamp)
+  if (serverTimestamp != null) touchHeartbeat(current, serverTimestamp)
+  const serverLastSequence = finiteNumber(result.lastSequence)
+  if (serverLastSequence != null && serverLastSequence > continuity.serverLastSequence) {
+    continuity.serverLastSequence = Math.floor(serverLastSequence)
+  }
+  const version = finiteNumber(result.subscriptionVersion)
+  if (version != null) continuity.subscriptionVersion = Math.floor(version)
+  if (result.replayTruncated === true) continuity.replayTruncatedCount++
+  const replayRaw = Array.isArray(result.replay) ? result.replay : []
+  let applied = 0
+  if (replayRaw.length && (version == null || Math.floor(version) === requestedVersion)) {
+    const replayValues = replayRaw.map(normalizeIncomingValue).filter((value): value is NormalizedValue => value != null)
+    deliverValues(current, replayValues, { replay: true })
+    applied = replayValues.length
+  }
+  continuity.lastReplayCount = applied
+  continuity.totalReplayCount += applied
+  if (version != null && Math.floor(version) !== requestedVersion) {
+    // 服务端订阅集合在断线期间被清理/回收或版本不一致：重新同步本地期望订阅，随后由快照按新集合补齐。
+    clearLiveSubscriptions(current)
+    await syncSubscriptions(current, revision)
+  }
+}
+
 async function restore(current: SharedConnection, revision: number): Promise<void> {
+  const recovered = connectedBefore
+  // 重连时先进入对齐态再恢复订阅：恢复期间到达的实时增量先按测点合并，不会被误当成已对齐数据，
+  // 也不会在补发前推进最后交付序号而漏掉断线期间事件。
+  if (recovered && (!current.aligning || !current.align)) beginAlignment(current)
   await syncSubscriptions(current, revision)
   if (!usable(current, revision)) return
   if (current.hub.state !== signalR.HubConnectionState.Connected) throw new Error('Realtime connection closed during recovery')
-  const recovered = connectedBefore
   connectedBefore = true
+  // 携带当前期望订阅集合调用 Resume 还负责回收服务端可能残留的停放订阅（例如同标签页重新登录、
+  // 断线期间释放了测点）；即使本地尚无已确认事件（lastSequence=0）也执行一次空补发对齐。
+  if (current.remote && current.replaySupported) {
+    await replayMissed(current, revision)
+    if (!usable(current, revision)) return
+  }
   if (recovered) {
     // 重连后先对齐带时间戳的最新快照，再处理增量：快照把每个测点的时间水位抬到最新；
     // 对齐期间到达的增量按测点合并成最新有效值，缓冲的增量与旧连接迟到消息都要过 isNewerValue，
     // 早于水位或旧代次/旧序号的一律丢弃，时间不会回退。
-    if (!current.aligning || !current.align) beginAlignment(current)
     try {
       await alignWithSnapshot(current, revision)
     } catch (error) {
@@ -1068,6 +1583,7 @@ async function restore(current: SharedConnection, revision: number): Promise<voi
   }
   if (!usable(current, revision)) return
   setState('connected')
+  if (recovered && current.remote) ensureHeartbeatLoop(current)
   if (!recovered) return
   for (const handler of [...reconnectedHandlers]) {
     if (!usable(current, revision)) break
@@ -1101,26 +1617,46 @@ function dispatch(event: string, payload: unknown): void {
 function build(): SharedConnection {
   const hub = new signalR.HubConnectionBuilder()
     // 重连时也取最新 Access Token：必要时经 HttpOnly Cookie 续期，避免短令牌过期把实时连接踢掉。
-    .withUrl('/hubs/realtime', { accessTokenFactory: async () => (await freshToken()) ?? '' })
-    .withAutomaticReconnect()
+    // clientId 让服务端按「用户 + 浏览器标签页」恢复逻辑会话、订阅版本与断线补发缓冲。
+    .withUrl(`/hubs/realtime?clientId=${encodeURIComponent(HUB_CLIENT_ID)}`, { accessTokenFactory: async () => (await freshToken()) ?? '' })
+    // 自定义退避覆盖 30 秒及以上网络中断：0/1/2/3/5/5/5/10/10/10/15 秒持续重试，5 分钟后交给 onclose 的 5 秒兜底重试。
+    .withAutomaticReconnect({ nextRetryDelayInMilliseconds: nextReconnectDelay })
     .build()
   const current: SharedConnection = {
     hub, revision: 0, starting: null, syncing: null,
     requested: new Set(tagRefs.keys()), pending: new Set(), subscribed: new Set(), denied: new Set(),
-    aligning: false, bufferedValues: new Map(), align: null, pendingBatchCancels: new Set(), lastApplied: new Map()
+    aligning: false, bufferedValues: new Map(), align: null, pendingBatchCancels: new Set(), lastApplied: new Map(),
+    remote: null, replaySupported: false, heartbeatTimer: null, heartbeatInFlight: false
   }
 
   // 服务端推送订阅并集，这里按 tagId 分发；退役连接的迟到推送与时间回退的值都必须丢弃。
-  hub.on('values', (incoming: TagValue[]) => {
+  hub.on('values', (incoming: unknown) => {
     if (!usable(current, current.revision)) return
+    if (!Array.isArray(incoming)) return
+    const normalized: NormalizedValue[] = []
+    for (const item of incoming) {
+      const value = normalizeIncomingValue(item)
+      if (value) normalized.push(value)
+    }
+    if (!normalized.length) return
     if (current.aligning) {
       // 对齐缓存按测点合并，每个测点仅保留最新有效值；报警/操作等事件不走这里。
-      bufferAlignmentValues(current, incoming)
+      bufferAlignmentValues(current, normalized)
       return
     }
     // 重连握手尚未完成时到达的只能是旧传输的迟到消息，不能让它覆盖已对齐的快照或当前值。
     if (state.value === 'reconnecting') return
-    deliverValues(current, incoming)
+    deliverValues(current, normalized)
+  })
+
+  // 会话能力/订阅版本通知：服务端在连接建立、订阅变化、无权限清理或空闲回收时下发。
+  hub.on('session', (payload: unknown) => {
+    handleSessionEvent(current, payload, current.revision)
+  })
+
+  // 服务端周期心跳：独立于测点变化，客户端据此判断连接与数据是否仍新鲜。
+  hub.on('heartbeat', (payload: unknown) => {
+    handleHeartbeatEvent(current, payload)
   })
 
   // 报警、画面发布等事件需要完整顺序：不进入对齐缓存，仍按到达顺序直接分发。
@@ -1135,6 +1671,8 @@ function build(): SharedConnection {
 
   hub.onreconnecting(() => {
     if (!usable(current, current.revision)) return
+    if (continuity.lastHeartbeatAt != null) continuity.heartbeatStatus = 'lost'
+    stopHeartbeatLoop(current)
     clearLiveSubscriptions(current)
     current.revision++
     current.syncing = null
@@ -1143,6 +1681,7 @@ function build(): SharedConnection {
   })
   hub.onreconnected(() => {
     if (!usable(current, current.revision)) return
+    stopHeartbeatLoop(current)
     clearLiveSubscriptions(current)
     const revision = ++current.revision
     current.syncing = null
@@ -1151,6 +1690,8 @@ function build(): SharedConnection {
   })
   hub.onclose(() => {
     if (connection !== current) return
+    if (continuity.lastHeartbeatAt != null) continuity.heartbeatStatus = 'lost'
+    stopHeartbeatLoop(current)
     const affected = new Set([...current.requested, ...current.subscribed, ...current.denied, ...current.pending])
     const before = snapshotTagStates(affected)
     connection = null
@@ -1195,6 +1736,191 @@ function clearLiveSubscriptions(current: SharedConnection): void {
     touchProgress()
   }
   notifyTagStates(before)
+}
+
+function stopHeartbeatLoop(current: SharedConnection): void {
+  if (current.heartbeatTimer == null) return
+  clearInterval(current.heartbeatTimer)
+  current.heartbeatTimer = null
+}
+
+function ensureHeartbeatLoop(current: SharedConnection): void {
+  stopHeartbeatLoop(current)
+  const remote = current.remote
+  if (!remote) return
+  if (remote.heartbeatIntervalMs <= 0) {
+    continuity.heartbeatStatus = 'disabled'
+    return
+  }
+  const tickMs = Math.max(100, Math.min(remote.heartbeatIntervalMs, 60_000))
+  current.heartbeatTimer = setInterval(() => { void heartbeatTick(current) }, tickMs)
+}
+
+function touchHeartbeat(current: SharedConnection, serverTimestamp?: number, rttMs?: number): void {
+  const receivedAt = Date.now()
+  continuity.lastHeartbeatAt = receivedAt
+  continuity.missedHeartbeats = 0
+  const rtt = typeof rttMs === 'number' && Number.isFinite(rttMs) ? Math.max(0, rttMs) : null
+  if (typeof serverTimestamp === 'number' && Number.isFinite(serverTimestamp)) {
+    continuity.lastServerTimestamp = Math.floor(serverTimestamp)
+    continuity.serverClockOffsetMs = Math.round(serverTimestamp + (rtt ?? 0) / 2 - receivedAt)
+  }
+  if (rtt != null) continuity.lastHeartbeatRttMs = rtt
+  continuity.heartbeatStatus = current.remote && current.remote.heartbeatIntervalMs <= 0 ? 'disabled' : 'healthy'
+}
+
+function isMissingMethodError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /does not exist|unknown method|no such method|method not found/i.test(message)
+}
+
+function forceReconnect(current: SharedConnection, reason: string): void {
+  if (!isCurrent(current, current.revision)) return
+  console.warn(`[realtime] reconnecting: ${reason}`)
+  recoveryStats.lastError = reason
+  failed(current, current.revision)
+}
+
+/** 服务端心跳上报的订阅版本比本地新：说明期间发生了服务端清理/回收，按当前消费者重新申请订阅。 */
+function observeHeartbeatVersion(current: SharedConnection, version: number): void {
+  const next = Math.floor(version)
+  const previous = continuity.subscriptionVersion
+  if (next === previous) return
+  continuity.subscriptionVersion = next
+  if (next > previous && state.value === 'connected' && !current.syncing) {
+    clearLiveSubscriptions(current)
+    void syncCurrentTags()
+  }
+}
+
+function handleHeartbeatEvent(current: SharedConnection, payload: unknown): void {
+  if (!usable(current, current.revision)) return
+  if (!payload || typeof payload !== 'object') return
+  const data = payload as Record<string, unknown>
+  const serverTimestamp = finiteNumber(data.serverTimestamp)
+  touchHeartbeat(current, serverTimestamp ?? undefined)
+  const serverLastSequence = finiteNumber(data.lastSequence)
+  if (serverLastSequence != null && serverLastSequence > continuity.serverLastSequence) {
+    continuity.serverLastSequence = Math.floor(serverLastSequence)
+  }
+  const version = finiteNumber(data.subscriptionVersion)
+  if (version != null) observeHeartbeatVersion(current, version)
+}
+
+function handleSessionEvent(current: SharedConnection, payload: unknown, revision: number): void {
+  if (!usable(current, revision)) return
+  if (!payload || typeof payload !== 'object') return
+  const data = payload as Record<string, unknown>
+  const interval = Math.max(0, Math.floor(finiteNumber(data.heartbeatIntervalMs) ?? 0))
+  const timeout = Math.max(0, Math.floor(finiteNumber(data.heartbeatTimeoutMs) ?? (interval > 0 ? Math.max(interval * 3, 15_000) : 0)))
+  current.remote = {
+    heartbeatIntervalMs: interval,
+    heartbeatTimeoutMs: timeout,
+    subscriptionIdleTimeoutMs: Math.max(0, Math.floor(finiteNumber(data.subscriptionIdleTimeoutMs) ?? 0)),
+    maxSubscriptions: Math.max(0, Math.floor(finiteNumber(data.maxSubscriptions) ?? 0)),
+    maxClientRequestsPerSecond: Math.max(0, Math.floor(finiteNumber(data.maxClientRequestsPerSecond) ?? 0))
+  }
+  current.replaySupported = true
+  const serverTimestamp = finiteNumber(data.serverTimestamp)
+  touchHeartbeat(current, serverTimestamp ?? undefined)
+  const serverLastSequence = finiteNumber(data.lastSequence)
+  if (serverLastSequence != null && serverLastSequence > continuity.serverLastSequence) {
+    continuity.serverLastSequence = Math.floor(serverLastSequence)
+  }
+  const reason = typeof data.reason === 'string' ? data.reason : ''
+  const version = finiteNumber(data.subscriptionVersion)
+  if (version != null) {
+    const next = Math.floor(version)
+    const previous = continuity.subscriptionVersion
+    continuity.subscriptionVersion = next
+    if (reason === 'idle_reclaim' || reason === 'unauthorized_cleanup') {
+      // 服务端已清空/清退订阅：本地已确认结果作废，按当前消费者重新申请（幂等，不会重复交付事件）。
+      clearLiveSubscriptions(current)
+      if (usable(current, revision)) void syncCurrentTags()
+    } else if (next > previous && reason !== 'subscribe' && reason !== 'unsubscribe' &&
+               state.value === 'connected' && !current.syncing) {
+      clearLiveSubscriptions(current)
+      if (usable(current, revision)) void syncCurrentTags()
+    }
+  } else if (reason === 'idle_reclaim' || reason === 'unauthorized_cleanup') {
+    clearLiveSubscriptions(current)
+    if (usable(current, revision)) void syncCurrentTags()
+  }
+  ensureHeartbeatLoop(current)
+}
+
+async function heartbeatTick(current: SharedConnection): Promise<void> {
+  if (!isCurrent(current, current.revision) || current.heartbeatInFlight) return
+  if (current.hub.state !== signalR.HubConnectionState.Connected) return
+  const remote = current.remote
+  if (!remote || remote.heartbeatIntervalMs <= 0) return
+  const now = Date.now()
+  if (continuity.lastHeartbeatAt != null && remote.heartbeatTimeoutMs > 0 &&
+      now - continuity.lastHeartbeatAt > remote.heartbeatTimeoutMs) {
+    continuity.heartbeatStatus = 'lost'
+    continuity.missedHeartbeats++
+    forceReconnect(current, 'heartbeat_lost')
+    return
+  }
+  current.heartbeatInFlight = true
+  try {
+    if (current.replaySupported) {
+      continuity.heartbeatsSent++
+      const startedAt = Date.now()
+      try {
+        const info = await invokeTimed<Record<string, unknown> | undefined>(
+          current, 'Heartbeat', [], Math.max(1000, remote.heartbeatTimeoutMs || remote.heartbeatIntervalMs * 2))
+        if (!usable(current, current.revision)) return
+        if (info && typeof info === 'object') {
+          const serverTimestamp = finiteNumber(info.serverTimestamp)
+          touchHeartbeat(current, serverTimestamp ?? undefined, Math.max(0, Date.now() - startedAt))
+          const version = finiteNumber(info.subscriptionVersion)
+          if (version != null) observeHeartbeatVersion(current, version)
+          const serverLastSequence = finiteNumber(info.lastSequence)
+          if (serverLastSequence != null && serverLastSequence > continuity.serverLastSequence) {
+            continuity.serverLastSequence = Math.floor(serverLastSequence)
+          }
+        } else {
+          touchHeartbeat(current)
+        }
+      } catch (error) {
+        continuity.heartbeatsFailed++
+        if (isMissingMethodError(error)) {
+          current.replaySupported = false
+          stopHeartbeatLoop(current)
+          return
+        }
+      }
+      const ackTarget = continuity.lastSequence
+      if (ackTarget > continuity.acknowledgedSequence && current.replaySupported) {
+        try {
+          const acked = await invokeTimed<number | undefined>(current, 'Ack', [ackTarget], 5000)
+          if (usable(current, current.revision)) {
+            const effective = finiteNumber(acked)
+            continuity.acknowledgedSequence = Math.max(
+              continuity.acknowledgedSequence, effective != null ? Math.floor(effective) : ackTarget)
+          }
+        } catch {
+          // 确认失败不致命：最后确认序号保持在上次成功值，下个心跳周期重试。
+        }
+      }
+    }
+    if (!usable(current, current.revision)) return
+    const remoteAfter = current.remote
+    if (!remoteAfter || remoteAfter.heartbeatIntervalMs <= 0 || continuity.lastHeartbeatAt == null) return
+    const elapsed = Math.max(0, Date.now() - continuity.lastHeartbeatAt)
+    if (remoteAfter.heartbeatTimeoutMs > 0 && elapsed > remoteAfter.heartbeatTimeoutMs) {
+      continuity.heartbeatStatus = 'lost'
+      continuity.missedHeartbeats++
+      forceReconnect(current, 'heartbeat_lost')
+    } else if (elapsed > remoteAfter.heartbeatIntervalMs * 1.5) {
+      continuity.heartbeatStatus = 'delayed'
+    } else {
+      continuity.heartbeatStatus = 'healthy'
+    }
+  } finally {
+    current.heartbeatInFlight = false
+  }
 }
 
 function scheduleRetry(): void {
@@ -1347,6 +2073,8 @@ function releaseTags(ids: readonly number[], listener: (value: TagValue) => void
     // 已无消费者的测点不再保留对齐缓存与水位，长期订阅变化不会让 lastApplied 无限增长。
     connection?.bufferedValues.delete(id)
     connection?.lastApplied.delete(id)
+    continuity.valueMeta.delete(id)
+    continuity.lastEventSequenceByTag.delete(id)
     if (!tagListeners.get(id)?.size) tagListeners.delete(id)
   }
   notifyTagStates(beforeReleased)
@@ -1366,6 +2094,30 @@ function resetRecoveryStats(): void {
   recoveryStats.lastError = null
 }
 
+function resetContinuity(): void {
+  continuity.lastSequence = 0
+  continuity.acknowledgedSequence = 0
+  continuity.subscriptionVersion = 0
+  continuity.serverLastSequence = 0
+  continuity.lastReplayCount = 0
+  continuity.totalReplayCount = 0
+  continuity.replayTruncatedCount = 0
+  continuity.replayFailureCount = 0
+  continuity.sequenceGapCount = 0
+  continuity.duplicateEventsDropped = 0
+  continuity.staleEventsDropped = 0
+  continuity.heartbeatStatus = 'idle'
+  continuity.lastHeartbeatAt = null
+  continuity.lastServerTimestamp = null
+  continuity.lastHeartbeatRttMs = null
+  continuity.missedHeartbeats = 0
+  continuity.heartbeatsSent = 0
+  continuity.heartbeatsFailed = 0
+  continuity.serverClockOffsetMs = 0
+  continuity.lastEventSequenceByTag.clear()
+  continuity.valueMeta.clear()
+}
+
 /** 登出或布局卸载时断开共享连接；订阅注册表由各消费者自行 dispose。 */
 /**
  * 桌面端网络恢复/页面恢复后调用：清除退避等待并立即尝试建立实时连接，连接成功后按现有恢复流程重新订阅测点。
@@ -1379,6 +2131,11 @@ export function nudgeRealtimeReconnect(): void {
   void ensureConnection()
 }
 
+// 浏览器网络恢复事件：跳过退避等待立即重建实时连接（桌面端也会注入 online 事件调用同一入口）。
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('online', () => nudgeRealtimeReconnect())
+}
+
 export function resetHub(): void {
   enabled = false
   connectedBefore = false
@@ -1386,6 +2143,7 @@ export function resetHub(): void {
   clearRetry()
   if (connection) retire(connection)
   resetRecoveryStats()
+  resetContinuity()
   resetProgress()
   setState('disconnected')
 }

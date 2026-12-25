@@ -28,6 +28,10 @@ public sealed class CorrelationMiddleware(RequestDelegate next)
         // 没有显式关联号时沿用当前 OTel TraceId：日志按 TraceId、审计按 CorrelationId
         // 查到的就是同一次请求，不再各生成一套编号。
         correlationId ??= CorrelationContext.CurrentTraceId;
+        // 外部 REST 等在更外层已生成请求追踪号并写入响应头；沿用同一个编号，避免
+        // X-Trace-Id 与 X-Correlation-Id 分叉。
+        if (correlationId is null && RequestTrace.TraceId is { Length: 32 } requestTrace)
+            correlationId = requestTrace;
         if (correlationId is null && IsWriteRequest(http))
             correlationId = CorrelationContext.NewId();
         using var scope = CorrelationContext.With(correlationId);

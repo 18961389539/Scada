@@ -18,6 +18,16 @@ internal sealed class ExternalIntegrationOptionsValidator : IValidateOptions<Ext
         Check("External:Tcp:IpAllowlist", options.Tcp.IpAllowlist, errors);
         Check("External:ModbusSlave:IpAllowlist", options.ModbusSlave.IpAllowlist, errors);
         Check("External:Iec104Server:IpAllowlist", options.Iec104Server.IpAllowlist, errors);
+        if (options.Rest.DefaultRateLimitPerMinute is < 1 or > 100000)
+            errors.Add("External:Rest:DefaultRateLimitPerMinute 须在 1～100000 之间。");
+        if (options.Rest.MaxRequestBytes is < 1024 or > 16 * 1024 * 1024)
+            errors.Add("External:Rest:MaxRequestBytes 须在 1024～16777216 之间。");
+        if (options.Rest.MaxResponseBytes is < 1024 or > 64 * 1024 * 1024)
+            errors.Add("External:Rest:MaxResponseBytes 须在 1024～67108864 之间。");
+        if (options.Rest.SecretRotationGraceMinutes is < 0 or > 1440)
+            errors.Add("External:Rest:SecretRotationGraceMinutes 须在 0～1440 之间。");
+        if (options.Rest.Enabled && !options.Rest.AllowJwt && !options.Rest.AllowApiKey)
+            errors.Add("External:Rest 已启用时必须至少启用 AllowApiKey 或 AllowJwt 之一。");
 
         var modes = options.OpcUa.SecurityModes
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

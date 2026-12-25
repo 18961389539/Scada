@@ -45,6 +45,13 @@ public sealed class SessionRegistry
 
     public void Unregister(string connectionId) => _sessions.TryRemove(connectionId, out _);
 
+    /// <summary>主动终止单个实时连接（慢客户端保护/旧连接被新连接接管时使用）。</summary>
+    public bool AbortConnection(string connectionId)
+    {
+        if (!_sessions.TryRemove(connectionId, out var entry)) return false;
+        try { entry.Abort(); return true; } catch { return false; }
+    }
+
     public int RevokeUser(int userId) => AbortWhere(entry => entry.UserId == userId);
 
     // 登出只断开当前令牌对应的连接；同一账号在其他终端上的会话不受影响。

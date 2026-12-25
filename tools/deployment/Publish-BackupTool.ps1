@@ -10,7 +10,7 @@ param(
   [string]$Runtime = 'win-x64'
 )
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not (Test-Path -LiteralPath (Join-Path $PackageRoot 'Scada.Server.exe'))) {
   throw "$PackageRoot 不是服务端发布目录（缺少 Scada.Server.exe）"
 }

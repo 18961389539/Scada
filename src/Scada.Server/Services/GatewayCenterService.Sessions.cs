@@ -19,7 +19,15 @@ public sealed partial class GatewayCenterService
 {
     public async Task<GatewaySession> HelloAsync(GatewayCaller caller, GatewayHello hello, CancellationToken ct)
     {
-        if (hello.Version != GatewayProtocol.Version || hello.InstanceId == Guid.Empty || hello.StreamId == Guid.Empty || string.IsNullOrWhiteSpace(hello.AgentVersion) || hello.AgentVersion.Length > 64
+        if (!GatewayProtocol.IsProtocolCompatible(hello.Version))
+            throw new GatewayRequestException(426,
+                $"网关协议版本 v{hello.Version} 不兼容，中心仅支持 v{GatewayProtocol.MinimumSupportedVersion}～v{GatewayProtocol.Version}，拒绝连接",
+                "gateway.version_incompatible");
+        if (!GatewayProtocol.IsDataSchemaCompatible(hello.DataVersion))
+            throw new GatewayRequestException(426,
+                $"网关数据版本 v{hello.DataVersion} 不兼容，中心仅支持 v{GatewayProtocol.DataSchemaVersion}，拒绝连接",
+                "gateway.data_version_incompatible");
+        if (hello.InstanceId == Guid.Empty || hello.StreamId == Guid.Empty || string.IsNullOrWhiteSpace(hello.AgentVersion) || hello.AgentVersion.Length > 64
             || !GatewayProtocol.ValidCapabilities(hello.Capabilities))
             throw new GatewayRequestException(400, "网关版本、进程或数据流标识无效");
         await _mutations.WaitAsync(ct);
@@ -32,7 +40,7 @@ public sealed partial class GatewayCenterService
             {
                 if (gateway.InstanceId != hello.InstanceId || gateway.ActiveStreamId != hello.StreamId) throw new GatewayRequestException(409, "此网关已有活动进程，请等待租约到期或由管理员释放会话", "session_in_use");
             }
-            else { gateway.SessionId = Guid.NewGuid(); gateway.AppliedRevision = null; ForgetHostHealth(caller.Id); }
+            else { gateway.SessionId = Guid.NewGuid(); gateway.AppliedRevision = null; ForgetSessionState(caller.Id); }
             gateway.InstanceId = hello.InstanceId; gateway.ActiveStreamId = hello.StreamId; gateway.AgentVersion = hello.AgentVersion;
             gateway.CapabilitiesJson = JsonSerializer.Serialize((hello.Capabilities ?? []).Distinct().OrderBy(x => x, StringComparer.Ordinal), GatewayProtocol.Json);
             gateway.LastSeenTs = now; gateway.LeaseUntilTs = now + _settings.LeaseSeconds * 1000L;
@@ -62,6 +70,7 @@ public sealed partial class GatewayCenterService
             var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(caller.Id).ToListAsync(ct), caller.Id);
             var secrets = devices.ToDictionary(x => x.Id, x => !UsesCredentials(x.Protocol) || x.OpcPasswordProtected is null ? null : _credentials.Unprotect(x.OpcPasswordProtected));
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            await RecordConfigurationDeliveryAuditAsync(runtime, caller.Id, sessionId, configuration, ct);
             return configuration with { Devices = configuration.Devices.Select(x => x with { OpcPassword = secrets[x.Device.Id] }).ToArray() };
         }
         finally { _mutations.Release(); }
@@ -71,7 +80,9 @@ public sealed partial class GatewayCenterService
     {
         if (heartbeat.PendingBatches < 0 || heartbeat.PendingBytes < 0 || heartbeat.OldestPendingTs is < 1 || heartbeat.Error?.Length > 1000
             || heartbeat.AppliedRevision is not null && !GatewayProtocol.IsRevision(heartbeat.AppliedRevision) || heartbeat.Devices?.Count > 5000 || !GatewayProtocol.ValidCapabilities(heartbeat.Capabilities)
-            || !ValidStorageReport(heartbeat.Storage, Now) || heartbeat.Health is not null && !GatewayHostHealthRules.IsWellFormed(heartbeat.Health))
+            || !ValidStorageReport(heartbeat.Storage, Now) || heartbeat.Health is not null && !GatewayHostHealthRules.IsWellFormed(heartbeat.Health)
+            || heartbeat.Lifecycle is not null && !GatewayLifecycleStatus.IsWellFormed(heartbeat.Lifecycle)
+            || heartbeat.Certificate is not null && !GatewayCertificateReport.IsValid(heartbeat.Certificate, Now))
             throw new GatewayRequestException(400, "网关心跳参数无效");
         await _mutations.WaitAsync(ct);
         try
@@ -83,12 +94,16 @@ public sealed partial class GatewayCenterService
             var owned = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(caller.Id).ToListAsync(ct), caller.Id).ToDictionary(x => x.Id);
             if (heartbeat.Devices is not null && (heartbeat.Devices.Any(x => x is null || !owned.ContainsKey(x.DeviceId) || x.LastPollTs < 0 || x.LastPollTs > Now + 120000 || x.StatusTs is < 1 || x.StatusTs > Now + 120000 || !double.IsFinite(x.LastCycleMs) || x.LastCycleMs < 0 || x.ReconnectAttempts < 0 || x.CommFailures < 0 || x.Error?.Length > 1000)
                 || heartbeat.Devices.Select(x => x.DeviceId).Distinct().Count() != heartbeat.Devices.Count)) throw new GatewayRequestException(400, "心跳包含无效或不属于此网关的设备状态");
+            var previousApplied = gateway.AppliedRevision;
             gateway.AppliedRevision = heartbeat.AppliedRevision; gateway.PendingBatches = heartbeat.PendingBatches; gateway.PendingBytes = heartbeat.PendingBytes;
             ScadaMetrics.RecordGatewayBacklog(caller.Id, heartbeat.PendingBatches, heartbeat.PendingBytes);
             if (heartbeat.Capabilities is not null) gateway.CapabilitiesJson = JsonSerializer.Serialize(heartbeat.Capabilities.Distinct().OrderBy(x => x, StringComparer.Ordinal), GatewayProtocol.Json);
             gateway.OldestPendingTs = heartbeat.OldestPendingTs; gateway.LastError = heartbeat.Error; gateway.LastSeenTs = Now; gateway.LeaseUntilTs = Now + _settings.LeaseSeconds * 1000L;
             var stream = await runtime.GatewayStreams.FindAsync([caller.Id, gateway.ActiveStreamId!.Value], ct);
             if (heartbeat.Storage is not null) SaveStorageReport(runtime, caller.Id, heartbeat.Storage);
+            await ReconcileReleaseOnHeartbeatAsync(runtime, caller.Id, gateway.AgentVersion, ct);
+            if (heartbeat.AppliedRevision is not null && heartbeat.AppliedRevision != previousApplied)
+                RecordConfigurationAppliedAudit(runtime, gateway, heartbeat.AppliedRevision);
             var health = new List<GatewayDeviceHealth>();
             if (heartbeat.AppliedRevision is not null && heartbeat.Devices?.Count > 0)
             {
@@ -109,6 +124,9 @@ public sealed partial class GatewayCenterService
             RememberHealth(health);
             // 五态随心跳一起上报：属于当前会话才记入展示，旧会话残留的五态在下次握手/断开时清除。
             if (heartbeat.Health is not null) RememberHostHealth(caller.Id, sessionId, heartbeat.Health); else ForgetHostHealth(caller.Id);
+            if (heartbeat.Lifecycle is not null) RememberLifecycle(caller.Id, sessionId, heartbeat.Lifecycle); else ForgetLifecycle(caller.Id);
+            if (heartbeat.Certificate is not null) _certificateReports?.Remember(caller.Id, sessionId, heartbeat.Certificate, Now);
+            else _certificateReports?.Forget(caller.Id, sessionId);
             foreach (var status in heartbeat.Devices ?? []) _deviceStatuses[status.DeviceId] = status with { Name = owned[status.DeviceId].Name };
             return new(GatewayProtocol.Version, sessionId, Now, gateway.LeaseUntilTs, stream!.ReceivedThrough,
                 [GatewayProtocol.EngineeringCapability], await ServerLoadAsync(ct));
@@ -124,7 +142,7 @@ public sealed partial class GatewayCenterService
             await using var db = await OpenAsync(ct); await using var tx = await db.Database.BeginTransactionAsync(ct);
             var gateway = await SessionAsync(db, caller, sessionId, ct); var stream = gateway.ActiveStreamId!.Value;
             gateway.SessionId = null; gateway.InstanceId = null; gateway.ActiveStreamId = null; gateway.LeaseUntilTs = 0;
-            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); ForgetHostHealth(caller.Id); return new(stream, 0);
+            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); ForgetSessionState(caller.Id); return new(stream, 0);
         }
         finally { _mutations.Release(); }
     }
@@ -164,6 +182,8 @@ public sealed partial class GatewayCenterService
             var revision = await db.GatewayConfigurations.AsNoTracking().SingleOrDefaultAsync(x => x.GatewayId == caller.Id && x.Revision == packet.ConfigurationRevision, ct)
                 ?? throw new GatewayRequestException(409, "此网关未取得该配置版本");
             var configuration = JsonSerializer.Deserialize<GatewayConfiguration>(revision.SnapshotJson, GatewayProtocol.Json)!;
+            if (!GatewayProtocol.IsConfigurationSchemaCompatible(configuration.SchemaVersion))
+                throw new GatewayRequestException(409, "网关配置数据版本不兼容", "gateway.configuration_version_incompatible");
             var tags = configuration.Tags.Where(x => x.DeviceId == packet.DeviceId).Select(x => x.Id).ToHashSet();
             if (!configuration.Devices.Any(x => x.Device.Id == packet.DeviceId) || packet.Values.Any(x => !tags.Contains(x.TagId))) throw new GatewayRequestException(403, "数据包含未分配给此网关的设备或测点");
             await using var runtimeTx = await runtime.Database.BeginTransactionAsync(ct);

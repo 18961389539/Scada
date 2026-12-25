@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -44,7 +45,12 @@ public sealed record HistoryWriterDiagnostics(
     long SpoolDroppedBatches,
     long SpoolCorruptLines,
     long SpoolDeleteFailures,
-    long SpoolPendingCorrections);
+    long SpoolPendingCorrections,
+    // P1-7 故障注入可观测：磁盘写满/库文件损坏/机器时间回拨均有计数与告警，供验收与运维定位。
+    long DiskFullFailures = 0,
+    long CorruptDatabaseFailures = 0,
+    long ClockRollbacks = 0,
+    long MaxClockRollbackMs = 0);
 
 public sealed class HistoryWriterService : BackgroundService
 {
@@ -60,7 +66,15 @@ public sealed class HistoryWriterService : BackgroundService
     private readonly ILogger<HistoryWriterService> _logger;
     private readonly LivenessRegistry? _liveness;
     private readonly INodeRole _role;
-    private readonly Func<long> _clock;
+    private readonly Func<long> _rawClock;
+    private readonly object _clockGate = new();
+    private long _lastRawClockMs;
+    private long _lastMonotonicTicks;
+    private long _logicalNowMs;
+    private long _clockRollbacks;
+    private long _maxClockRollbackMs;
+    private long _diskFullFailures;
+    private long _corruptDatabaseFailures;
     private readonly TimeSpan _drainBudget;
     private long _reportedHistoryRejected;
     private long _reportedHistoryGapRejected;
@@ -150,8 +164,44 @@ public sealed class HistoryWriterService : BackgroundService
         _spool = spool;
         _lossLog = lossLog;
         _logger = logger;
-        _clock = clock ?? ScadaTime.NowMs;
+        _rawClock = clock ?? ScadaTime.NowMs;
         _drainBudget = TimeSpan.FromMilliseconds(Math.Max(1, _settings.ArchiveDrainBudgetMs));
+    }
+
+    /// <summary>
+    /// 单调安全时钟（P1-7 机器时间回拨）：记录原始时钟高水位；回拨时逻辑时间冻结在高水位并计数，
+    /// 退避/重试/降级时长/日志节流都用逻辑时间，避免时间回拨把重试截止点推到“未来”导致历史写入一直卡住。
+    /// 时钟正常前进后逻辑时间立即跟随真实时间。
+    /// </summary>
+    private long ClockNow()
+    {
+        var raw = _rawClock();
+        var ticks = Stopwatch.GetTimestamp();
+        lock (_clockGate)
+        {
+            if (_lastRawClockMs == 0 && _logicalNowMs == 0)
+            {
+                _lastRawClockMs = raw;
+                _lastMonotonicTicks = ticks;
+                _logicalNowMs = raw;
+                return raw;
+            }
+            if (raw < _lastRawClockMs)
+            {
+                _clockRollbacks++;
+                var rollback = _lastRawClockMs - raw;
+                if (rollback > _maxClockRollbackMs) _maxClockRollbackMs = rollback;
+            }
+            _lastRawClockMs = raw;
+            // 逻辑时间 = max(真实回拨后的时钟, 上次逻辑时间 + 单调经过时间)：正常时跟随真实时钟/向前跳变，
+            // 回拨后仍按 Stopwatch 速率前进，退避/恢复期限不会被推到 24 小时后。
+            var elapsedMs = _lastMonotonicTicks == 0 ? 0d
+                : Math.Max(0d, (ticks - _lastMonotonicTicks) * 1000d / Stopwatch.Frequency);
+            _lastMonotonicTicks = ticks;
+            var monotonicNext = _logicalNowMs + (long)Math.Round(elapsedMs);
+            _logicalNowMs = Math.Max(raw, monotonicNext);
+            return _logicalNowMs;
+        }
     }
 
     /// <summary>测点最近一次成功进入数据库或磁盘暂存的历史时间戳（线程安全，供测点诊断读取）。</summary>
@@ -161,7 +211,7 @@ public sealed class HistoryWriterService : BackgroundService
     public HistoryWriterDiagnostics Diagnostics()
     {
         EnsureSpoolBaseline();
-        var now = _clock();
+        var now = ClockNow();
         var pendingMemory = Interlocked.Read(ref _pendingRecords);
         var pendingSpool = _spool.PendingSamples;
         var baseline = Interlocked.Read(ref _spoolBaseline);
@@ -190,7 +240,9 @@ public sealed class HistoryWriterService : BackgroundService
             unaccounted, unaccounted == 0,
             _settings.HistoryMemoryMaxRecords, _settings.HistoryMemoryMaxBytes,
             _spool.SpilledBatches, _spool.DroppedBatches, _spool.CorruptLines,
-            _spool.DeleteFailures, _spool.PendingReconcileCorrections);
+            _spool.DeleteFailures, _spool.PendingReconcileCorrections,
+            Interlocked.Read(ref _diskFullFailures), Interlocked.Read(ref _corruptDatabaseFailures),
+            Interlocked.Read(ref _clockRollbacks), Interlocked.Read(ref _maxClockRollbackMs));
     }
 
     private void EnsureSpoolBaseline()
@@ -259,7 +311,7 @@ public sealed class HistoryWriterService : BackgroundService
                 if (completed == tickTask)
                 {
                     ReportBusDrops();
-                    var tickNow = _clock();
+                    var tickNow = ClockNow();
                     EvaluatePeriodic(tickNow);
                     await FlushAsync(stoppingToken);
                     FlushPendingLosses();
@@ -283,7 +335,7 @@ public sealed class HistoryWriterService : BackgroundService
     }
 
     // 退避期间不因每条新样本反复尝试整批；只等退避到期（或定时器到点）再试。
-    private bool CanAttemptFlush() => _clock() >= _outageRetryAtMs;
+    private bool CanAttemptFlush() => ClockNow() >= _outageRetryAtMs;
 
     private void Evaluate(TagValue value)
     {
@@ -478,7 +530,7 @@ public sealed class HistoryWriterService : BackgroundService
     private void RecordLost(int tagId, long ts, string reason)
     {
         Interlocked.Increment(ref _lost);
-        var now = _clock();
+        var now = ClockNow();
         if (Interlocked.Read(ref _degradedSinceMs) == 0) Interlocked.Exchange(ref _degradedSinceMs, now);
         if (!_pendingLosses.TryGetValue(reason, out var bucket))
         {
@@ -506,7 +558,7 @@ public sealed class HistoryWriterService : BackgroundService
             _lossLog?.RetryPersist();
             return;
         }
-        var now = _clock();
+        var now = ClockNow();
         var eventId = ActiveEventId(ref _spoolDropEventId, ref _spoolDropEventAt, "spool-dropped", now, 60_000);
         foreach (var bucket in _pendingLosses.Values)
         {
@@ -529,7 +581,7 @@ public sealed class HistoryWriterService : BackgroundService
             return;
         }
 
-        var now = _clock();
+        var now = ClockNow();
         if (Interlocked.Read(ref _pendingRecords) == 0)
         {
             // An idle collector still needs to survive a prolonged database outage.
@@ -614,12 +666,13 @@ public sealed class HistoryWriterService : BackgroundService
         {
             Requeue(snapshot);
             NotifyArchiveFailure(values, spoolException.Message);
-            OnOutageFailure(_clock(), spoolException, values.Length);
+            OnOutageFailure(ClockNow(), spoolException, values.Length);
         }
     }
 
     private void OnDbFailure(long now, Exception ex, int count)
     {
+        NoteFailureKind(ex, database: true);
         Interlocked.Increment(ref _dbWriteFailures);
         ScadaMetrics.HistoryWriteFailed();
         if (_dbOutageEventId is null) _dbOutageEventId = NextEventId("db-failure", now);
@@ -643,6 +696,7 @@ public sealed class HistoryWriterService : BackgroundService
 
     private void OnOutageFailure(long now, Exception spoolException, int count)
     {
+        NoteFailureKind(spoolException, database: false);
         Interlocked.Increment(ref _spoolWriteFailures);
         ScadaMetrics.HistoryWriteFailed();
         if (_dbOutageEventId is null)
@@ -667,6 +721,35 @@ public sealed class HistoryWriterService : BackgroundService
                 count, Interlocked.Read(ref _pendingRecords), _settings.HistoryMemoryMaxRecords,
                 Interlocked.Read(ref _pendingBytes), _settings.HistoryMemoryMaxBytes, BackoffMs(_outageFailures));
         }
+    }
+
+    // P1-7 明确告警分类：写满（SQLITE_FULL/低空间拒收）与 SQLite 文件损坏单独计数，供 SystemWatch 输出可操作告警。
+    private void NoteFailureKind(Exception ex, bool database)
+    {
+        // EF Core 可能把底层 SQLite 异常包在 InvalidOperationException/AggregateException 中；
+        // 分类时同时检查异常链与消息文本，保证真实月库损坏/写满都能进入明确告警而不是笼统“写入失败”。
+        SqliteException? sqlite = null;
+        var messages = new List<string>();
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            messages.Add(current.Message);
+            if (current is SqliteException found && sqlite is null) sqlite = found;
+            if (current is AggregateException aggregate)
+                foreach (var inner in aggregate.InnerExceptions)
+                    if (inner is SqliteException nested && sqlite is null) sqlite = nested;
+        }
+        var text = string.Join(" | ", messages);
+        var diskFull = sqlite is { SqliteErrorCode: 13 } or { SqliteExtendedErrorCode: 13 }
+            || text.Contains("SQLITE_FULL", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("disk is full", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("可用空间低于拒收门槛", StringComparison.Ordinal)
+            || text.Contains("暂存已达上限", StringComparison.Ordinal);
+        if (diskFull)
+            Interlocked.Increment(ref _diskFullFailures);
+        if (database && (sqlite is { SqliteErrorCode: 11 or 26 } or { SqliteExtendedErrorCode: 11 or 26 }
+            || text.Contains("not a database", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("malformed", StringComparison.OrdinalIgnoreCase)))
+            Interlocked.Increment(ref _corruptDatabaseFailures);
     }
 
     private void OnDbWriteSucceeded(long now)
@@ -780,7 +863,7 @@ public sealed class HistoryWriterService : BackgroundService
 
     public async Task RecoverSpoolAsync(CancellationToken cancellationToken)
     {
-        await RecoverSpoolCoreAsync(_clock(), cancellationToken);
+        await RecoverSpoolCoreAsync(ClockNow(), cancellationToken);
     }
 
     private async Task RecoverSpoolCoreAsync(long now, CancellationToken cancellationToken)
@@ -832,7 +915,7 @@ public sealed class HistoryWriterService : BackgroundService
         var prevRejected = Interlocked.Exchange(ref _reportedHistoryRejected, rejected);
         var gapRejected = _bus.HistoryGapRejected;
         var prevGapRejected = Interlocked.Exchange(ref _reportedHistoryGapRejected, gapRejected);
-        var now = _clock();
+        var now = ClockNow();
         var flush = Math.Max(_settings.ArchiveFlushIntervalMs, 10);
         if (rejected > prevRejected)
         {
@@ -890,7 +973,7 @@ public sealed class HistoryWriterService : BackgroundService
 
     private void MarkStored(IReadOnlyCollection<HistoryValue> values, string status = TagDiagnosticsArchiveStatus.Stored)
     {
-        var now = _clock();
+        var now = ClockNow();
         var spooled = status == TagDiagnosticsArchiveStatus.Spooled;
         foreach (var item in values)
         {

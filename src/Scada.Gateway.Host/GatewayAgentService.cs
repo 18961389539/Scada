@@ -9,7 +9,8 @@ using Scada.Core.Observability;
 namespace Scada.Gateway.Hosting;
 
 public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgentStore store, GatewayConfigurationCache cache,
-    IGatewayAcquisitionRuntime runtime, GatewayAgentClient client, GatewayCommandRunner commands, GatewayEngineeringRunner engineering, IHostApplicationLifetime lifetime, ILogger<GatewayAgentService> logger) : BackgroundService
+    IGatewayAcquisitionRuntime runtime, GatewayAgentClient client, GatewayCommandRunner commands, GatewayEngineeringRunner engineering, IHostApplicationLifetime lifetime, ILogger<GatewayAgentService> logger,
+    GatewayReleaseManager? releases = null, GatewayClientCertificateSource? certificates = null) : BackgroundService
 {
     private readonly Guid _instance = Guid.NewGuid();
     private readonly long _startedTs = ScadaTime.NowMs();
@@ -34,9 +35,14 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private Task<GatewayEngineeringReply>? _engineeringTask;
     private CancellationTokenSource? _engineeringCancellation;
     private long _engineeringDue;
+    private GatewayReleaseOperation? _releaseOperation;
+    private long _releaseEpoch, _releaseDue;
+    private Task<GatewayReleaseRun>? _releaseTask;
+    private CancellationTokenSource? _releaseCancellation;
+    private string? _releasePhase, _releaseError, _versionIncompatible;
     private long _leaseDeadline, _heartbeatDue, _configurationDue, _sessionRetryDue, _statusDue, _workerRetryDue;
     private bool _checkedConfiguration, _online;
-    private string? _error, _uploadError, _lastState;
+    private string? _error, _uploadError, _lastState, _lastLifecycle;
     // 最近一次配置应用/启动失败原因、失败候选版本与拒绝重试窗口；以及"保留确认配置启动失败"后的重试时间。
     private string? _applyFailure, _failedRevision;
     private long _runtimeRetryDue, _rejectUntil;
@@ -44,6 +50,8 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private int _blockPending, _blocking;
     private Exception? _fatalAfterBlock;
     private static long Tick => Environment.TickCount64;
+
+    private sealed record GatewayReleaseRun(GatewayReleaseReport Report, bool Reported);
 
     private sealed class SessionScope : IDisposable
     {
@@ -72,7 +80,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
             var loopToken = loopsCts.Token;
             // 心跳、配置同步、遥测上传、命令与工程操作各自独立调度；共享状态只在短临界区内修改，旧会话响应由会话代次与取消令牌统一隔离。
             loops = [RunHeartbeatLoopAsync(loopToken), RunConfigurationLoopAsync(loopToken), RunTelemetryLoopAsync(loopToken),
-                RunCommandsLoopAsync(loopToken), RunEngineeringLoopAsync(loopToken)];
+                RunCommandsLoopAsync(loopToken), RunEngineeringLoopAsync(loopToken), RunReleaseLoopAsync(loopToken)];
             while (!stoppingToken.IsCancellationRequested)
             {
                 await CompleteApplyAsync();
@@ -124,6 +132,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                 applyCancellation?.Cancel();
                 try { await StopCommandAsync(); } catch (Exception) { Environment.ExitCode = 1; }
                 try { await StopEngineeringAsync(); } catch (Exception) { Environment.ExitCode = 1; }
+                try { await StopReleaseAsync(); } catch (Exception) { Environment.ExitCode = 1; }
                 Task<GatewaySavedState>? applying;
                 lock (_gate) applying = _applying;
                 try { if (applying is not null) await applying; } catch (Exception) { }
@@ -135,7 +144,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                     try { await client.GoodbyeAsync(session.SessionId, CancellationToken.None); } catch (Exception) { }
                 DisposeScopes();
                 applyCancellation?.Dispose();
-                _commandCancellation?.Dispose(); _engineeringCancellation?.Dispose(); lease.Dispose();
+                _commandCancellation?.Dispose(); _engineeringCancellation?.Dispose(); _releaseCancellation?.Dispose(); lease.Dispose();
             }
         }
     }
@@ -207,6 +216,19 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     {
         GatewaySession session;
         try { session = await client.HelloAsync(_instance, store.StreamId, ct); }
+        catch (GatewayHttpException ex) when (ex.Code is "gateway.version_incompatible" or "gateway.data_version_incompatible")
+        {
+            var message = ex.Code == "gateway.data_version_incompatible"
+                ? "网关数据版本与中心不兼容，中心已拒绝连接；请升级网关或中心使版本匹配"
+                : "网关协议版本与中心不兼容，中心已拒绝连接；请升级网关或中心使版本匹配";
+            lock (_gate)
+            {
+                _versionIncompatible = message; _online = false;
+                _error = message; _sessionRetryDue = Tick + Math.Max(options.ConfigurationPollMs * 4, 10_000);
+            }
+            logger.LogError("网关版本不兼容，等待人工升级：{Code}", ex.Code);
+            return;
+        }
         catch (GatewayHttpException ex) when (IsIdentityRejection(ex))
         {
             RequestBlock("中心拒绝网关身份或会话，采集已停止");
@@ -217,6 +239,17 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         {
             ct.ThrowIfCancellationRequested();
             HandleHelloTransient(ex);
+            return;
+        }
+        if (!GatewayProtocol.IsProtocolCompatible(session.Version))
+        {
+            var message = $"中心会话协议版本 v{session.Version} 与网关不兼容，已拒绝使用该会话";
+            lock (_gate)
+            {
+                _versionIncompatible = message; _online = false; _error = message;
+                _sessionRetryDue = Tick + Math.Max(options.ConfigurationPollMs * 4, 10_000);
+            }
+            logger.LogError("中心会话协议版本不兼容：{Version}", session.Version);
             return;
         }
         var spool = await store.StatusAsync(ct);
@@ -252,6 +285,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
             _leaseDeadline = Tick + duration;
             _heartbeatDue = 0; _configurationDue = 0;
             _uploadError = null;
+            _versionIncompatible = null;
         }
     }
 
@@ -282,10 +316,13 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         {
             if (!IsCurrentScopeLocked(scope)) return;
             revision = _applying is null && _checkedConfiguration ? runtime.Configuration?.Revision : null;
-            var reportError = runtime.HasFaultedWorker ? "采集任务异常暂停，待传数据保留" : (_applyFailure is null ? null : Redact(_applyFailure));
+            var reportError = _versionIncompatible
+                ?? (runtime.HasFaultedWorker ? "采集任务异常暂停，待传数据保留" : (_applyFailure is null ? null : Redact(_applyFailure)));
             var health = BuildHealthLocked(spool, storage);
+            var lifecycle = BuildLifecycleLocked(spool, storage, health);
+            var capabilities = options.RemoteUpgradeEnabled ? GatewayProtocol.UpgradeAgentCapabilities : GatewayProtocol.AgentCapabilities;
             heartbeat = new(revision, spool.PendingBatches, spool.PendingBytes, spool.OldestTs,
-                reportError, revision is null ? [] : SafeStatuses(), GatewayProtocol.AgentCapabilities, storage, health);
+                reportError, revision is null ? [] : SafeStatuses(), capabilities, storage, health, lifecycle, certificates?.Report());
         }
         GatewaySession reply;
         try { reply = await client.HeartbeatAsync(scope.SessionId, heartbeat, scope.Cts.Token); }
@@ -803,6 +840,209 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         if (invalidRequest) WakeHeartbeat();
     }
 
+    // 远程升级/回退独立轮询。下载阶段跟随当前会话取消，真正进入本地升级/回退后由 GatewayReleaseManager
+    // 持续落盘阶段并在失败时自动执行回退；最终结果在重连后通过本地终态记录幂等重报。
+    private async Task RunReleaseLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                Task<GatewayReleaseRun>? completed = null;
+                lock (_gate)
+                {
+                    if (_releaseTask is { IsCompleted: true })
+                    {
+                        completed = _releaseTask; _releaseTask = null;
+                        _releaseOperation = null; _releasePhase = null; _releaseEpoch = 0; _releaseError = null;
+                    }
+                }
+                if (completed is not null)
+                {
+                    try
+                    {
+                        var run = await completed;
+                        if (!run.Reported) { lock (_gate) _releaseDue = Tick + Backoff.Jitter(options.RetryDelayMs); }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex)
+                    {
+                        lock (_gate) { _releaseDue = Tick + Backoff.Jitter(options.RetryDelayMs); _error = Redact($"远程升级操作执行失败：{ex.Message}"); }
+                    }
+                    continue;
+                }
+                if (!options.RemoteUpgradeEnabled || releases is null) { await Task.Delay(100, ct); continue; }
+                SessionScope? scope; bool poll; Guid? active;
+                lock (_gate)
+                {
+                    scope = _scope;
+                    poll = scope is not null && IsCurrentScopeLocked(scope) && _applying is null && _releaseTask is null
+                        && _checkedConfiguration && _saved.Confirmed && !_saved.Blocked && Tick >= _releaseDue;
+                    active = scope is not null && IsCurrentScopeLocked(scope) && _releaseEpoch != 0 && _releaseEpoch == scope.Epoch
+                        ? _releaseOperation?.Id : null;
+                }
+                if (scope is null || !poll) { await Task.Delay(25, ct); continue; }
+                var started = Tick;
+                GatewayReleaseOffer offer;
+                try { offer = await client.ReleaseOperationAsync(scope.SessionId, active, scope.Cts.Token); }
+                catch (OperationCanceledException ex)
+                {
+                    if (ct.IsCancellationRequested) return;
+                    if (scope.Cts.IsCancellationRequested || !IsScopeCurrent(scope)) continue;
+                    HandleReleaseTransient(scope, ex);
+                    continue;
+                }
+                catch (GatewayHttpException ex) when (IsIdentityRejection(ex))
+                {
+                    if (IsScopeCurrent(scope)) { InvalidateSession(scope); RequestBlock("中心拒绝网关身份或会话，采集已停止"); }
+                    continue;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
+                {
+                    if (ct.IsCancellationRequested) return;
+                    if (scope.Cts.IsCancellationRequested || !IsScopeCurrent(scope)) continue;
+                    HandleReleaseTransient(scope, ex);
+                    continue;
+                }
+                if (!IsScopeCurrent(scope)) continue;
+                if (offer.ServerTs < 1) throw new InvalidDataException("升级操作领取响应无效");
+                lock (_gate)
+                {
+                    if (!IsCurrentScopeLocked(scope)) continue;
+                    _releaseDue = Tick + 500;
+                    if (offer.Operation is { } operation)
+                    {
+                        if (_releaseOperation is not null && _releaseEpoch == scope.Epoch)
+                        {
+                            if (_releaseOperation.Id != operation.Id)
+                                throw new InvalidDataException("在途升级操作已被替换");
+                        }
+                        else if (_releaseTask is null && _applying is null && _checkedConfiguration && _saved.Confirmed && !_saved.Blocked)
+                        {
+                            _releaseCancellation?.Dispose();
+                            _releaseCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            _releaseOperation = operation; _releaseEpoch = scope.Epoch; _releasePhase = "Accepted"; _releaseError = null;
+                            var token = _releaseCancellation.Token;
+                            var serverNow = offer.ServerTs + Tick - started;
+                            _releaseTask = Task.Run(() => ProcessReleaseAsync(scope, operation, serverNow, token), token);
+                        }
+                    }
+                }
+                await Task.Delay(25, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (OperationCanceledException) { continue; }
+        }
+    }
+
+    private async Task<GatewayReleaseRun> ProcessReleaseAsync(SessionScope scope, GatewayReleaseOperation operation, long serverNow, CancellationToken ct)
+    {
+        if (operation.ExpiresTs < serverNow)
+        {
+            var expired = new GatewayReleaseReport(operation.Id, GatewayReleaseReportPhases.Failed, "升级操作已过期", null, "release_expired");
+            return new(expired, await TryReportReleaseAsync(scope, expired, scope.Cts.Token));
+        }
+        if (releases is null)
+        {
+            var unsupported = new GatewayReleaseReport(operation.Id, GatewayReleaseReportPhases.Failed, "网关未安装远程升级执行器", null, "upgrade_disabled");
+            return new(unsupported, await TryReportReleaseAsync(scope, unsupported, scope.Cts.Token));
+        }
+        try
+        {
+            // 新版本进程重启后在旧操作尚未上报结果前重新领取：当前程序版本已是目标版本，直接幂等补报成功，绝不重复升级或误回退。
+            if (operation.Kind == GatewayReleaseOperationKinds.Upgrade
+                && string.Equals(operation.TargetVersion, GatewayProtocol.AgentVersion, StringComparison.Ordinal))
+            {
+                var restarted = new GatewayReleaseReport(operation.Id, GatewayReleaseReportPhases.Succeeded,
+                    "新版本已启动并重新握手，补报升级成功", GatewayProtocol.AgentVersion);
+                UpdateReleasePhase(operation.Id, restarted.Phase, restarted.Message);
+                return new(restarted, await TryReportReleaseAsync(scope, restarted, scope.Cts.Token));
+            }
+            var prior = await releases.TryGetFinishedAsync(operation.Id, ct);
+            if (prior is not null)
+            {
+                UpdateReleasePhase(operation.Id, prior.Phase, prior.Message);
+                return new(prior, await TryReportReleaseAsync(scope, prior, scope.Cts.Token));
+            }
+            UpdateReleasePhase(operation.Id, "Accepted", "网关已接受升级操作");
+            var accepted = new GatewayReleaseReport(operation.Id, GatewayReleaseReportPhases.Accepted, "网关已接受升级操作");
+            if (!await TryReportReleaseAsync(scope, accepted, scope.Cts.Token))
+                return new(accepted, false);
+            if (operation.Kind == GatewayReleaseOperationKinds.Upgrade)
+            {
+                if (string.IsNullOrWhiteSpace(operation.DownloadPath))
+                    throw new InvalidDataException("升级操作缺少发布包下载路径");
+                UpdateReleasePhase(operation.Id, "Downloading", "正在下载发布包");
+                await client.DownloadReleaseAsync(scope.SessionId, operation.DownloadPath, releases.DownloadPath(operation.Id),
+                    options.MaxRemoteReleaseBytes, scope.Cts.Token);
+            }
+            var report = await releases.ExecuteAsync(operation, async (progress, _) =>
+            {
+                UpdateReleasePhase(operation.Id, progress.Phase, progress.Message);
+                await TryReportReleaseAsync(scope, progress, scope.Cts.Token);
+            }, ct);
+            UpdateReleasePhase(operation.Id, report.Phase, report.Message);
+            return new(report, await TryReportReleaseAsync(scope, report, scope.Cts.Token));
+        }
+        catch (OperationCanceledException) when (scope.Cts.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // 下载期间会话断开：不上报终态，等重连后由中心重新提供同一操作。
+            return new(new(operation.Id, GatewayReleaseReportPhases.Failed, "下载被会话中断，等待重连后续传", null, "download_interrupted"), false);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or InvalidDataException or UnauthorizedAccessException or GatewayHttpException)
+        {
+            // 发布包校验失败或下载永久错误：向中心报告失败；若已知进入过 Applying，则不得伪报为未执行。
+            var phase = UnderLock(() => _releaseOperation?.Id == operation.Id ? _releasePhase : null);
+            var interrupted = phase is GatewayReleaseReportPhases.Applying or GatewayReleaseReportPhases.RollingBack;
+            var report = new GatewayReleaseReport(operation.Id,
+                interrupted ? GatewayReleaseReportPhases.Failed : GatewayReleaseReportPhases.Failed,
+                interrupted ? "升级通道中断，结果未知，请现场核对版本" : $"升级准备失败：{Redact(ex.Message)}",
+                null, interrupted ? "upgrade_result_unknown" : "release_prepare_failed");
+            var reported = !scope.Cts.IsCancellationRequested && await TryReportReleaseAsync(scope, report, scope.Cts.Token);
+            return new(report, reported);
+        }
+    }
+
+    private async Task<bool> TryReportReleaseAsync(SessionScope scope, GatewayReleaseReport report, CancellationToken ct)
+    {
+        if (scope.Cts.IsCancellationRequested || !IsScopeCurrent(scope)) return false;
+        try
+        {
+            var safe = report.Message is null ? report : report with { Message = Redact(report.Message) };
+            var ack = await client.ReportReleaseAsync(scope.SessionId, safe, ct);
+            if (ack.OperationId != report.OperationId) throw new InvalidDataException("升级回执确认标识不匹配");
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (GatewayHttpException ex) when (IsIdentityRejection(ex)) { return false; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidDataException) { return false; }
+    }
+
+    private void UpdateReleasePhase(Guid operationId, string phase, string? error)
+    {
+        lock (_gate)
+        {
+            if (_releaseOperation?.Id != operationId) return;
+            _releasePhase = phase; _releaseError = error is null ? null : Redact(error);
+        }
+    }
+
+    private T UnderLock<T>(Func<T> read)
+    {
+        lock (_gate) return read();
+    }
+
+    private void HandleReleaseTransient(SessionScope scope, Exception ex)
+    {
+        var retryAt = Tick + Backoff.Jitter(options.RetryDelayMs);
+        lock (_gate)
+        {
+            if (!IsCurrentScopeLocked(scope)) return;
+            _error = DescribeTransient(ex);
+            _releaseDue = retryAt;
+        }
+    }
+
     private bool InvalidateSession(SessionScope? expected = null)
     {
         SessionScope old;
@@ -1004,6 +1244,25 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         cancellation?.Dispose();
     }
 
+    private async Task StopReleaseAsync()
+    {
+        CancellationTokenSource? cancellation; Task<GatewayReleaseRun>? task;
+        lock (_gate) { cancellation = _releaseCancellation; _releaseCancellation = null; task = _releaseTask; }
+        try { cancellation?.Cancel(); } catch (ObjectDisposedException) { }
+        if (task is not null)
+        {
+            try { await task; }
+            catch (OperationCanceledException) { }
+            catch (Exception) { }
+        }
+        cancellation?.Dispose();
+        lock (_gate)
+        {
+            if (task is null || ReferenceEquals(_releaseTask, task))
+            { _releaseTask = null; _releaseOperation = null; _releasePhase = null; _releaseEpoch = 0; }
+        }
+    }
+
     private string Redact(string? value)
     {
         var result = (value ?? "").Replace(options.Token, "[redacted]", StringComparison.Ordinal);
@@ -1013,6 +1272,62 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     }
 
     private IReadOnlyList<CollectorDeviceStatus> SafeStatuses() => runtime.Statuses.Select(x => x with { Error = x.Error is null ? null : Redact(x.Error) }).ToArray();
+
+    private GatewayLifecycleStatus BuildLifecycleLocked(GatewaySpoolStatus spool, GatewayStorageReport storage, GatewayHostHealth health)
+    {
+        var certificate = certificates?.Report();
+        var phase = _releasePhase;
+        var operation = _releaseOperation;
+        var upgradePending = operation?.Kind == GatewayReleaseOperationKinds.Upgrade && phase is null or "Accepted" or "Downloading" or "Staging";
+        var upgradeActive = operation?.Kind == GatewayReleaseOperationKinds.Upgrade && phase == GatewayReleaseReportPhases.Applying;
+        var rollbackActive = phase == GatewayReleaseReportPhases.RollingBack
+            || operation?.Kind == GatewayReleaseOperationKinds.Rollback && phase is null or "Accepted" or GatewayReleaseReportPhases.Applying;
+        var input = new GatewayLifecycleInput(
+            HasConfirmedConfiguration: _saved.Confirmed && !_saved.Blocked && _saved.KeyStamp == cache.KeyStamp && _saved.Configuration is not null,
+            Blocked: _saved.Blocked,
+            VersionIncompatible: _versionIncompatible is not null,
+            UpgradePending: upgradePending,
+            UpgradeActive: upgradeActive,
+            RollbackActive: rollbackActive,
+            Connected: _online && _session is not null && _scope is not null,
+            ConfigurationApplying: _applying is not null,
+            AcquisitionValid: health.AcquisitionValid.Ok,
+            UploadSmooth: health.UploadSmooth.Ok,
+            CommandDispatchAllowed: health.CommandDispatchAllowed.Ok,
+            StoragePaused: storage.ActivePause is not null,
+            StorageWarning: storage.Level is GatewayCapacityLevels.Warning or GatewayCapacityLevels.Full,
+            CertificateExpiring: certificate?.ExpiringSoon == true,
+            CertificateExpired: certificate?.Expired == true,
+            BackfillActive: storage.Backfill?.State == GatewayRecoveryStates.Recovering,
+            PendingBatches: spool.PendingBatches,
+            HasFaultedWorker: runtime.HasFaultedWorker);
+        var state = GatewayLifecycleStateMachine.Resolve(input);
+        var reason = state == GatewayLifecycleStates.Ready ? null
+            : _versionIncompatible
+            ?? _releaseError
+            ?? (state == GatewayLifecycleStates.Failed && certificate?.Expired == true ? certificate.Warning : null)
+            ?? _applyFailure
+            ?? _error
+            ?? _uploadError
+            ?? (state switch
+            {
+                GatewayLifecycleStates.UpgradePending => "等待网关执行远程升级",
+                GatewayLifecycleStates.Upgrading => "正在执行远程升级",
+                GatewayLifecycleStates.Rollback => "正在回退到上一版本",
+                GatewayLifecycleStates.Provisioning => "等待中心下发并确认初始配置",
+                GatewayLifecycleStates.Offline => "中心暂不可达，按本地策略继续缓存数据",
+                GatewayLifecycleStates.Syncing => "正在按补传预算恢复离线积压数据",
+                GatewayLifecycleStates.Degraded => health.AcquisitionValid.Detail ?? health.UploadSmooth.Detail
+                    ?? health.ConfigurationUsable.Detail ?? "网关部分能力降级",
+                GatewayLifecycleStates.Failed => "网关进入失败保护状态",
+                _ => null
+            });
+        var detailed = _applying is not null ? "ApplyingConfiguration" : _saved.Blocked ? "Blocked" : storage.ActivePause is not null ? "StoragePaused"
+            : runtime.HasFaultedWorker ? "AcquisitionPaused" : _applyFailure is not null && runtime.Configuration is null ? "AcquisitionStartFailed"
+            : _online ? "Running" : runtime.Configuration is not null ? "OfflineCollecting" : "Connecting";
+        return GatewayLifecycleStateMachine.Build(input, ScadaTime.NowMs(), reason, GatewayProtocol.AgentVersion,
+            operation?.TargetVersion, operation?.FromVersion, operation?.Id.ToString("D"), detailed);
+    }
 
     // 五态各自独立判定：进程活着（能写出状态即持有租约的当前进程）、配置可用、采集有效、上传畅通、允许下发。
     private GatewayHostHealth BuildHealthLocked(GatewaySpoolStatus spool, GatewayStorageReport? storage)
@@ -1076,8 +1391,11 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                 : _online ? "Running" : runtime.Configuration is not null ? "OfflineCollecting" : "Connecting";
             if (state != _lastState) { logger.LogInformation("网关状态：{State}", state); _lastState = state; }
             var health = BuildHealthLocked(spool, storage);
+            var lifecycle = BuildLifecycleLocked(spool, storage, health);
+            if (lifecycle.State != _lastLifecycle) { logger.LogInformation("网关生命周期状态：{LifecycleState}，原因：{Reason}", lifecycle.State, lifecycle.Reason); _lastLifecycle = lifecycle.State; }
             status = new { gatewayId = options.GatewayId, instanceId = _instance, processId = Environment.ProcessId, startedTs = _startedTs,
-                state, revision = runtime.Configuration?.Revision, lastConfirmedRevision = _saved.Configuration?.Revision, streamId = spool.StreamId,
+                state, detailedState = state, lifecycleState = lifecycle.State, lifecycle, agentVersion = GatewayProtocol.AgentVersion,
+                certificate = certificates?.Report(), revision = runtime.Configuration?.Revision, lastConfirmedRevision = _saved.Configuration?.Revision, streamId = spool.StreamId,
                 confirmed = _applying is null && _saved.Confirmed, blocked = _saved.Blocked, centerReachable = _online, acquisitionPaused = paused,
                 storagePaused, capacityLevel = storage.Level, storage, health,
                 spool.PendingBatches, spool.PendingBytes, spool.LastAcknowledged, spool.NextSequence,

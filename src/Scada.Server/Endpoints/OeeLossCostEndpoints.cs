@@ -6,6 +6,7 @@ using Scada.Data;
 using Scada.Engine.Oee;
 using Scada.Engine.OeeCost;
 using Scada.Server.Auth;
+using Scada.Server.Oee.Validators;
 using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
@@ -74,7 +75,7 @@ public static class OeeLossCostEndpoints
             {
                 cf = EndpointHelpers.ParseTime(compareFrom, 0);
                 cto = EndpointHelpers.ParseTime(compareTo, 0);
-                if (cf <= 0 || cto <= 0 || cto <= cf || cto - cf > OeeEndpoints.MaxRangeMs)
+                if (cf <= 0 || cto <= 0 || cto <= cf || cto - cf > OeeRules.MaxRangeMs)
                     return EndpointHelpers.BadRequest("对比区间须有效且不超过 366 天");
             }
             try
@@ -256,9 +257,9 @@ public static class OeeLossCostEndpoints
         if (!OeeImprovementProjectStatuses.All.Contains(status)) return EndpointHelpers.BadRequest("项目状态无效");
         if (r.InvestmentAmount < 0) return EndpointHelpers.BadRequest("投资金额不能为负数");
         if (r.BaselineTo <= r.BaselineFrom) return EndpointHelpers.BadRequest("结束时间须晚于开始时间");
-        if (r.BaselineTo - r.BaselineFrom > OeeEndpoints.MaxRangeMs) return EndpointHelpers.BadRequest("统计区间不能超过 366 天");
+        if (r.BaselineTo - r.BaselineFrom > OeeRules.MaxRangeMs) return EndpointHelpers.BadRequest("统计区间不能超过 366 天");
         if (r.AfterTo <= r.AfterFrom) return EndpointHelpers.BadRequest("结束时间须晚于开始时间");
-        if (r.AfterTo - r.AfterFrom > OeeEndpoints.MaxRangeMs) return EndpointHelpers.BadRequest("统计区间不能超过 366 天");
+        if (r.AfterTo - r.AfterFrom > OeeRules.MaxRangeMs) return EndpointHelpers.BadRequest("统计区间不能超过 366 天");
 
         await using var db = await f.CreateDbContextAsync(ct);
         var line = await db.ProductionLines.AsNoTracking().SingleOrDefaultAsync(x => x.Id == r.LineId, ct);
@@ -310,7 +311,7 @@ public static class OeeLossCostEndpoints
         var toMs = EndpointHelpers.ParseTime(to, now);
         var fromMs = EndpointHelpers.ParseTime(from, toMs - OeeService.DayMs);
         if (toMs <= fromMs) return (0, 0, [], EndpointHelpers.BadRequest("结束时间须晚于开始时间"));
-        if (toMs - fromMs > OeeEndpoints.MaxRangeMs) return (0, 0, [], EndpointHelpers.BadRequest("统计区间不能超过 366 天"));
+        if (toMs - fromMs > OeeRules.MaxRangeMs) return (0, 0, [], EndpointHelpers.BadRequest("统计区间不能超过 366 天"));
         if (areaId is int a && !access.Has(Permission.View, a)) return (0, 0, [], Results.NotFound());
         await using var db = await f.CreateDbContextAsync(ct);
         var lines = await db.ProductionLines.AsNoTracking().ToListAsync(ct);

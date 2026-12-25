@@ -157,13 +157,18 @@ public sealed class HaSecurityHardeningTests
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=scada-secret-store-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+        // CreateSelfSigned 的私钥默认是临时密钥；写入 CurrentUser\My 时需显式持久化私钥，
+        // 否则从证书存储重新读取的证书没有可用私钥，无法代表真实安装到证书存储的服务证书。
+        using var pfx = certificate.Export(X509ContentType.Pfx, "scada-test");
+        using var storedCertificate = new X509Certificate2(
+            pfx, "scada-test", X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet);
         using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadWrite);
-        store.Add(certificate);
+        store.Add(storedCertificate);
         try
         {
             var provider = new WindowsCertificateSecretProvider(
-                new Dictionary<string, string> { ["jwt-key"] = certificate.Thumbprint }, "CurrentUser");
+                new Dictionary<string, string> { ["jwt-key"] = Convert.ToHexString(SHA256.HashData(storedCertificate.RawData)) }, "CurrentUser");
             var hit = provider.TryResolve(DeploymentSecrets.JwtKey);
             Assert.NotNull(hit);
             Assert.True(hit!.Found, hit.Error);
@@ -182,7 +187,7 @@ public sealed class HaSecurityHardeningTests
         }
         finally
         {
-            store.Remove(certificate);
+            store.Remove(storedCertificate);
             store.Close();
         }
     }

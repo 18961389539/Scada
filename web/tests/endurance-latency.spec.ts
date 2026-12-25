@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { applySession, expect, loginApi, test, type APIRequestContext, type Page } from './fixtures'
+import { applySession, expect, test, type APIRequestContext, type Page } from './fixtures'
 
 // 真实浏览器端到端延迟用例要求推送窗口足够小，避免 SignalR 推送节拍把端到端 P95 推到 500ms 门槛附近；
 // 只在本用例 worker 中覆盖，start-server 通过 fixtures 传入 --push-interval-ms。
@@ -33,6 +33,18 @@ type LatencySummary = {
   SampledSamples: number
 }
 
+// 长稳用例使用显式桌面凭据（Bearer，无浏览器 Cookie），避免 request fixture 与页面共享
+// Cookie 后触发双重提交 CSRF 约束；页面会话随后通过 localStorage 注入同一令牌。
+async function loginDesktop(request: APIRequestContext) {
+  const response = await request.post('/api/auth/login', {
+    headers: { 'X-Scada-Client': 'desktop' },
+    data: { userName: 'admin', password: 'admin123' }
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const result = await response.json() as { token: string; user: unknown }
+  return { ...result, headers: { Authorization: `Bearer ${result.token}` } }
+}
+
 function round(value: number): number {
   return Math.round(value * 100) / 100
 }
@@ -56,9 +68,9 @@ function summarize(values: number[]): LatencySummary {
 }
 
 async function createSimulatedProbeTag(request: APIRequestContext) {
-  const headers = await loginApi(request)
+  const login = await loginDesktop(request)
   const deviceResponse = await request.post('/api/devices', {
-    headers: headers.headers,
+    headers: login.headers,
     data: {
       name: 'Endurance-Latency-Sim', protocol: 'ModbusTcp', host: '127.0.0.1', port: 1502,
       stationNumber: 1, byteOrder: 'ABCD', pollIntervalMs: POLL_INTERVAL_MS, timeoutMs: 1000, enabled: true,
@@ -69,7 +81,7 @@ async function createSimulatedProbeTag(request: APIRequestContext) {
   expect(deviceResponse.status(), await deviceResponse.text()).toBe(201)
   const device = await deviceResponse.json() as { id: number }
   const tagResponse = await request.post('/api/tags', {
-    headers: headers.headers,
+    headers: login.headers,
     data: {
       deviceId: device.id, name: TAG_NAME, description: 'Endurance latency probe', area: 'HoldingRegister',
       address: 0, dataType: 'Float', scale: 1, offset: 0, unit: '', writable: false,
@@ -79,17 +91,17 @@ async function createSimulatedProbeTag(request: APIRequestContext) {
   expect(tagResponse.status(), await tagResponse.text()).toBe(201)
   const tag = await tagResponse.json() as { id: number }
   await expect.poll(async () => {
-    const response = await request.get('/api/realtime', { headers: headers.headers })
+    const response = await request.get('/api/realtime', { headers: login.headers })
     expect(response.ok(), await response.text()).toBe(true)
     const samples = await response.json() as { tagId: number; quality: string }[]
     const sample = samples.find(item => item.tagId === tag.id)
     return sample?.quality
   }, { timeout: 20000 }).toBe('Good')
-  return { session: headers, tagId: tag.id }
+  return { session: login, tagId: tag.id }
 }
 
 async function session(page: Page, request: APIRequestContext): Promise<void> {
-  const login = await loginApi(request)
+  const login = await loginDesktop(request)
   await applySession(page, login)
   await page.addInitScript(() => {
     localStorage.setItem('scada_sound', 'off')
@@ -318,4 +330,114 @@ test('browser: push, render and end-to-end latency are measured against a real s
   expect(pushSummary.P95Ms, `推送延迟 P95 ${pushSummary.P95Ms}ms 超过 200ms`).toBeLessThan(200)
   expect(renderSummary.P95Ms, `渲染延迟 P95 ${renderSummary.P95Ms}ms 超过 100ms`).toBeLessThan(100)
   expect(endToEndSummary.P95Ms, `端到端延迟 P95 ${endToEndSummary.P95Ms}ms 超过 ${PAGE_P95_LIMIT_MS}ms`).toBeLessThan(PAGE_P95_LIMIT_MS)
+})
+
+test('browser: HMI refresh and reconnect soak stays stable', async ({ page, context, request }) => {
+  const configuredSeconds = Number(process.env.SCADA_ENDURANCE_BROWSER_SOAK_SECONDS)
+  const soakSeconds = Number.isFinite(configuredSeconds) && configuredSeconds > 0 ? configuredSeconds : 20
+  const configuredReconnect = Number(process.env.SCADA_ENDURANCE_RECONNECT_INTERVAL_MS)
+  const reconnectIntervalMs = Number.isFinite(configuredReconnect) && configuredReconnect > 0 ? configuredReconnect : 8_000
+  const soakMs = Math.round(soakSeconds * 1000)
+  test.setTimeout(Math.max(120_000, soakMs + 90_000))
+
+  const pageErrors: string[] = []
+  page.on('pageerror', error => pageErrors.push(String(error?.message ?? error)))
+  const { tagId } = await createSimulatedProbeTag(request)
+  await session(page, request)
+  await page.goto('/realtime')
+  const search = page.locator('input[data-test="realtime-search"], [data-test="realtime-search"] input')
+  await search.fill(TAG_NAME)
+  const row = page.locator('.el-table__body-wrapper .el-table__row').filter({ hasText: TAG_NAME }).first()
+  await expect(row.locator('.value-strong')).toBeVisible({ timeout: 20_000 })
+
+  const valueText = () => row.locator('.value-strong').innerText()
+  const waitForNewValue = async (timeoutMs = 15_000) => {
+    const before = await valueText()
+    await expect.poll(valueText, { timeout: timeoutMs, intervals: [250, 500, 1000] }).not.toBe(before)
+  }
+
+  await waitForNewValue(20_000)
+  const startedAt = Date.now()
+  const heapStart = await page.evaluate(() => {
+    const memory = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory
+    return memory?.usedJSHeapSize ?? null
+  })
+  let refreshCount = 1
+  let reconnectCycles = 0
+  let reconnectFailures = 0
+  let lastReconnectAt = 0
+
+  while (Date.now() - startedAt < soakMs) {
+    const shouldReconnect = lastReconnectAt === 0 || Date.now() - lastReconnectAt >= reconnectIntervalMs
+    if (shouldReconnect) {
+      reconnectCycles++
+      lastReconnectAt = Date.now()
+      await context.setOffline(true)
+      await page.waitForTimeout(800)
+      await context.setOffline(false)
+      await expect.poll(async () => page.evaluate(() => navigator.onLine), { timeout: 10_000 }).toBe(true)
+      try {
+        await waitForNewValue(25_000)
+        refreshCount++
+      } catch {
+        reconnectFailures++
+      }
+    } else {
+      await waitForNewValue(15_000)
+      refreshCount++
+    }
+    // 保持页面始终处于打开状态；持续刷新本身即验证 SignalR 推送与 Vue DOM 更新链路。
+  }
+
+  const heapEnd = await page.evaluate(() => {
+    const memory = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory
+    return memory?.usedJSHeapSize ?? null
+  })
+  const elapsedSeconds = Math.round((Date.now() - startedAt) / 10) / 100
+  const heapGrowthRatio = heapStart && heapEnd && heapStart > 0 ? (heapEnd - heapStart) / heapStart : null
+  const passed = pageErrors.length === 0 && refreshCount >= 2 && reconnectCycles >= 1 && reconnectFailures === 0
+  const report = {
+    TestName: 'browser-hmi-refresh-reconnect-soak',
+    GeneratedAtUtc: new Date().toISOString(),
+    Scale: process.env.SCADA_ENDURANCE_SCALE ?? 'regression',
+    DurationSeconds: elapsedSeconds,
+    ConfiguredDurationSeconds: soakSeconds,
+    ReconnectIntervalMs: reconnectIntervalMs,
+    TagId: tagId,
+    RefreshCount: refreshCount,
+    ReconnectCycles: reconnectCycles,
+    ReconnectFailures: reconnectFailures,
+    UnhandledPageErrors: pageErrors.length,
+    PageErrors: pageErrors.slice(0, 20),
+    HeapStartBytes: heapStart,
+    HeapEndBytes: heapEnd,
+    HeapGrowthRatio: heapGrowthRatio,
+    Passed: passed
+  }
+
+  const reportDirectory = process.env.SCADA_ENDURANCE_REPORT_DIR
+    ? resolve(process.env.SCADA_ENDURANCE_REPORT_DIR)
+    : resolve(process.cwd(), 'test-results', 'endurance-latency')
+  mkdirSync(reportDirectory, { recursive: true })
+  const reportJson = JSON.stringify(report, null, 2)
+  writeFileSync(resolve(reportDirectory, 'browser-hmi-soak.json'), reportJson)
+  const markdown = [
+    '# 真实浏览器 HMI 持续刷新与重连（browser-hmi-soak）',
+    '',
+    `- 生成时间（UTC）：${report.GeneratedAtUtc}`,
+    `- 档位：${report.Scale}；实际持续：${elapsedSeconds} s（配置 ${soakSeconds} s）；重连间隔：${reconnectIntervalMs} ms`,
+    `- HMI 刷新次数：${refreshCount}；浏览器断网重连循环：${reconnectCycles}，失败：${reconnectFailures}`,
+    `- 未处理页面错误：${pageErrors.length}`,
+    `- JS 堆：开始 ${heapStart ?? 'n/a'} 字节，结束 ${heapEnd ?? 'n/a'} 字节，增长 ${heapGrowthRatio === null ? 'n/a' : (heapGrowthRatio * 100).toFixed(2) + '%'}`,
+    `- 结论：${passed ? 'Passed' : 'Failed'}`,
+    ''
+  ].join('\n')
+  writeFileSync(resolve(reportDirectory, 'browser-hmi-soak.md'), markdown)
+  await test.info().attach('browser-hmi-soak.json', { body: reportJson, contentType: 'application/json' })
+
+  expect(pageErrors, `页面出现未处理异常：${pageErrors.slice(0, 3).join(' | ')}`).toHaveLength(0)
+  expect(refreshCount, 'HMI 页面未持续刷新').toBeGreaterThanOrEqual(2)
+  expect(reconnectCycles, '未执行浏览器重连循环').toBeGreaterThanOrEqual(1)
+  expect(reconnectFailures, '浏览器断网恢复后未重新收到实时数据').toBe(0)
+  expect(passed).toBe(true)
 })

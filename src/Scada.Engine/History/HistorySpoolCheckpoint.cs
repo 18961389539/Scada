@@ -142,18 +142,27 @@ public sealed record HistorySpoolCheckpoint(
         // 在临时文件已完整落盘、正式提交（替换目标/备份）之前触发，供中断测试模拟写到一半进程退出。
         beforeCommit?.Invoke();
 
-        try
+        // Windows 上杀毒/备份扫描可能短暂打开刚写出的临时文件，File.Replace 会报共享冲突；
+        // 断点是补传幂等的关键，对短暂的 sharing/lock violation 做有界退避重试，避免把瞬时扫描误判为持久化失败。
+        for (var attempt = 0; ; attempt++)
         {
-            if (File.Exists(path))
-                File.Replace(temp, path, backup, ignoreMetadataErrors: true);
-            else
-                File.Move(temp, path);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            TryDeleteFile(temp);
-            return false;
+            try
+            {
+                if (File.Exists(path))
+                    File.Replace(temp, path, backup, ignoreMetadataErrors: true);
+                else
+                    File.Move(temp, path);
+                return true;
+            }
+            catch (IOException ex) when (attempt < 8 && (ex.HResult == unchecked((int)0x80070020) || ex.HResult == unchecked((int)0x80070021)))
+            {
+                Thread.Sleep(5 * (attempt + 1));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                TryDeleteFile(temp);
+                return false;
+            }
         }
     }
 

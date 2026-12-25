@@ -11,6 +11,8 @@
     <EmbeddedResource Include="Licensing\license-public.pem" LogicalName="Scada.Server.Licensing.license-public.pem" />
     <!-- 内置行业模板目录：由 tools/industry-pack/build.py 全部生成；运行时不依赖 packs 目录即可在新建项目时选择模板。 -->
     <EmbeddedResource Include="..\..\packs\builtin-index.json" LogicalName="Scada.Server.builtin-packs.json" WithCulture="false" />
+    <!-- 构建信息随输出复制，CI 发行阶段可用实际提交号覆盖；内核同时嵌入仓库基线作为回退。 -->
+    <None Include="..\..\build-info.json" Link="build-info.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

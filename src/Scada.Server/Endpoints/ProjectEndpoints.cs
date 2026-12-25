@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Auth;
+using Scada.Server.Middleware;
 using Scada.Server.Projects;
 using static Scada.Server.Startup.ScadaResilience;
 
@@ -143,13 +144,35 @@ public static class ProjectEndpoints
     {
         var view = await ViewAsync(result.Plan, result, http, factory, runtimeFactory, ct);
         if (dryRun) return Results.Ok(view);
-        if (result.Forbidden.Count > 0) { await Audit.DeniedAsync(runtimeFactory, http, action, string.Join("；", result.Forbidden.Take(10)), ct, "Project"); return Results.Json(view, statusCode: 403); }
-        if (result.Errors.Count > 0) { await Audit.FailedAsync(runtimeFactory, http, action, string.Join("；", result.Errors.Take(10)), ct, "Project"); return Results.Json(view, statusCode: 400); }
+        if (result.Forbidden.Count > 0)
+        {
+            await Audit.DeniedAsync(runtimeFactory, http, action, string.Join("；", result.Forbidden.Take(10)), ct, "Project");
+            view["code"] = ApiErrorCodes.Forbidden;
+            view["message"] = "当前账号无权执行该操作";
+            view["status"] = StatusCodes.Status403Forbidden;
+            view["traceId"] = RequestTrace.TraceId ?? RequestTrace.Resolve(http);
+            view["category"] = Scada.Core.Models.ScadaError.NameOf(Scada.Core.Models.ScadaErrorCategory.Business);
+            view["retryable"] = false;
+            view["details"] = new Dictionary<string, object?> { ["action"] = action, ["forbidden"] = result.Forbidden };
+            return Results.Json(view, statusCode: StatusCodes.Status403Forbidden, contentType: ApiProblem.ContentType);
+        }
+        if (result.Errors.Count > 0)
+        {
+            await Audit.FailedAsync(runtimeFactory, http, action, string.Join("；", result.Errors.Take(10)), ct, "Project");
+            view["code"] = ApiErrorCodes.ValidationFailed;
+            view["message"] = "请求参数校验失败";
+            view["status"] = StatusCodes.Status400BadRequest;
+            view["traceId"] = RequestTrace.TraceId ?? RequestTrace.Resolve(http);
+            view["category"] = Scada.Core.Models.ScadaError.NameOf(Scada.Core.Models.ScadaErrorCategory.Business);
+            view["retryable"] = false;
+            view["details"] = new Dictionary<string, object?> { ["action"] = action, ["errors"] = result.Errors };
+            return Results.Json(view, statusCode: StatusCodes.Status400BadRequest, contentType: ApiProblem.ContentType);
+        }
         return Results.Ok(view);
     }
 
     // 只返回调用者有权查看的条目；其余计入 hidden。
-    private static async Task<object> ViewAsync(ProjectPlan plan, ProjectApplyResult? result, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+    private static async Task<Dictionary<string, object?>> ViewAsync(ProjectPlan plan, ProjectApplyResult? result, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
     {
         var access = await http.GetAccessAsync();
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -163,28 +186,32 @@ public static class ProjectEndpoints
         }
         var visible = plan.Entries.Where(Visible).ToList();
         var impact = result is null ? null : await ProjectImpactAnalyzer.AnalyzeAsync(db, runtimeFactory, visible, ct);
-        return new
+        return new Dictionary<string, object?>
         {
-            baseSha = result?.BaseSha, versionId = result?.VersionId,
-            saved = result?.VersionId is not null, previewToken = result?.PreviewToken,
-            publish = result?.Publish is null ? null : new
+            ["baseSha"] = result?.BaseSha,
+            ["versionId"] = result?.VersionId,
+            ["saved"] = result?.VersionId is not null,
+            ["previewToken"] = result?.PreviewToken,
+            ["publish"] = result?.Publish is null ? null : new
             {
                 stage = result.Publish.Stage, error = result.Publish.Error, status = result.Publish.Status,
                 errorCode = result.Publish.ErrorCode, correlationId = result.Publish.CorrelationId
             },
-            status = result?.Publish?.Status,
-            verification = result?.Verification,
-            impact,
-            precheck = result?.Precheck,
-            changeReason = result?.ChangeReason,
-            operatorName = result?.Operator,
-            compatibilityUpgrades = result?.CompatibilityUpgrades ?? [],
-            deletedTagReferences = result?.DeletedTagReferences ?? [],
-            counts = visible.GroupBy(x => x.Action).ToDictionary(g => g.Key, g => g.Count()),
-            changeRows = ProjectDiffRows.Build(visible),
-            entries = visible.Where(x => x.Action != "unchanged").Select(x => new { x.Section, sectionLabel = ProjectFormat.SectionLabels[x.Section], x.Key, x.FinalKey, x.Action, x.Areas, x.Changes }),
-            hidden = plan.Entries.Count - visible.Count,
-            errors = result?.Errors ?? [], forbidden = result?.Forbidden ?? [], warnings = result?.Warnings ?? plan.Warnings
+            ["status"] = result?.Publish?.Status,
+            ["verification"] = result?.Verification,
+            ["impact"] = impact,
+            ["precheck"] = result?.Precheck,
+            ["changeReason"] = result?.ChangeReason,
+            ["operatorName"] = result?.Operator,
+            ["compatibilityUpgrades"] = result?.CompatibilityUpgrades ?? [],
+            ["deletedTagReferences"] = result?.DeletedTagReferences ?? [],
+            ["counts"] = visible.GroupBy(x => x.Action).ToDictionary(g => g.Key, g => g.Count()),
+            ["changeRows"] = ProjectDiffRows.Build(visible),
+            ["entries"] = visible.Where(x => x.Action != "unchanged").Select(x => new { x.Section, sectionLabel = ProjectFormat.SectionLabels[x.Section], x.Key, x.FinalKey, x.Action, x.Areas, x.Changes }),
+            ["hidden"] = plan.Entries.Count - visible.Count,
+            ["errors"] = result?.Errors ?? [],
+            ["forbidden"] = result?.Forbidden ?? [],
+            ["warnings"] = result?.Warnings ?? plan.Warnings
         };
     }
 }

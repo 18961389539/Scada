@@ -2,6 +2,7 @@ using System.Globalization;
 using Scada.Core.Entities;
 using Scada.Server.Endpoints;
 using Scada.Server.Localization;
+using Scada.Server.Quality.Dtos;
 
 namespace Scada.Server.Reports;
 

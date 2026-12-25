@@ -191,6 +191,38 @@ public sealed class EnduranceBaselineTests
         }
     }
 
+    [Fact]
+    public void MonitorFlagsSustainedMonotonicGrowthButIgnoresBoundedJitter()
+    {
+        var rising = Enumerable.Range(0, 48).Select(i => new EnduranceSample(
+            i * 30_000L,
+            100L * 1024 * 1024 + i * 1024L * 1024,
+            10L * 1024 * 1024,
+            10 + i / 4,
+            500 + i * 4,
+            i, i / 5, i / 20)).ToList();
+        Assert.True(EnduranceMonitor.AnalyzeResourceTrend(rising, 48 * 30_000,
+            x => x.WorkingSetBytes, 1024 * 1024, 0.02).SustainedMonotonicGrowth);
+        Assert.True(EnduranceMonitor.AnalyzeResourceTrend(rising, 48 * 30_000,
+            x => x.ThreadCount, 2, 0.10).SustainedMonotonicGrowth);
+        Assert.True(EnduranceMonitor.AnalyzeResourceTrend(rising, 48 * 30_000,
+            x => x.HandleCount, 20, 0.10).SustainedMonotonicGrowth);
+
+        var jitter = Enumerable.Range(0, 48).Select(i => new EnduranceSample(
+            i * 30_000L,
+            100L * 1024 * 1024 + (i % 2 == 0 ? 0 : 3L * 1024 * 1024),
+            10L * 1024 * 1024,
+            20 + (i % 3 == 0 ? 1 : 0),
+            500 + (i % 4) * 10,
+            i, i / 5, i / 20)).ToList();
+        Assert.False(EnduranceMonitor.AnalyzeResourceTrend(jitter, 48 * 30_000,
+            x => x.WorkingSetBytes, 1024 * 1024, 0.02).SustainedMonotonicGrowth);
+        Assert.False(EnduranceMonitor.AnalyzeResourceTrend(jitter, 48 * 30_000,
+            x => x.ThreadCount, 2, 0.10).SustainedMonotonicGrowth);
+        Assert.False(EnduranceMonitor.AnalyzeResourceTrend(jitter, 48 * 30_000,
+            x => x.HandleCount, 20, 0.10).SustainedMonotonicGrowth);
+    }
+
     private static EnduranceReportStore CreateStore(string reportDirectory) =>
         new(new EnduranceReportContext
         {

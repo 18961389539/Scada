@@ -415,7 +415,7 @@ public static partial class ScreenValidator
                     else if (!templateDocument && tags is not null)
                     {
                         if (!tags.TryGetValue(command.TagId!.Value, out var panelTag))
-                            Add(id, "设备面板命令绑定的测点不存在或已删除", ScreenIssueCategories.MissingBinding);
+                            Add(id, "设备面板命令绑定的测点不存在或已删除" + MissingTagSuffix(command.TagId.Value), ScreenIssueCategories.MissingBinding);
                         else if (!panelTag.Writable)
                             Add(id, "设备面板命令必须绑定可写测点或模板占位符", ScreenIssueCategories.NonWritable);
                     }
@@ -427,7 +427,10 @@ public static partial class ScreenValidator
             if (node.Tags is { } chartTags)
             {
                 if (chartTags.Count > 12) Add(id, "图表绑定的测点过多");
-                if (chartTags.Any(t => t <= 0 || tags is not null && !tags.ContainsKey(t))) Add(id, "图表绑定的测点不存在", ScreenIssueCategories.MissingBinding);
+                var missingChartTag = chartTags.Cast<int?>()
+                    .FirstOrDefault(t => t is not int value || value <= 0 || tags is not null && !tags.ContainsKey(value));
+                if (missingChartTag is int chartTag)
+                    Add(id, "图表绑定的测点不存在" + MissingTagSuffix(chartTag), ScreenIssueCategories.MissingBinding);
             }
             if (templateDocument)
             {
@@ -449,7 +452,8 @@ public static partial class ScreenValidator
             {
                 if (anim.Type is not ("rotate" or "level" or "flow")) Add(id, "动画类型不支持");
                 if (anim.Source is not ("value" or "state")) Add(id, "动画触发方式不支持");
-                if (anim.TagId is int animTag && (animTag <= 0 || tags is not null && !tags.ContainsKey(animTag))) Add(id, "动画绑定的测点不存在", ScreenIssueCategories.MissingBinding);
+                if (anim.TagId is int animTag && (animTag <= 0 || tags is not null && !tags.ContainsKey(animTag)))
+                    Add(id, "动画绑定的测点不存在" + MissingTagSuffix(animTag), ScreenIssueCategories.MissingBinding);
                 if (!double.IsFinite(anim.From) || !double.IsFinite(anim.To) || anim.From >= anim.To
                     || !double.IsFinite(anim.OutFrom) || !double.IsFinite(anim.OutTo) || anim.OutFrom >= anim.OutTo)
                     Add(id, "动画映射区间无效");
@@ -526,7 +530,9 @@ public static partial class ScreenValidator
                 else if (node.TemplateKey is null || !KeyPattern().IsMatch(node.TemplateKey)) Add(id, "模板键无效");
                 if (node.Bindings is { Count: > 100 } || node.Bindings?.Any(b => b is null || !KeyPattern().IsMatch(b.Key ?? "")) == true
                     || node.Bindings is { } bindings && bindings.Select(b => b?.Key).Distinct().Count() != bindings.Count) Add(id, "模板绑定无效或占位符重复");
-                foreach (var b in node.Bindings ?? []) if (b?.TagId is int bt && (bt <= 0 || tags is not null && !tags.ContainsKey(bt))) Add(id, $"占位符 {b.Key} 绑定的测点不存在", ScreenIssueCategories.MissingBinding);
+                foreach (var b in node.Bindings ?? [])
+                    if (b?.TagId is int bt && (bt <= 0 || tags is not null && !tags.ContainsKey(bt)))
+                        Add(id, $"占位符 {b.Key} 绑定的测点不存在{MissingTagSuffix(bt)}", ScreenIssueCategories.MissingBinding);
                 if (node.Params is { } prms && (prms.Count > 32 || prms.Any(x => !KeyPattern().IsMatch(x.Key) || x.Value is null || x.Value.Length > 200))) Add(id, "模板文字参数无效");
             }
             if (node.AnchorX is double anchorX && anchorX is not (0 or 0.5 or 1)) Add(id, "横向锚点必须为 0、0.5 或 1");
@@ -536,8 +542,10 @@ public static partial class ScreenValidator
             if (!templateDocument && (node.Bind is not null || node.AlarmBind is not null || node.Action?.Bind is not null)) Add(id, "占位符只能用于图库模板");
             if (templateDocument && (node.TagId is not null || node.AlarmTagId is not null || node.Action?.TagId is not null)) Add(id, "模板内请使用占位符而不是具体测点");
             foreach (var bind in new[] { node.Bind, node.AlarmBind, node.Action?.Bind }) if (bind is not null && !KeyPattern().IsMatch(bind)) Add(id, $"占位符 {bind} 无效");
-            if (node.AlarmTagId is int alarmTagId && (alarmTagId <= 0 || tags is not null && !tags.ContainsKey(alarmTagId))) Add(id, "报警状态测点不存在", ScreenIssueCategories.MissingBinding);
-            if (node.TagId is int tagId && (tagId <= 0 || tags is not null && !tags.ContainsKey(tagId))) Add(id, "绑定的测点不存在", ScreenIssueCategories.MissingBinding);
+            if (node.AlarmTagId is int alarmTagId && (alarmTagId <= 0 || tags is not null && !tags.ContainsKey(alarmTagId)))
+                Add(id, "报警状态测点不存在" + MissingTagSuffix(alarmTagId), ScreenIssueCategories.MissingBinding);
+            if (node.TagId is int tagId && (tagId <= 0 || tags is not null && !tags.ContainsKey(tagId)))
+                Add(id, "绑定的测点不存在" + MissingTagSuffix(tagId), ScreenIssueCategories.MissingBinding);
             var action = node.Action;
             if (action is null) { Add(id, "动作不能为空"); continue; }
             if (action.Type is not ("none" or "navigate" or "popup" or "command" or "sequence" or "recipe" or "script")) Add(id, "动作类型不支持");
@@ -560,7 +568,7 @@ public static partial class ScreenValidator
                 else if (tags is not null)
                 {
                     if (!tags.TryGetValue(action.TagId.Value, out var tag))
-                        Add(id, "动作绑定的测点不存在或已删除", ScreenIssueCategories.MissingBinding);
+                        Add(id, "动作绑定的测点不存在或已删除" + MissingTagSuffix(action.TagId.Value), ScreenIssueCategories.MissingBinding);
                     else if (!tag.Writable)
                         Add(id, "动作必须绑定可写测点", ScreenIssueCategories.NonWritable);
                 }
@@ -574,6 +582,8 @@ public static partial class ScreenValidator
     }
 
     private static bool Finite(double value, double min, double max) => double.IsFinite(value) && value >= min && value <= max;
+    private static string MissingTagSuffix(int tagId) =>
+        tagId > 0 ? $"（测点 #{tagId}）" : "（测点编号无效）";
     // 草稿编号保留 "--" 给模板展开后的组合编号，并禁止首尾连字符，保证实例与内部编号的拼接可唯一拆分。
     private static bool ValidNodeId(string id, bool expanded)
     {

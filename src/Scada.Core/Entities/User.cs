@@ -19,4 +19,10 @@ public class User
     // 迁移前的历史账号默认 false，他们已经在用现有口令，不应该被强制跳转打断。
     public bool MustChangePassword { get; set; }
     public long? PasswordChangedTs { get; set; }
+
+    // 多因素认证（TOTP）：开启必须完成过一次动态码登记，密钥用数据保护加密后保存。
+    public bool MfaEnabled { get; set; }
+    [Sensitive]
+    public string? MfaSecretProtected { get; set; }
+    public long? MfaEnrolledTs { get; set; }
 }

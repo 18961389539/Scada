@@ -7,6 +7,7 @@ using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
+using Scada.Engine.Control;
 
 namespace Scada.Server.Services;
 
@@ -15,7 +16,10 @@ namespace Scada.Server.Services;
 /// 未下发可以再次执行；已经送出或结果未知的编号不会再写。旧记录没有载荷类型时按数值解释。
 /// 启动或超时后把滞留的 Running 标为 Unknown，同一命令号只回放该结果。
 /// </summary>
-public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> contexts)
+public sealed class LocalCommandLedger(
+    IDbContextFactory<RuntimeDbContext> contexts,
+    ControlExecutionGuard? guard = null,
+    ControlCommandStore? commands = null)
 {
     public const long StaleRunningMs = 300_000;
     public const string UnknownMessage = "服务在命令执行期间重启或超时，执行结果未知；不会自动重发，请核对现场状态后再用新命令号下发";
@@ -34,11 +38,50 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
         var correlationId = CorrelationContext.Normalize(CorrelationContext.Current ?? context.RequestId?.ToString()) ?? CorrelationContext.NewId();
         using var correlationScope = CorrelationContext.With(correlationId);
         var claim = await TryClaimAsync(id, deviceId, tag.Id, payloadType, value, text, context, correlationId, ct);
-        if (claim.Result is { } existing) return existing with { CommandId = id };
+        if (claim.Result is { } existing) return existing with { CommandId = existing.CommandId ?? id };
         CommandExecutionResult result;
         try
         {
-            var identified = context with { RequestId = id };
+            var guardRequest = BuildGuardRequest(id, deviceId, tag.Id, payloadType, value, text, context);
+            ControlGuardDecision? decision = null;
+            if (guard is not null && !context.Priority)
+            {
+                try
+                {
+                    decision = await guard.ValidateForExecutionAsync(guardRequest, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    decision = ControlGuardDecision.Deny(ControlResultCodes.ValidationUnavailable,
+                        "执行前校验服务不可用，命令未下发：" + ex.Message);
+                }
+                if (!decision.Allowed)
+                {
+                    result = new(false, decision.Message ?? "执行前校验未通过",
+                        Outcome: GatewayCommandOutcome.NotSent, CommandId: id,
+                        ErrorCode: decision.ResultCode ?? ControlResultCodes.ValidationUnavailable,
+                        CorrelationId: correlationId);
+                    await CompleteAsync(id, claim.Attempt, result, CancellationToken.None);
+                    return result;
+                }
+            }
+            var expected = string.IsNullOrWhiteSpace(context.ExpectedDeviceState)
+                ? decision?.DeviceStateDescriptor
+                : context.ExpectedDeviceState;
+            var snapshot = context.InterlockSnapshot ?? decision?.InterlockSnapshot;
+            var finalRequest = guardRequest with { ExpectedDeviceState = expected, InterlockSnapshot = snapshot };
+            Func<CancellationToken, ValueTask<ControlGuardDecision>>? final =
+                guard is not null && !context.Priority
+                    ? token => new ValueTask<ControlGuardDecision>(guard.ValidateForExecutionAsync(finalRequest, token))
+                    : context.FinalValidation;
+            var identified = context with
+            {
+                RequestId = id,
+                ExpireAt = context.ExpireAt ?? (guardRequest.ExpireAt > 0 ? guardRequest.ExpireAt : null),
+                ExpectedDeviceState = expected,
+                InterlockSnapshot = snapshot,
+                FinalValidation = final
+            };
             result = payloadType == CommandPayloadTypes.Text
                 ? Normalize(await local.WriteTextIdentifiedAsync(deviceId, tag, text!, identified, ct), id)
                 : Normalize(await local.WriteIdentifiedAsync(deviceId, tag, value, identified, ct), id);
@@ -56,6 +99,23 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
         return result;
     }
 
+    private static ControlExecutionRequest BuildGuardRequest(Guid id, int deviceId, int tagId, string payloadType,
+        double value, string? text, CollectorCommandContext context) => new(
+        id,
+        string.IsNullOrWhiteSpace(context.IdempotencyKey) ? id.ToString("D") : context.IdempotencyKey,
+        context.UserId,
+        context.UserName,
+        deviceId,
+        tagId,
+        value,
+        CommandPayloadTypes.Normalize(payloadType) == CommandPayloadTypes.Text ? text : null,
+        ScadaTime.NowMs(),
+        context.ExpireAt ?? 0,
+        context.ExpectedDeviceState,
+        context.InterlockSnapshot,
+        context.Service,
+        SkipBusyCheck: context.Priority);
+
     /// <summary>
     /// 把滞留的 Running 且尚无结果的命令标为 Unknown。maxAge 为 0 时收口全部滞留（启动）；否则只收口超过该时长的记录。
     /// </summary>
@@ -67,7 +127,6 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
         var rows = await db.LocalControlCommands
             .Where(x => (x.State == "Running" || x.State == "Pending") && (x.ResultJson == null || x.ResultJson == "") && x.CreatedTs <= cutoff)
             .ToListAsync(ct);
-        if (rows.Count == 0) return 0;
         var json = JsonSerializer.Serialize(new GatewayCommandResult(GatewayCommandOutcome.Unknown, UnknownMessage, null), Json);
         var updated = 0;
         foreach (var row in rows)
@@ -80,9 +139,12 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
                     .SetProperty(x => x.ResultJson, json)
                     .SetProperty(x => x.State, ControlCommandStateMachine.ToStateString(decision.To))
                     .SetProperty(x => x.ErrorCode, "control.command.reconcile_unknown")
+                    .SetProperty(x => x.ResultCode, "control.command.reconcile_unknown")
                     .SetProperty(x => x.CompletedTs, now), ct);
             updated += count;
         }
+        if (commands is not null)
+            await commands.ReconcileStaleAsync(maxAge, ct);
         return updated;
     }
 
@@ -90,15 +152,28 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
         CollectorCommandContext context, string correlationId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
+        if (!string.IsNullOrWhiteSpace(context.IdempotencyKey))
+        {
+            var key = context.IdempotencyKey.Trim();
+            var byKey = await db.LocalControlCommands.AsNoTracking().FirstOrDefaultAsync(x =>
+                x.IdempotencyKey == key && x.UserId == context.UserId
+                && (context.UserId != null || x.UserName == context.UserName), ct);
+            if (byKey is not null && byKey.Id != id)
+                return (ClassifyByKey(byKey, deviceId, tagId, payloadType, value, text, context, correlationId), 0);
+        }
         var row = await db.LocalControlCommands.FindAsync([id], ct);
         if (row is null)
         {
             row = new LocalControlCommand
             {
                 Id = id, DeviceId = deviceId, TagId = tagId, Value = value,
+                IdempotencyKey = string.IsNullOrWhiteSpace(context.IdempotencyKey) ? null : context.IdempotencyKey.Trim(),
                 PayloadType = payloadType, Text = payloadType == CommandPayloadTypes.Text ? text : null,
                 ContentHash = CommandPayloadIdentity.Hash(payloadType, value, text),
                 UserId = context.UserId, UserName = context.UserName ?? "",
+                ExpectedDeviceState = context.ExpectedDeviceState,
+                InterlockSnapshot = context.InterlockSnapshot,
+                ExpireAt = context.ExpireAt,
                 State = ControlCommandStateMachine.ToStateString(LocalControlState.Running),
                 Attempt = 1, CreatedTs = ScadaTime.NowMs(), CorrelationId = correlationId
             };
@@ -111,7 +186,17 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
             catch (DbUpdateException)
             {
                 db.ChangeTracker.Clear();
-                row = await db.LocalControlCommands.FindAsync([id], ct) ?? throw new InvalidOperationException("命令记录在冲突后消失");
+                row = await db.LocalControlCommands.FindAsync([id], ct);
+                if (row is null && !string.IsNullOrWhiteSpace(context.IdempotencyKey))
+                {
+                    var key = context.IdempotencyKey.Trim();
+                    var byKey = await db.LocalControlCommands.AsNoTracking().FirstOrDefaultAsync(x =>
+                        x.IdempotencyKey == key && x.UserId == context.UserId
+                        && (context.UserId != null || x.UserName == context.UserName), ct);
+                    if (byKey is not null)
+                        return (ClassifyByKey(byKey, deviceId, tagId, payloadType, value, text, context, correlationId), 0);
+                }
+                if (row is null) throw new InvalidOperationException("命令记录在冲突后消失");
             }
         }
         if (!SameSubmission(row, deviceId, tagId, payloadType, value, text, context))
@@ -200,6 +285,23 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
             : row.Value == value;
     }
 
+    private static CommandExecutionResult ClassifyByKey(LocalControlCommand existing, int deviceId, int tagId,
+        string payloadType, double value, string? text, CollectorCommandContext context, string correlationId)
+    {
+        if (!SameSubmission(existing, deviceId, tagId, payloadType, value, text, context))
+            return new(false, "相同幂等键的账户、测点、设备或内容不一致，未再次下发", Outcome: GatewayCommandOutcome.NotSent,
+                CommandId: existing.Id, ErrorCode: ControlResultCodes.PayloadConflict, CorrelationId: correlationId);
+        var stored = Stored(existing);
+        if (stored is { } completed && existing.State == "Completed")
+            return ToResult(completed, existing.Id, existing.ErrorCode ?? existing.ResultCode, existing.CorrelationId ?? correlationId);
+        if (existing.State is "Running" or "Pending")
+            return new(false, "相同幂等键的命令正在执行，未重复下发", Outcome: GatewayCommandOutcome.Unknown,
+                CommandId: existing.Id, ErrorCode: ControlResultCodes.CommandInProgress, CorrelationId: existing.CorrelationId ?? correlationId);
+        return new(false, UnknownMessage, Outcome: GatewayCommandOutcome.Unknown, CommandId: existing.Id,
+            ErrorCode: existing.ErrorCode ?? ControlResultCodes.CommandResultUnknown,
+            CorrelationId: existing.CorrelationId ?? correlationId);
+    }
+
     private static bool IsStale(LocalControlCommand row, long now) =>
         row.CreatedTs <= now - StaleRunningMs;
 
@@ -215,6 +317,7 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
                 .SetProperty(x => x.ResultJson, json)
                 .SetProperty(x => x.State, ControlCommandStateMachine.ToStateString(decision.To))
                 .SetProperty(x => x.ErrorCode, errorCode)
+                    .SetProperty(x => x.ResultCode, errorCode)
                 .SetProperty(x => x.CompletedTs, now), ct);
         db.ChangeTracker.Clear();
         if (updated == 1) row.State = ControlCommandStateMachine.ToStateString(decision.To);
@@ -238,14 +341,17 @@ public sealed class LocalCommandLedger(IDbContextFactory<RuntimeDbContext> conte
             GatewayCommandOutcome.Failed => "control.command.failed",
             _ => null
         };
+        var now = ScadaTime.NowMs();
         await db.LocalControlCommands
             .Where(x => x.Id == id && x.Attempt == attempt && x.State == row.State && (x.ResultJson == null || x.ResultJson == ""))
             .ExecuteUpdateAsync(set => set
                 .SetProperty(x => x.ResultJson, json)
                 .SetProperty(x => x.State, ControlCommandStateMachine.ToStateString(decision.To))
                 .SetProperty(x => x.ErrorCode, errorCode)
+                .SetProperty(x => x.ResultCode, errorCode)
                 .SetProperty(x => x.CorrelationId, x => x.CorrelationId ?? result.CorrelationId)
-                .SetProperty(x => x.CompletedTs, ScadaTime.NowMs()), ct);
+                .SetProperty(x => x.ExecutedAt, x => outcome == GatewayCommandOutcome.NotSent ? x.ExecutedAt : (x.ExecutedAt ?? now))
+                .SetProperty(x => x.CompletedTs, now), ct);
     }
 
     private static GatewayCommandResult? Stored(LocalControlCommand row) =>

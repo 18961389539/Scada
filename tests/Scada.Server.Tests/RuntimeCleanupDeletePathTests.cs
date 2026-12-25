@@ -11,7 +11,7 @@ public sealed class RuntimeCleanupDeletePathTests
             Path.Combine("src", "Scada.Server", "Services", "DeviceCommandService.cs"),
             Path.Combine("src", "Scada.Server", "Services", "TagCommandService.cs"),
             Path.Combine("src", "Scada.Server", "Endpoints", "AlarmRuleEndpoints.cs"),
-            Path.Combine("src", "Scada.Server", "Endpoints", "OeeEndpoints.cs"),
+            Path.Combine("src", "Scada.Server", "Oee", "Commands", "OeeConfigurationCommands.cs"),
             Path.Combine("src", "Scada.Server", "Endpoints", "SpcEndpoints.cs"),
             Path.Combine("src", "Scada.Engine", "Calculations", "CalcJobConfiguration.cs"),
             Path.Combine("src", "Scada.Engine", "Calculations", "CalculatedTagConfiguration.cs"),

@@ -1,7 +1,7 @@
 # B0 阶段实施与验收记录（2026-12-25）
 
 > 对应 `docs/quality/landing-plan-2026-12-25.md` 第 1 阶段（P0-1 迁移基线、文档一致性与版本兼容）。
-> 基线：`main@631332e`。本记录只写已实际执行并取得三层证据（代码审查 + 独立 probe 回放 + 回归）的结果；未达成项明确保留。
+> 历史验收时点基线：`main@631332e`。本记录只写已实际执行并取得三层证据（代码审查 + 独立 probe 回放 + 回归）的结果；未达成项明确保留。
 > 后续变更：B1 新增运行库迁移 `20261225005529_AddPersistentAuthSessions`，清单/文档/兼容矩阵已同步为 31/30/1（共 62 条），本记录的 31/29/1 为 B0 验收时点结果。
 
 ## 1. 任务状态总览
@@ -25,7 +25,7 @@
 | `.github/workflows/ci.yml:15-44` | `quality-docs` 新增 `manifest.py --check` 阻断步骤（非 `continue-on-error`） |
 | `.github/workflows/release.yml:53-70` | 发布门禁新增 `manifest.py --check`、可配置 `--require-formal`；**修复既有缺陷**：`UpgradeSafetyTests` / `PreMigrationBackupTests` 属于 `Scada.Data.Tests`，原先挂在 `Scada.Engine.Tests` 过滤命令下从未执行，现拆为独立 `dotnet test` 命令 |
 | `docs/quality/migration-baseline.md:5-16,53-65` | 当前条数表、单一事实源、正式检查点登记与发布候选门禁规则 |
-| `docs/quality/baseline-2026-12.md:4-5,51`、`docs/roadmap.md:4`、`docs/architecture.md:3` | 历史 SDK `10.0.401` / 提交 `a1d8c3c` 标注为历史基线，当前基线指向 `631332e` 与 `landing-plan-2026-12-25.md` |
+| `docs/quality/baseline-2026-12.md:4-5,51`、`docs/roadmap.md:4`、`docs/architecture.md:3` | 历史 SDK `10.0.401` / 提交 `a1d8c3c` 标注为历史基线；B0 验收时点基线指向 `631332e`，当前统一基线以 `build-info.json`（`d8379bd`）为准 |
 
 ## 3. 独立 probe 回放证据
 

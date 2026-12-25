@@ -638,6 +638,8 @@ public sealed class MomentaryPersistenceTests
             await using (var db = configFactory.CreateDbContext())
             {
                 await db.Database.MigrateAsync();
+                db.Users.Add(new User { Id = 1, UserName = "op", Role = UserRole.Operator, Enabled = true });
+                await db.SaveChangesAsync();
                 db.Devices.Add(device);
                 await db.SaveChangesAsync();
                 tag.DeviceId = device.Id;

@@ -42,6 +42,7 @@ const router = createRouter({
         { path: 'config/screens/:id', component: () => import('../views/ScreenDesignerView.vue'), meta: { title: tr('index.screenDesigner'), policy: 'any-configure' } },
         { path: 'license', name: 'license', component: () => import('../views/LicenseView.vue'), meta: { title: tr('license.title') } },
         { path: 'overview', name: 'overview', component: () => import('../views/OverviewView.vue'), meta: { title: tr('index.overview') } },
+        { path: 'about', name: 'about', component: () => import('../views/AboutView.vue'), meta: { title: tr('navMenu.about'), policy: 'any-view' } },
         { path: 'health', name: 'system-health', component: () => import('../views/SystemHealthOverview.vue'), meta: { title: tr('healthCenter.title'), policy: 'any-view' } },
         { path: 'acceptance', name: 'project-acceptance', component: () => import('../views/ProjectAcceptanceView.vue'), meta: { title: tr('projectAcceptance.title'), policy: 'any-view' } },
         { path: 'acceptance/scenarios', name: 'project-scenarios', component: () => import('../views/ProjectScenariosView.vue'), meta: { title: tr('projectScenarios.title'), policy: 'any-view' } },

@@ -1,0 +1,29 @@
+{
+  "capturedAtUtc": "2026-12-25T18:29:24.5561169Z",
+  "commit": "d8379bda01976413cd304712d75f42ec63b432b6",
+  "branch": "main",
+  "hostName": "白日依山尽",
+  "machine": {
+    "Manufacturer": "Acer",
+    "Model": "DK-ZHAN 650",
+    "NumberOfLogicalProcessors": 16,
+    "TotalPhysicalMemory": 17014874112
+  },
+  "os": {
+    "Caption": "Microsoft Windows 11 家庭版 中文版",
+    "Version": "10.0.26300",
+    "BuildNumber": "26300",
+    "LastBootUpTime": "2026-12-24T07:55:32.5+08:00"
+  },
+  "dotnetSdk": "10.0.302",
+  "node": "v25.2.0",
+  "powershell": "PowerShell 7.7.0",
+  "freezeStatus": "awaiting-dedicated-machine",
+  "formalRunsExecuted": [],
+  "regressionResult": "Scada.Endurance.Tests 41/41 passed; 16/16 scenario reports passed (development mode only)",
+  "browserResult": "browser latency 1/1 passed; HMI refresh/reconnect soak 1/1 passed (20s probe only)",
+  "note": "P0-21 三档正式 8h/72h/168h 未执行；本目录归档 regression/浏览器/门禁探针证据，不得作为正式验收通过结论。",
+  "solutionBuild": "dotnet build Scada.sln -c Release --no-restore: 0 errors, 10 warnings",
+  "controlTargetedTests": "Scada.Engine.Tests Control/Momentary filter: 71/71 passed",
+  "baselineFreezeSha256": "6de57b47c6632e2a69edc23751f06939b4b60749835c22da3f332f7984c138d6"
+}

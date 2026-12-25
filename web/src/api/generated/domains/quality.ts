@@ -14,6 +14,7 @@ export interface QualityPaths {
             parameters: {
                 query?: {
                     enabled?: boolean;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -345,6 +346,7 @@ export interface QualityPaths {
                     dispositionOpen?: boolean;
                     dispositionOverdue?: boolean;
                     allTime?: boolean;
+                    background?: boolean;
                 };
                 header?: never;
                 path?: never;

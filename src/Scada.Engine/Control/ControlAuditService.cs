@@ -456,6 +456,7 @@ public sealed class ControlAuditService
         }
         details["eventPhase"] = ControlAuditPhases.Result;
         details["outcome"] = nameof(GatewayCommandOutcome.Unknown);
+        details["resultCode"] = "control.command.reconcile_unknown";
         details["recoveredUnknown"] = true;
         details["recoveryRunId"] = recoveryRunId;
         return details.ToJsonString(AuditJson);

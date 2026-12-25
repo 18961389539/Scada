@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  EditHistory, arrangeNodes, clampNode, cleanNode, createNode, cullNodes, emptyDocument, readableDocument, translateNodes,
+  EditHistory, arrangeNodes, clampNode, cleanNode, createNode, cullNodes, emptyDocument, migrateScreenDocument, readableDocument, translateNodes,
   type ScreenDocument, type ScreenNode
 } from './model'
 
@@ -35,6 +35,30 @@ describe('readableDocument', () => {
     const document = readableDocument({ nodes: [], width: 800, background: '#000000' })
 
     expect(document).toMatchObject({ schemaVersion: 1, width: 800, height: 720, background: '#000000', nodes: [] })
+  })
+
+  it('migrates legacy v0 documents and fills node/action defaults', () => {
+    const migration = migrateScreenDocument({
+      width: 800,
+      nodes: [{ id: 'legacy', type: 'button', x: 10, y: 20, width: 100, height: 40, text: '启动' }]
+    })
+
+    expect(migration).not.toBeNull()
+    expect(migration!.fromVersion).toBe(0)
+    expect(migration!.toVersion).toBe(1)
+    expect(migration!.steps).toHaveLength(2)
+    expect(migration!.document.nodes[0]).toMatchObject({
+      id: 'legacy', type: 'button', x: 10, y: 20, color: '#7394b8', activeColor: '#34d399',
+      decimals: 1, min: 0, max: 100, action: { type: 'none', screenId: null, tagId: null }
+    })
+    expect(readableDocument(migration!.document)).toEqual(migration!.document)
+  })
+
+  it('does not silently downgrade a newer unsupported schema version', () => {
+    const migration = migrateScreenDocument({ schemaVersion: 7, nodes: [] })
+    expect(migration?.fromVersion).toBe(7)
+    expect(migration?.document.schemaVersion).toBe(7)
+    expect(migration?.steps).toEqual([])
   })
 })
 

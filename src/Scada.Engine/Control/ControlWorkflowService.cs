@@ -450,7 +450,9 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                     expression: step.ConfirmExpression ?? step.Expression, timeoutMs: step.TimeoutMs)];
                 r.NeedsFieldCheck = false; r.ContinueAuthority = null; r.FieldCheckBy = null; r.FieldCheckTs = null; r.FieldCheckResolution = null; r.FieldCheckNote = null;
             }
-            await SaveAsync(ctx, null, null);
+            // 写步骤在真正拿到命令结果后再首次落盘 running 状态：长反馈等待期间时间线已经能看到
+            // “已发命令/回读”，也避免界面看到一个尚未完成下发的 running 步骤后抢先改变挂牌/切备。
+            if (step.Type != "write") await SaveAsync(ctx, null, null);
             if (step.Type == "end") { Finish(ctx, r, "done", "结束"); Remember(ctx, r); return new(PathOutcome.Ended); }
             var outcome = await ExecuteStepAsync(ctx, i, step, branch);
             lock (ctx.Results)
@@ -626,6 +628,7 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                     Confirmed: true, PreApproved: ctx.ApprovedBy is not null, ApprovedBy: ctx.ApprovedBy), CancellationToken.None);
                 lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "command", result.Message, tagId: step.TagId, value: step.Value,
                     commandId: result.CommandId, outcome: result.Outcome?.ToString(), actor: ctx.Actor.UserName));
+                await SaveAsync(ctx, null, null);
                 if (!result.Success)
                 {
                     var uncertain = result.Outcome == GatewayCommandOutcome.Unknown || ctx.Interruption is not null;
@@ -635,6 +638,7 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                 }
                 lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "readback", $"回读 {result.ReadBack:0.###}{(result.ReadBackText is null ? "" : $" / {result.ReadBackText}")}",
                     tagId: step.TagId, value: step.Value, readBack: result.ReadBack, readBackText: result.ReadBackText, commandId: result.CommandId));
+                await SaveAsync(ctx, null, null);
                 if (step.DelayMs > 0) await Task.Delay(Math.Min(step.DelayMs, 600_000), wait);
                 if (!string.IsNullOrWhiteSpace(step.ConfirmExpression))
                 {

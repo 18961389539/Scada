@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 发布包离线校验：目录或 ZIP 均可，逐项核验发布者签名、版本/构建提交号、依赖清单、SBOM、
-// 逐文件 SHA-256、SHA256SUMS.txt 与归档摘要。任何一项失败即返回非零，供安装器与发布门禁复用。
+// 发布包离线校验：目录或 ZIP 均可，逐项核验发布者签名、版本/构建提交号、统一构建信息、
+// 发布说明、迁移报告、CycloneDX/SPDX SBOM、依赖清单、逐文件 SHA-256、两面校验清单与归档摘要。
 import { constants, createPublicKey, createHash, verify } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
@@ -18,7 +18,7 @@ if (!targetArg) {
 const target = resolve(targetArg)
 const publicKeyPath = option('public-key')
 const requireSignature = args.includes('--require-signature') || !!publicKeyPath
-const metadata = new Set(['release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt'])
+const metadata = new Set(['release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt', 'checksums.txt'])
 const sha256 = data => createHash('sha256').update(data).digest('hex')
 const checks = []
 const check = (id, name, ok, detail = '') => checks.push({ id, name, ok: !!ok, detail: String(detail) })
@@ -59,8 +59,13 @@ if (entries) {
   check('R02', '无非法路径与重复条目', badPaths.length === 0 && entries.length === new Set(entries.map(item => item.name)).size,
     badPaths.length ? `非法路径：${badPaths.slice(0, 5).join('、')}` : '全部条目路径安全')
   for (const entry of entries) if (!map.has(entry.name)) map.set(entry.name, entry.data)
-  const missing = [...metadata, 'dependencies.json', 'sbom.cdx.json'].filter(name => !map.has(name))
-  check('R03', '清单、签名、SHA256SUMS、依赖清单与 SBOM 齐全', missing.length === 0, missing.length ? `缺少：${missing.join('、')}` : '6 项元数据齐全')
+  const requiredMetadata = [
+    'release-manifest.json', 'SHA256SUMS.txt', 'checksums.txt', 'dependencies.json',
+    'sbom.cdx.json', 'sbom.spdx.json', 'build-info.json', 'release-notes.md', 'migration-report.json'
+  ]
+  const missing = requiredMetadata.filter(name => !map.has(name))
+  check('R03', '统一构建信息、发布说明、校验和、依赖清单与双格式 SBOM 齐全', missing.length === 0,
+    missing.length ? `缺少：${missing.join('、')}` : `${requiredMetadata.length} 项元数据齐全`)
   try { manifest = JSON.parse(map.get('release-manifest.json').toString('utf8')) }
   catch (error) { check('R04', 'release-manifest.json 可解析', false, error.message) }
 }
@@ -75,13 +80,51 @@ if (manifest) {
   if (manifest.algorithm !== 'SHA256') issues.push(`algorithm=${manifest.algorithm}`)
   if (manifest.dependenciesFile !== 'dependencies.json' || !Array.isArray(manifest.dependencies)) issues.push('dependencies 缺失')
   if (!manifest.sbom || manifest.sbom.file !== 'sbom.cdx.json' || manifest.sbom.sha256 !== sha256(map.get('sbom.cdx.json') ?? Buffer.alloc(0))) issues.push('sbom 引用或摘要不一致')
+  if (manifest.sbomSpdx && (manifest.sbomSpdx.file !== 'sbom.spdx.json' || manifest.sbomSpdx.sha256 !== sha256(map.get('sbom.spdx.json') ?? Buffer.alloc(0)))) issues.push('SPDX SBOM 引用或摘要不一致')
+  let buildInfo = null
+  try { buildInfo = JSON.parse(map.get('build-info.json')?.toString('utf8') ?? '') }
+  catch (error) { issues.push(`build-info.json 无法解析：${error.message}`) }
+  if (buildInfo) {
+    if (buildInfo.product !== 'Scada') issues.push(`build-info.product=${buildInfo.product}`)
+    if (buildInfo.version !== manifest.version) issues.push(`build-info.version=${buildInfo.version}，manifest.version=${manifest.version}`)
+    if (!manifest.commit.toLowerCase().startsWith(String(buildInfo.commit ?? '').toLowerCase())) {
+      issues.push(`build-info.commit=${buildInfo.commit} 与 manifest.commit=${manifest.commit} 不一致`)
+    }
+    if (Number.isNaN(Date.parse(buildInfo.buildTime))) issues.push(`build-info.buildTime 无效：${buildInfo.buildTime}`)
+    for (const key of ['config', 'runtime', 'history']) {
+      if (typeof buildInfo.schema?.[key] !== 'string' || !/^\d+$/.test(buildInfo.schema[key])) issues.push(`build-info.schema.${key} 无效`)
+    }
+    if (manifest.buildInfo && manifest.buildInfo.sha256 !== sha256(map.get('build-info.json') ?? Buffer.alloc(0))) {
+      issues.push('build-info 引用或摘要不一致')
+    }
+  }
+  let migrationReport = null
+  try { migrationReport = JSON.parse(map.get('migration-report.json')?.toString('utf8') ?? '') }
+  catch (error) { issues.push(`migration-report.json 无法解析：${error.message}`) }
+  if (migrationReport) {
+    if (migrationReport.version !== manifest.version) issues.push(`migration-report.version=${migrationReport.version}`)
+    if (String(migrationReport.commit ?? '').toLowerCase() !== manifest.commit.toLowerCase()) issues.push('migration-report.commit 与 manifest.commit 不一致')
+    if (buildInfo && ['config', 'runtime', 'history'].some(key => String(migrationReport.schema?.[key]) !== String(buildInfo.schema?.[key]))) {
+      issues.push('migration-report.schema 与 build-info.schema 不一致')
+    }
+  }
+  let spdx = null
+  try { spdx = JSON.parse(map.get('sbom.spdx.json')?.toString('utf8') ?? '') }
+  catch (error) { issues.push(`sbom.spdx.json 无法解析：${error.message}`) }
+  if (spdx) {
+    if (spdx.spdxVersion !== 'SPDX-2.3') issues.push(`sbom.spdx.json spdxVersion=${spdx.spdxVersion}`)
+    if (!Array.isArray(spdx.packages) || !spdx.packages.some(pkg => pkg.name === manifest.product && pkg.versionInfo === manifest.version)) {
+      issues.push('sbom.spdx.json 缺少当前产品包')
+    }
+  }
+  if (!map.get('release-notes.md')?.toString('utf8').trim()) issues.push('release-notes.md 为空')
   const expectedProduct = option('product')
   const expectedVersion = option('version')
   const expectedCommit = option('commit')
   if (expectedProduct && manifest.product !== expectedProduct) issues.push(`期望 product=${expectedProduct}，实际 ${manifest.product}`)
   if (expectedVersion && manifest.version !== expectedVersion) issues.push(`期望 version=${expectedVersion}，实际 ${manifest.version}`)
   if (expectedCommit && manifest.commit.toLowerCase() !== expectedCommit.toLowerCase()) issues.push(`期望 commit=${expectedCommit}，实际 ${manifest.commit}`)
-  check('R04', '版本号、构建提交号、依赖清单与 SBOM 引用一致', issues.length === 0,
+  check('R04', '版本号、构建提交号、构建信息、迁移报告、依赖清单与 SBOM 引用一致', issues.length === 0,
     issues.join('；') || `${manifest.product} ${manifest.version} @ ${manifest.commit.slice(0, 12)}，依赖 ${manifest.dependencies.length} 项`)
 
   if (requireSignature) {
@@ -124,8 +167,13 @@ if (manifest) {
   check('R06', '逐文件 SHA-256 一致且无清单外文件', fileIssues.length === 0,
     fileIssues.slice(0, 8).join('；') || `${verified} 个文件校验通过`)
 
-  const sums = map.get('SHA256SUMS.txt')?.toString('utf8').split(/\r?\n/).filter(line => line.trim()) ?? []
+  const sumsText = map.get('SHA256SUMS.txt')?.toString('utf8') ?? ''
+  const checksumsText = map.get('checksums.txt')?.toString('utf8') ?? ''
+  const sums = sumsText.split(/\r?\n/).filter(line => line.trim())
   const sumIssues = []
+  if (sumsText.replace(/\r\n/g, '\n') !== checksumsText.replace(/\r\n/g, '\n')) {
+    sumIssues.push('checksums.txt 与 SHA256SUMS.txt 内容不一致')
+  }
   const recorded = new Map()
   for (const line of sums) {
     const match = /^([0-9a-fA-F]{64}) {2}(.+)$/.exec(line)
@@ -134,12 +182,12 @@ if (manifest) {
     recorded.set(match[2], match[1].toLowerCase())
   }
   for (const name of map.keys()) {
-    if (name === 'SHA256SUMS.txt') continue
+    if (name === 'SHA256SUMS.txt' || name === 'checksums.txt') continue
     if (!recorded.has(name)) { sumIssues.push(`未记录 ${name}`); continue }
     if (recorded.get(name) !== sha256(map.get(name))) sumIssues.push(`摘要不一致 ${name}`)
   }
-  for (const name of recorded.keys()) if (!map.has(name) || name === 'SHA256SUMS.txt') sumIssues.push(`多出条目 ${name}`)
-  check('R07', 'SHA256SUMS.txt 覆盖并匹配全部文件', sumIssues.length === 0,
+  for (const name of recorded.keys()) if (!map.has(name) || name === 'SHA256SUMS.txt' || name === 'checksums.txt') sumIssues.push(`多出条目 ${name}`)
+  check('R07', 'SHA256SUMS.txt 与 checksums.txt 一致并覆盖全部载荷文件', sumIssues.length === 0,
     sumIssues.slice(0, 8).join('；') || `${recorded.size} 条摘要一致`)
 }
 

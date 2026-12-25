@@ -61,7 +61,7 @@ public static class AuditReplayEndpoints
         {
             var id = traceId.Trim();
             if (id.Length is 0 or > 128)
-                return Results.BadRequest(new { message = "Invalid traceId." });
+                return ApiProblem.BadRequest("Invalid traceId.", code: ApiErrorCodes.InvalidTraceId);
 
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var rows = await runtime.OperationLogs.AsNoTracking()

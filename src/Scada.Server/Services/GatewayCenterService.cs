@@ -11,6 +11,7 @@ using Scada.Core.Options;
 using Scada.Data;
 using Scada.Data.Auditing;
 using Scada.Engine.History;
+using Scada.Engine.Control;
 
 namespace Scada.Server.Services;
 
@@ -22,7 +23,8 @@ public sealed record GatewayAdminInfo(int Id, string Name, bool Enabled, bool Co
     long InboxBatches, long InboxBytes, string? Error, string CurrentRevision, bool ConfigurationConfirmed, int EnabledDeviceCount,
     IReadOnlyList<string> Capabilities, string AdminRevision, long ServerTs, string? ReportedError, string? InboxError,
     long DeadLetterBatches, long DeadLetterBytes, GatewayStorageReport? Storage = null,
-    GatewayHostHealth? Health = null, GatewayKeyRotationInfo? KeyRotation = null);
+    GatewayHostHealth? Health = null, GatewayKeyRotationInfo? KeyRotation = null,
+    GatewayLifecycleStatus? Lifecycle = null, GatewayCertificateReport? Certificate = null);
 public sealed record GatewayKeyRotationIssue(string Token, long ExpiresTs);
 public sealed record GatewayDeadLetterInfo(int GatewayId, Guid StreamId, long Sequence, int DeviceId, string Revision,
     long ReceivedTs, long FailedTs, int Attempts, string? Error, int PayloadBytes, string? PayloadJson);
@@ -59,6 +61,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     private readonly IDeviceAcquisitionPaths _paths;
     private readonly IDeviceStateChangeSink? _stateSink;
     private readonly Scada.Server.Auth.GatewayMtlsTrustStore? _mtlsTrust;
+    private readonly Scada.Server.Auth.GatewayCertificateReportRegistry? _certificateReports;
+    private readonly GatewayReleaseStore? _releases;
     private readonly ConcurrentDictionary<int, DeviceStateTracker> _gatewayStateTrackers = new();
     private readonly bool _localCollectionEnabled;
     private readonly SemaphoreSlim _mutations = new(1, 1);
@@ -67,15 +71,19 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     private readonly ConcurrentDictionary<int, CollectorDeviceStatus> _deviceStatuses = new();
     private readonly GatewayDeadLetterService _deadLetters;
     private readonly Scada.Engine.Alarms.DeviceAlarmOccupancy? _occupancy;
+    private readonly ControlExecutionGuard _controlGuard;
 
     public GatewayCenterService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IDeviceCredentials credentials, IConfigSnapshot config,
         IRealtimeCache cache, IRealtimeBus bus, IGatewayHistoryWriter history, ILocalCollector local, IOptions<GatewaySettings> settings,
         ILogger<GatewayCenterService> logger, TimeProvider? clock = null, IAlarmNotifier? alarmNotifier = null, INodeRole? role = null, IDeviceAcquisitionPaths? paths = null,
         IOptions<ScadaSettings>? scadaSettings = null, Scada.Engine.Alarms.DeviceAlarmOccupancy? occupancy = null, IDeviceStateChangeSink? stateSink = null,
-        Scada.Server.Auth.GatewayMtlsTrustStore? mtlsTrust = null)
-    { _mtlsTrust = mtlsTrust; _stateSink = stateSink; _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory); _occupancy = occupancy;
+        Scada.Server.Auth.GatewayMtlsTrustStore? mtlsTrust = null, Scada.Server.Auth.GatewayCertificateReportRegistry? certificateReports = null,
+        GatewayReleaseStore? releases = null, ControlExecutionGuard? controlGuard = null)
+    { _mtlsTrust = mtlsTrust; _certificateReports = certificateReports; _releases = releases; _stateSink = stateSink; _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory); _occupancy = occupancy;
         _runtime = runtimeFactory; _credentials = credentials; _config = config; _cache = cache; _bus = bus; _history = history; _local = local; _settings = settings.Value; _logger = logger; _clock = clock ?? TimeProvider.System; _alarmNotifier = alarmNotifier;
         _localCollectionEnabled = scadaSettings?.Value.LocalCollectionEnabled ?? true;
+        _controlGuard = controlGuard ?? new ControlExecutionGuard(config, cache, factory, runtimeFactory,
+            role: _role, statuses: () => GetStatuses(), clock: _clock);
         _paths.PathChanged += OnAcquisitionPathChanged; }
     private void OnAcquisitionPathChanged(int deviceId, AcquisitionPathKind path, string reason)
     {

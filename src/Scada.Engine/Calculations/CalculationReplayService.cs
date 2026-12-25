@@ -8,6 +8,7 @@ using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data;
+using Scada.Engine.History;
 
 namespace Scada.Engine.Calculations;
 
@@ -26,6 +27,15 @@ public sealed class CalculationReplayService(
     private const long MaxRangeMs = 31 * 86_400_000L;
     private const int MaxCalculatedSamples = 500;
     private const int MaxJobSamples = 200;
+
+    // P1-6：重放查询默认走底层流式读取并按标签边读边分组，受源点数上限与请求超时保护（超限返回 history_query_read_limit）。
+    private Task<IReadOnlyList<HistorySeries>> ReadReplayRawAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken ct)
+    {
+        if (history is null) return Task.FromResult<IReadOnlyList<HistorySeries>>([]);
+        var settings = options?.Value ?? new ScadaSettings();
+        return history.ReadRawSeriesBoundedAsync(tagIds, from, to, settings.HistoryQueryMaxReadPoints,
+            TimeSpan.FromSeconds(Math.Clamp(settings.HistoryQueryTimeoutSeconds, 1, 300)), ct);
+    }
 
     private string TimeZoneId => calendar?.Zone.Id ?? CalcJobEngine.ResolveZone(options?.Value.ShiftTimeZone).Id;
     private TimeZoneInfo Zone => calendar?.Zone ?? CalcJobEngine.ResolveZone(options?.Value.ShiftTimeZone);
@@ -320,7 +330,7 @@ public sealed class CalculationReplayService(
         var historyFrom = Math.Max(0, from - padding);
         IReadOnlyList<HistorySeries> series = inputIds.Count == 0
             ? []
-            : await history!.QueryRawAsync(inputIds, historyFrom, to - 1, ct);
+            : await ReadReplayRawAsync(inputIds, historyFrom, to - 1, ct);
         var pointsByTag = series.Where(x => inputIds.Contains(x.TagId)).ToDictionary(x => x.TagId, x => x.Points.OrderBy(p => p.Ts).ToList());
         var eventTimes = inputIds.Count == 0
             ? [from]
@@ -441,7 +451,7 @@ public sealed class CalculationReplayService(
         IReadOnlyList<int> oldInputs = existing is null ? [] : CalculationJobReplay.InputIds(existing);
         var newInputs = CalculationJobReplay.InputIds(candidate);
         var inputIds = oldInputs.Concat(newInputs).Distinct().ToArray();
-        var series = inputIds.Length == 0 ? [] : await history.QueryRawAsync(inputIds, from, to - 1, ct);
+        var series = inputIds.Length == 0 ? [] : await ReadReplayRawAsync(inputIds, from, to - 1, ct);
         var historyMap = series.ToDictionary(x => x.TagId, x => (IReadOnlyList<HistoryPoint>)x.Points.OrderBy(p => p.Ts).ToList());
         foreach (var id in inputIds) if (!historyMap.ContainsKey(id)) historyMap[id] = [];
         var zone = Zone;
@@ -551,7 +561,7 @@ public sealed class CalculationReplayService(
     {
         if (history is null) throw new CalculationRequestException(400, "历史存储不可用，无法进行历史样本对比");
         if (tagIds.Count == 0) return new Dictionary<int, IReadOnlyList<HistoryPoint>>();
-        var series = await history.QueryRawAsync(tagIds, from, to, ct);
+        var series = await ReadReplayRawAsync(tagIds, from, to, ct);
         var map = series.ToDictionary(x => x.TagId, x => (IReadOnlyList<HistoryPoint>)x.Points.OrderBy(p => p.Ts).ToList());
         foreach (var id in tagIds) map.TryAdd(id, []);
         return map;

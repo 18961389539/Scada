@@ -2,17 +2,25 @@
 
 ## 查询保护
 
-趋势接口 `/api/history` 与 `/api/v1/history` 按查询区间选择分辨率：不超过 6 小时读取原始数据，
-不超过 7 天读取 5 分钟聚合，更长区间读取小时聚合。每次最多 50 个测点、366 天、总计 20,000 个返回点。
+趋势接口 `/api/history` 与 `/api/v1/history` 默认按查询区间选择分辨率：不超过 6 小时读取原始数据，
+不超过 7 天读取 5 分钟聚合，更长区间读取小时聚合。调用方可用 `resolution=Raw|FiveMinute|Hour` 显式指定聚合级别（P1-6，别名 `5m/1h` 也可用；非法值返回 400）；显式 `Raw` 仍受 6 小时跨度限制，后台作业同样保留显式分辨率。每次最多 50 个测点、366 天、总计 20,000 个返回点。
 外部接口新增 `downsampled` 和 `pointLimit` 字段，原有 `resolution`、`series` 保持不变。
 
-SQLite 趋势读取采用流式处理，不先把完整结果装入内存。按时间桶保留首尾、极小值和极大值；
+SQLite 与 PostgreSQL（可选实验后端，见 [postgresql-history-operations.md](postgresql-history-operations.md)）的趋势读取均采用流式处理，不先把完整结果装入内存：PostgreSQL 用 Npgsql DataReader 逐行读取，归档月与在线分区多路归并只保留各源一行头，1000 万行实库验证见 P1-5 验收记录。按时间桶保留首尾、极小值和极大值；
 每桶另外保留坏质量/仿真采样的首尾点，避免坏质量断段或单点短尖峰在抽稀中丢失。
 这是趋势预览，不能代替完整质量区间分析。前端图表按绘图区像素宽度再做一次保峰抽稀，
 已做像素抽稀后不再交给 LTTB 二次抽稀，缩放前后峰值都可查。报告接口保持精确统计。
 保留点数按所请求测点平均分配，稀疏测点未用完的预算不再转移到其他测点。
 历史连接使用 WAL 和独立连接缓存，避免共享缓存的表级读锁阻塞归档写入；
 持续读取仍可能延迟 WAL 检查点和空间回收，因此容量监测必须包含 WAL。
+
+### 流式优先契约（P1-6）
+
+- **默认流式接口**：`HistoryQueryService.StreamSeriesAsync(tagIds, from, to, resolution?, maxPoints, pixelWidth, maxReadPoints, timeoutSeconds, cancellationToken)` 返回 `IAsyncEnumerable<HistorySeries>`；按 `(TagId,Ts)` 顺序边读边按标签分组/抽稀，遇到下一个标签立即产出当前序列，内存只保留当前标签的桶数组（与测点数无关）。`QueryAsync` 是收集到有界预算结果的便捷封装。
+- **上层调用统一走流式**：`IHistoryStore` 上层通过 `HistoryQueryStreams.StreamRawAsync`（优先 `IHistoryStreamReader.ReadAsync`，旧测试替身才退化到 `QueryRawAsync`）读取；报表月度原始差值/累计（`ReportService.RawStreamAsync`/`ReportBuilder`）、计算公式历史上下文（`CalcJobEngine` 只保留最近 60 点环形队列）、计算重放（`CalculationReplayService.ReadReplayRawAsync` 流式分组 + 点数/超时保护）均不再直接调用物化 `QueryRawAsync`。报告的最近小时补算改为流式逐行累计，不构造整段原始序列。
+- **兼容 `QueryRawAsync` 有界保护**：SQLite 与 PostgreSQL 的 `IHistoryStore.QueryRawAsync` 保留旧签名以兼容测试/工具，但内部走流式收集器并受 `HistoryQueryMaxReadPoints` 与 `HistoryQueryTimeoutSeconds` 保护：超过点数上限抛 `history_query_read_limit`，超时抛 `history_query_timeout`，不会无界组装字典。PostgreSQL 在线原始/聚合流使用 `CommandBehavior.SingleResult | SequentialAccess` 逐行读取，取消/提前释放枚举器会通过 Npgsql 取消请求释放数据库查询与会话。
+- **并发与连接**：`StreamSeriesAsync`/`QueryAsync`/精确查询共用 `HistoryQueryMaxConcurrent` 并发槽（默认 4，不排队，占满立即 `history_query_busy`）；单个流式查询只占 1 条数据库连接，多个用户并发时最多占用 `min(HistoryQueryMaxConcurrent, CostControl HistoryMaxConcurrent/UserMaxConcurrent)` 条连接，其余请求返回 503/429 并向客户端提供 `Retry-After`。后台历史作业另有 `HistoryJobWorkers`/CostControl 并发与配额保护。
+- **导出后台任务**：外部 REST `/api/v1/exports` 复用 `HistoryJobService`（返回 202+jobId，支持 JSON/CSV、取消、结果行数/字节上限），`/api/history` 超过后台阈值（默认 7 天或估算 50 万源行）自动转后台作业；显式分辨率在作业规格中保留。
 
 `/api/history/analysis` 保持原始采样精确分析，最多 20 测点、24 小时；超过读取预算时整次失败，
 不将截断数据当作完整统计。报表与聚合后台任务仍使用原有精确存储接口，不套用趋势抽样。
@@ -32,7 +40,8 @@ SQLite 趋势读取采用流式处理，不先把完整结果装入内存。按�
 | --- | --- | --- |
 | 503 | `history_query_busy` | 遵循 `Retry-After: 5`，避免立即并发重试 |
 | 504 | `history_query_timeout` | 减少测点或调整区间，不要循环重试大查询 |
-| 422 | `history_query_read_limit` | 减少测点、缩小原始分析范围，或使用较粗趋势分辨率 |
+| 422 | `history_query_read_limit` | 超过源点数上限（趋势/流式/精确分析或兼容 QueryRawAsync），减少测点、缩小范围或使用更粗聚合级别 |
+| 400 | `history_query_invalid_resolution` | 仅支持 Raw / FiveMinute / Hour |
 
 这些保护作用于当前进程的历史 HTTP 查询，不是全系统所有数据库访问的全局限流。
 SQLite 单次底层操作取消仍受其驱动行为约束；读取循环会逐条检查取消。禁用聚合时长区间仍查询聚合库，
@@ -81,8 +90,9 @@ SQLite 单次底层操作取消仍受其驱动行为约束；读取循环会逐�
 - 暂存补传复用未完成的通道等待任务，并按 `ArchiveDrainBudgetMs` 分片排空；预算到点把剩余批次留在磁盘等下一周期，不记失败，也不阻止当前批次继续写入暂存。
 - 历史目录不可写时缺口日志仍保留在内存并累计 `PersistFailures`，目录恢复后自动补写，不因记录缺口失败而中断写入恢复。
 - 健康状态在持续降级时给出 `history_writer_degraded` 告警；诊断包 `health.json` 的 `historyWriter` 与 Prometheus 的 `scada_history_writer_*` 指标提供内存峰值、重试次数（含最近一分钟与单分钟峰值）、数据库/暂存失败数、排空预算暂停次数、恢复耗时与对账结果。
+- P1-7 故障注入可观测：`HistoryWriterDiagnostics` 追加 `DiskFullFailures`（`SQLITE_FULL(13)`/可用空间低于拒收门槛）、`CorruptDatabaseFailures`（`SQLITE_CORRUPT(11)`/`SQLITE_NOTADB(26)`/not a database/malformed）与 `ClockRollbacks/MaxClockRollbackMs`；`SystemWatch` 分别产出 `history_disk_full`（critical）、`history_db_corrupt`（critical）、`history_clock_rollback`。写入器使用单调安全逻辑时钟（原始时钟高水位 + `Stopwatch` 单调经过时间），机器时间回拨时退避/重试/恢复期限不会卡到“未来”；损坏月库打开失败时会释放失败的 `DbContext` 句柄，移除损坏库（保留取证）后下一次重试自动新建月库并补传 spool。
 - 对账口径：`Accepted = Stored（已入库） + PendingMemory（内存积压） + (PendingSpool - 启动基线)（磁盘暂存积压） + Lost（明确损失）`，差值为 `Unaccounted`，正常应为 0。`SpoolDroppedBatches` 只统计直接调用暂存拒收的次数；写入服务持有内存重试的样本由写入服务在真正丢弃时统一记账，避免重复计数。
-- 故障演练：`HistoryOutageResilienceTests` 用可控时钟模拟 30 分钟数据库与暂存目录同时不可写再恢复，校验内存峰值受上限约束、每分钟重试次数受退避约束、发布延迟不随历史故障放大、恢复时间与最终对账；另覆盖关键点优先溢出、单次排空时长预算、空闲通道等待任务复用、缺口日志不可写保留。
+- 故障演练：`HistoryOutageResilienceTests` 用可控时钟模拟 30 分钟数据库与暂存目录同时不可写再恢复，校验内存峰值受上限约束、每分钟重试次数受退避约束、发布延迟不随历史故障放大、恢复时间与最终对账；另覆盖关键点优先溢出、单次排空时长预算、空闲通道等待任务复用、缺口日志不可写保留。P1-7 十类 SQLite 故障注入（磁盘满、BUSY、真实损坏月库、提交后突然终止、spool 截断/校验失败、时间回拨、月库切换失败、聚合中途退出、备份中写入）见 `HistoryFaultInjectionTests` 与 [P1-7 验收记录](quality/p1-7-sqlite-history-fault-injection-acceptance-2026-12-25.md)。
 
 ### 暂存流式补传与断点续传
 
@@ -94,9 +104,10 @@ SQLite 单次底层操作取消仍受其驱动行为约束；读取循环会逐�
 
 ### 补传中断后的进度一致性
 
-- 分段文件名带单调序号和一次性随机后缀（`history-spool-{序号}-{8位随机}.ndjson`），删除后重启不会复用旧段路径，避免旧断点/备份误配到新段。每个暂存批次以信封 `{"v":1,"id":"<批次编号>","samples":[...]}` 落盘，批次编号在首次写入时确定并随备份/主备同步保留；旧版原始数组行按行内容 SHA-256 派生稳定的 `legacy-*` 编号。
+- 分段文件名带单调序号和一次性随机后缀（`history-spool-{序号}-{8位随机}.ndjson`），删除后重启不会复用旧段路径，避免旧断点/备份误配到新段。每个暂存批次以信封 `{"v":2,"id":"<批次编号>","samples":[...],"sha256":"<64位十六进制>"}` 落盘，批次编号在首次写入时确定并随备份/主备同步保留；`sha256` 对批次 ID、样本数及每个样本的测点/时间/数值位模式/质量/文本/仿真标记计算（与 JSON 空白/属性顺序无关），补传解析时重算不一致或缺少有效校验和即整行按 `checksum_mismatch` 隔离、绝不入库，并把声明样本数写入隔离记录 `MissingSamples` 与缺口日志 `Count`（可修复为合法样本数组后经隔离 API 重新导入）。旧 `v=1` 信封与原样原始数组行继续兼容（数组按行内容 SHA-256 派生稳定 `legacy-*` 编号）。
 - 数据库月库新增 `HistoryAppliedBatch(BatchId, AppliedAt)` 批次账本表，与样本写入在同一 SQLite 事务内提交；补传命中已应用批次时整批跳过并计入 `SkippedAppliedBatches`。账本只按 `BatchId` 判断批次级幂等，不改动样本表 `(TagId, Ts)` 主键与既有质量覆盖/批内 `KeepLastPerTimestamp` 规则，同一测点同一时间的合法新批次仍按原规则参与落库。
 - 每批数据库提交成功后立即原子持久化断点（临时文件刷盘 + 替换正式文件并保留上一版 `.bak`），只有断点落盘成功才推进内存断点并扣减待补传计数；断点写入失败停止本轮并从最近可靠断点恢复，不会出现“计数已减、进度未存”。
+- 断点原子替换在 Windows 上遇到杀毒/备份扫描引起的瞬态共享冲突（`0x80070020/0x80070021`）时做有界退避重试（最多 8 次、总等待约 180ms）；持续失败仍返回 `false` 并保留原断点，不把瞬时占用误报成数据丢失。
 - 中断矩阵由 `HistorySpoolProgressConsistencyTests` 覆盖：写库前中断重新补传；提交后或进度写入时中断自动恢复最近断点并由批次账本去重；文件删除前中断保留原始分段且不重复落库；删除失败记录可见告警（`DeleteFailures`/`LastDeleteError`）并继续处理其他分段、后续周期只重试删除；主断点损坏自动回退 `.bak`。另有 100 轮随机中断/删除失败/断点损坏测试，要求有效数据丢失为 0、非预期重复为 0。
 - 写入服务约每 60 秒调用 `ReconcilePendingCounts()`，按磁盘分段与断点重新扫描并校正内存待补传计数，偏差记录告警并计入 `SpoolPendingCorrections`；诊断同时暴露 `SpoolDeleteFailures` 与 `SpoolPendingCorrections`。
 

@@ -14,6 +14,7 @@ namespace Scada.Engine.Tests;
 /// 所有历史后端共用的领域契约：闭区间查询、质量优先级、仿真隔离、文本值、聚合口径和批次幂等。
 /// SQLite 每次运行；PostgreSQL 在设置 SCADA_TEST_POSTGRES 时运行同一套断言。
 /// </summary>
+[Collection("postgres-shared")]
 public sealed class HistoryBackendContractTests
 {
     [Fact]

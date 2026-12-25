@@ -69,8 +69,8 @@ export function handleAlarmPush(payload: { action: string; alarm: AlarmEvent }):
   if (muted) return
   const alarm = payload.alarm
   // 演练报警不驱动正式声光；已暂挂/抑制/抖动的报警只入库不出声
-  if (alarm.simulated || alarm.shelved || alarm.suppressed || alarm.chattering) return
-  const raised = payload.action === 'raise'
+  if (alarm.simulated || alarm.shelved || alarm.suppressed || alarm.chattering || alarm.outOfService) return
+  const raised = payload.action === 'raise' || payload.action === 'system'
   const restored =
     (payload.action === 'unshelve' || payload.action === 'unsuppress') && !alarm.ackTs && !alarm.endTs
   if (!raised && !restored) return

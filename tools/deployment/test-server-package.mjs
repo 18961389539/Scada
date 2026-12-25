@@ -11,6 +11,8 @@ function argument(name) { const i = args.indexOf(name); return i < 0 ? undefined
 if (!argument('--package')) throw new Error('Usage: node test-server-package.mjs --package <directory> [--previous-package <directory>]')
 const packagePath = resolve(argument('--package'))
 assert.ok(existsSync(join(packagePath, 'tools', 'Scada.BackupTool.exe')), 'green package must include tools/Scada.BackupTool.exe')
+assert.ok(existsSync(join(packagePath, 'build-info.json')), 'green package must include build-info.json')
+const expectedBuildInfo = JSON.parse(readFileSync(join(packagePath, 'build-info.json'), 'utf8'))
 const previous = argument('--previous-package') ? resolve(argument('--previous-package')) : packagePath
 const root = mkdtempSync(join(tmpdir(), 'scada-package-test-'))
 const probe = createServer()
@@ -32,8 +34,10 @@ async function start(directory, dataRoot) {
     throw new Error('Use a clean binary package without site configuration; never run this check against an installed site.')
   logs = ''
   child = spawn(join(directory, 'Scada.Server.exe'), [
-    '--environment=Production', `--contentRoot=${directory}`, `--Scada:DataRoot=${dataRoot}`,
-    `--Kestrel:Endpoints:Http:Url=${baseUrl}`, '--Scada:SeedDemoData=false', '--Scada:OpenBrowserOnStart=false'
+    // 发布包启动演练使用 Test 配置等级：临时数据目录/临时 JWT 密钥，与生产 fail-fast 配置分离。
+    '--environment=Test', `--contentRoot=${directory}`, `--Scada:DataRoot=${dataRoot}`,
+    `--Kestrel:Endpoints:Http:Url=${baseUrl}`, '--Scada:SeedDemoData=false', '--Scada:OpenBrowserOnStart=false',
+    '--Scada:RequirePasswordChangeOnFirstLogin=false'
   ], { cwd: root, windowsHide: true, env: { ...process.env, SCADA_NO_BROWSER: '1', SCADA_NO_TRAY: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
   let spawnError
   child.on('error', error => { spawnError = error })
@@ -42,7 +46,8 @@ async function start(directory, dataRoot) {
     if (spawnError) throw spawnError
     if (child.exitCode !== null) throw new Error(`Package exited ${child.exitCode}:\n${logs}`)
     try {
-      const response = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(1000) })
+      // /health 需要登录（B3 安全加固）；就绪探测使用匿名存活探针，避免把 401 误判为未启动。
+      const response = await fetch(`${baseUrl}/health/live`, { signal: AbortSignal.timeout(1000) })
       if (response.ok) return
     } catch (error) {
       if (error.cause?.code !== 'ECONNREFUSED' && error.name !== 'TimeoutError') throw error
@@ -70,6 +75,7 @@ try {
   assert.equal(verified.valid, true, JSON.stringify(verified))
   await stop()
   await start(packagePath, data)
+  assert.deepEqual(await json('/api/system/build-info'), expectedBuildInfo, 'runtime build-info must match packaged build-info.json')
   token = await login()
   assert.ok((await json('/api/devices', 'GET', undefined, token)).some(device => device.name === 'package-retained-device'))
   const index = await fetch(baseUrl + '/traceability')

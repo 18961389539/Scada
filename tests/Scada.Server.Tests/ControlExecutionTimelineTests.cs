@@ -73,6 +73,25 @@ public sealed class ControlExecutionTimelineTests : IClassFixture<ControlExecuti
         Assert.Fail($"步骤 {stepId} 未在 {timeout} 内进入 {status}");
     }
 
+    // 等待步骤已经实际写下命令并进入反馈等待，再制造切备/挂牌，避免测试在“命令还没发出”的窗口里抢先操作，
+    // 把“从未下发”误判成“已动作但结果未知”。
+    private async Task WaitForCommandEventAsync(int runId, string stepId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        JsonElement last = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            var run = await RunDetailAsync(await _site.ClientAsync("admin"), runId);
+            var step = run.GetProperty("steps").EnumerateArray().FirstOrDefault(x => x.GetProperty("stepId").GetString() == stepId);
+            last = step;
+            if (step.ValueKind != JsonValueKind.Undefined
+                && step.GetProperty("events").EnumerateArray().Any(x => x.GetProperty("kind").GetString() == "readback"))
+                return;
+            await Task.Delay(20);
+        }
+        Assert.Fail($"步骤 {stepId} 未在 {timeout} 内完成命令回读：{last}");
+    }
+
     [Fact]
     public async Task PressThenDisconnectMarksStepUnknownAndNeverRetries()
     {
@@ -112,6 +131,7 @@ public sealed class ControlExecutionTimelineTests : IClassFixture<ControlExecuti
             new { id = "after", type = "end", name = "结束" }]);
         var runId = await StartAsync(admin, seq);
         await WaitForStepAsync(runId, "w", "running", TimeSpan.FromSeconds(5));
+        await WaitForCommandEventAsync(runId, "w", TimeSpan.FromSeconds(5));
         _site.Role.Active = false;
         try
         {
@@ -138,6 +158,7 @@ public sealed class ControlExecutionTimelineTests : IClassFixture<ControlExecuti
             new { id = "after", type = "end", name = "结束" }]);
         var runId = await StartAsync(admin, seq);
         await WaitForStepAsync(runId, "w", "running", TimeSpan.FromSeconds(5));
+        await WaitForCommandEventAsync(runId, "w", TimeSpan.FromSeconds(5));
         var placed = await admin.PostAsJsonAsync("/api/control/lockouts", new { deviceId = (int?)null, tagId = (int?)tag, kind = "NoOperate", reason = "顺控执行中挂牌演练" });
         Assert.Equal(HttpStatusCode.Created, placed.StatusCode);
         var lockoutId = (await Ok(placed)).GetProperty("id").GetInt32();

@@ -15,6 +15,7 @@ namespace Scada.Engine.Control;
 public static class ControlAuditPhases
 {
     public const string Intent = "Intent";
+    public const string Execution = "Execution";
     public const string Result = "Result";
     public const string ApprovalRequest = "ApprovalRequest";
 }
@@ -322,8 +323,9 @@ public sealed class ControlAuditOutbox
     {
         ControlAuditPhases.ApprovalRequest => 0,
         ControlAuditPhases.Intent => 1,
-        ControlAuditPhases.Result => 2,
-        _ => 3
+        ControlAuditPhases.Execution => 2,
+        ControlAuditPhases.Result => 3,
+        _ => 4
     };
 
     private static string FileName(long createdTs, string commandId, string phase) =>

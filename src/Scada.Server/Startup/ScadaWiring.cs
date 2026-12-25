@@ -83,7 +83,18 @@ internal static class ScadaWiring
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Maintenance.ClockSkewMonitor>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Desktop.DesktopClientMonitor>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Control.MomentaryControlService>());
+        services.AddSingleton<Scada.Server.Services.MetricThresholdStore>();
+        services.AddSingleton<Scada.Server.Services.MetricAlertService>();
+        services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Services.MetricAlertService>());
+        services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Services.MetricAlertService>());
+        services.AddSingleton<Scada.Core.Observability.IDiagnosticMetricsProvider, Scada.Server.Services.PrometheusDiagnosticMetricsProvider>();
+        services.AddSingleton<Scada.Core.Observability.IDiagnosticBundleContributor, Scada.Server.Services.MetricThresholdDiagnosticContributor>();
+        services.AddSingleton<Scada.Core.Observability.IDiagnosticBundleContributor, Scada.Server.Services.MetricAlertDiagnosticContributor>();
         services.AddSingleton<Scada.Server.Auth.GatewayMtlsTrustStore>();
+        services.AddSingleton<Scada.Server.Auth.GatewayCertificateReportRegistry>();
+        services.AddSingleton(sp => new Scada.Server.Services.GatewayReleaseStore(
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Core.Options.GatewaySettings>>().Value,
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings>>().Value));
         services.AddSingleton<Scada.Server.Auth.GatewayClientCertificateValidator>();
         services.AddHostedService<Scada.Server.Auth.GatewayMtlsTrustRefreshService>();
         services.AddSingleton<Scada.Server.Health.CertificateExpiryHealth>();

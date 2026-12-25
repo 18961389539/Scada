@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Data;
+using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Scada.Core.Options;
 
@@ -27,15 +29,22 @@ public interface IHistoryDbFactory
 public sealed class HistoryDbFactory : IHistoryDbFactory
 {
     private readonly ScadaSettings _settings;
+    private readonly MigrationTelemetry? _telemetry;
+    private readonly ILogger<HistoryDbFactory>? _logger;
     private readonly ConcurrentDictionary<string, bool> _initialized = new(StringComparer.OrdinalIgnoreCase);
     // 每个历史文件一道闸：新月份首次被并发查询时，两个请求会同时跑 Migrate()，
     // SQLite 上表现为 database is locked 或 table already exists，且只在月初偶发。
     // 用信号量而不是 lock，是因为异步调用方需要 await 而不是阻塞线程池线程。
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.OrdinalIgnoreCase);
 
-    public HistoryDbFactory(IOptions<ScadaSettings> settings)
+    public HistoryDbFactory(
+        IOptions<ScadaSettings> settings,
+        MigrationTelemetry? telemetry = null,
+        ILogger<HistoryDbFactory>? logger = null)
     {
         _settings = settings.Value;
+        _telemetry = telemetry;
+        _logger = logger;
         Directory.CreateDirectory(_settings.HistoryRoot);
     }
 
@@ -77,10 +86,24 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
         try
         {
             if (_initialized.ContainsKey(path)) return;
+            var database = "history:" + Path.GetFileName(path);
             if (NeedsMigration(context))
             {
                 var backup = BackupBeforeMigration(context, path);
-                try { context.Database.Migrate(); }
+                var started = Stopwatch.GetTimestamp();
+                var pending = PendingHistoryMigrations(context);
+                try
+                {
+                    var timings = DatabaseInitializer.ApplyPendingMigrationsWithTiming(
+                        context, database, pending, CancellationToken.None);
+                    var elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
+                    var total = context.Database.GetAppliedMigrations().Count();
+                    _telemetry?.RecordRun(DatabaseInitializer.BuildMigrationRunTiming(
+                        database, pending.Count, total, elapsed, timings));
+                    if (pending.Count > 0)
+                        _logger?.LogInformation("历史库迁移完成：{File} 应用 {Count} 个迁移，耗时 {Elapsed:0.0} 秒（当前共 {Total} 个）",
+                            Path.GetFileName(path), pending.Count, elapsed, total);
+                }
                 catch (Exception ex)
                 {
                     context.Database.CloseConnection();
@@ -95,6 +118,13 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
             }
             else
             {
+                if (_telemetry is not null)
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    var total = context.Database.GetAppliedMigrations().Count();
+                    _telemetry.RecordRun(DatabaseInitializer.BuildMigrationRunTiming(
+                        database, 0, total, Stopwatch.GetElapsedTime(started).TotalSeconds, []));
+                }
                 // 查询打开的是已存在的旧月份文件：迁移链已最新就不跑 Migrate。
                 // Migrate() 会拿写锁并建 WAL/SHM，只读挂载（viewer / 只读副本）上直接失败；
                 // AlignHourWindows 内部有纯读快速路径，已对齐时一个字节都不写。
@@ -118,12 +148,26 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
         try
         {
             if (_initialized.ContainsKey(path)) return;
+            var database = "history:" + Path.GetFileName(path);
             if (NeedsMigration(context))
             {
                 // 只有文件不存在或迁移链落后时才跑 DDL；异步执行避免查询线程被文件级 DDL 卡住。
                 // 已有文件先留一份迁移前备份，升级失败时可以直接还原该月文件。
                 var backup = BackupBeforeMigration(context, path);
-                try { await context.Database.MigrateAsync(cancellationToken); }
+                var started = Stopwatch.GetTimestamp();
+                var pending = PendingHistoryMigrations(context);
+                try
+                {
+                    var timings = await DatabaseInitializer.ApplyPendingMigrationsWithTimingAsync(
+                        context, database, pending, onApplied: null, cancellationToken);
+                    var elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
+                    var total = (await context.Database.GetAppliedMigrationsAsync(cancellationToken)).Count();
+                    _telemetry?.RecordRun(DatabaseInitializer.BuildMigrationRunTiming(
+                        database, pending.Count, total, elapsed, timings));
+                    if (pending.Count > 0)
+                        _logger?.LogInformation("历史库迁移完成：{File} 应用 {Count} 个迁移，耗时 {Elapsed:0.0} 秒（当前共 {Total} 个）",
+                            Path.GetFileName(path), pending.Count, elapsed, total);
+                }
                 catch (Exception ex)
                 {
                     await context.Database.CloseConnectionAsync();
@@ -135,6 +179,13 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
                     throw;
                 }
             }
+            else if (_telemetry is not null)
+            {
+                var started = Stopwatch.GetTimestamp();
+                var total = (await context.Database.GetAppliedMigrationsAsync(cancellationToken)).Count();
+                _telemetry.RecordRun(DatabaseInitializer.BuildMigrationRunTiming(
+                    database, 0, total, Stopwatch.GetElapsedTime(started).TotalSeconds, []));
+            }
             AlignHourWindows(context, path);
             _initialized.TryAdd(path, true);
         }
@@ -145,6 +196,18 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
     }
 
     private SemaphoreSlim Gate(string path) => _gates.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
+
+    private static IReadOnlyList<string> PendingHistoryMigrations(HistoryDbContext context)
+    {
+        try
+        {
+            return context.Database.GetPendingMigrations().ToList();
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidOperationException)
+        {
+            return context.Database.GetMigrations().ToList();
+        }
+    }
 
     private string? BackupBeforeMigration(HistoryDbContext context, string path)
     {
@@ -352,15 +415,32 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
     private HistoryDbContext Create(string path)
     {
         var context = new HistoryDbContext(Options(path));
-        EnsureCreated(context);
-        return context;
+        try
+        {
+            EnsureCreated(context);
+            return context;
+        }
+        catch
+        {
+            // 损坏/占用的月库打开失败时必须释放上下文及底层连接，否则 Windows 上残留句柄会阻止运维移走损坏文件。
+            context.Dispose();
+            throw;
+        }
     }
 
     private async Task<HistoryDbContext> CreateAsync(string path, CancellationToken cancellationToken)
     {
         var context = new HistoryDbContext(Options(path));
-        await EnsureCreatedAsync(context, cancellationToken);
-        return context;
+        try
+        {
+            await EnsureCreatedAsync(context, cancellationToken);
+            return context;
+        }
+        catch
+        {
+            await context.DisposeAsync();
+            throw;
+        }
     }
 
     private DbContextOptions<HistoryDbContext> Options(string path)

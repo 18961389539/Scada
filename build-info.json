@@ -1,0 +1,11 @@
+{
+  "product": "Scada",
+  "version": "0.1.0",
+  "commit": "d8379bd",
+  "buildTime": "2026-12-25T23:18:00+08:00",
+  "schema": {
+    "config": "31",
+    "runtime": "31",
+    "history": "1"
+  }
+}

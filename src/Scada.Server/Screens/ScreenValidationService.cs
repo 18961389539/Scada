@@ -40,11 +40,20 @@ public class ScreenValidationService
         var watch = Stopwatch.StartNew();
         var items = new List<ScreenValidationItem>();
         ScreenDocument? expanded = null;
+        // 旧版本（v0）在进入结构校验前先自动迁移；不支持的更高版本保持原样，由结构规则明确拒绝。
+        ScreenDocumentCodec.Migrate(document);
 
         // 1. 既有发布校验管线（结构、模板展开、引用对象、符号快照）保持权威；只按规则归类，不重复报错。
         try
         {
             var tags = await db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, cancellationToken);
+            var templates = await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template")
+                .Select(x => new TemplateGraphRow(x.Key, x.DocumentJson)).ToListAsync(cancellationToken);
+            var publishedScreens = await db.ProcessScreens.AsNoTracking().Where(x => x.PublishedJson != null)
+                .Select(x => new NavigationGraphRow(x.Id, x.PublishedName ?? x.Name, x.PublishedJson!)).ToListAsync(cancellationToken);
+            Run(items, ScreenValidationRules.ComponentIncompatible, () => CheckComponentCompatibility(document, items));
+            Run(items, ScreenValidationRules.ComponentCycle, () => CheckComponentCycles(document, templates, items));
+            Run(items, ScreenValidationRules.ScreenNavigationCycle, () => CheckNavigationCycles(document, selfId, publishedScreens, items));
             var publication = await ScreenPublication.PrepareAsync(db, document, selfId, cancellationToken, access: access);
             expanded = publication.Document;
             AddClassified(items, publication.Issues, document, tags, warning: false);
@@ -68,6 +77,198 @@ public class ScreenValidationService
         Run(items, ScreenValidationRules.DevicePanelReferenceInvalid, () => CheckDevicePanels(scan, items));
 
         return ScreenValidationResult.Create(items, watch.Elapsed, expanded);
+    }
+
+    public sealed record TemplateGraphRow(string Key, string? DocumentJson);
+    public sealed record NavigationGraphRow(int Id, string Name, string DocumentJson);
+
+    // 组件兼容性（错误）：图元专用字段只能出现在声明了对应能力位的组件类型上。
+    // 既有 ScreenValidator 负责取值合法性；本检查补齐“字段放错组件”的兼容性定位。
+    protected virtual void CheckComponentCompatibility(ScreenDocument document, List<ScreenValidationItem> items)
+    {
+        var rule = ScreenValidationRules.Get(ScreenValidationRules.ComponentIncompatible);
+        foreach (var node in document.Nodes ?? [])
+        {
+            if (node is null || string.IsNullOrWhiteSpace(node.Type) || !ScreenNodeRegistry.Specs.ContainsKey(node.Type)) continue;
+            void Incompatible(string field, string capability)
+            {
+                if (items.Any(item => item.RuleId == rule.Id && item.NodeId == node.Id && item.Message.Contains(field, StringComparison.Ordinal)))
+                    return;
+                items.Add(new(rule.Id, rule.Title, rule.Severity, node.Id,
+                    $"组件类型 {node.Type} 不兼容字段 {field}（需要 {capability} 能力），请移除该配置或更换组件类型"));
+            }
+            if (node.Tags is { Count: > 0 } && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.MultiTag))
+                Incompatible("tags", "多测点");
+            if (node.WindowSec is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Window))
+                Incompatible("windowSec", "统计窗口");
+            if (node.States is { Count: > 0 } && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.States))
+                Incompatible("states", "状态映射");
+            if (node.Animation is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Animation))
+                Incompatible("animation", "矢量动画");
+            if (node.Commands is { Count: > 0 } && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.PanelCommands))
+                Incompatible("commands", "设备面板命令");
+            if ((node.ReleaseValue is not null || node.PulseMs is not null || node.MaxHoldMs is not null)
+                && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Momentary))
+                Incompatible("releaseValue/pulseMs/maxHoldMs", "点动或瞬时");
+            if (node.RecipeTemplateId is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Recipe))
+                Incompatible("recipeTemplateId", "配方控件");
+            if (node.LineId is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.OeeLine))
+                Incompatible("lineId", "OEE 产线");
+            if (node.ResetMode is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Reset))
+                Incompatible("resetMode", "复位");
+            if (node.SilenceMinutes is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Silence))
+                Incompatible("silenceMinutes", "消音");
+            if (node.GaugeBands is { Count: > 0 } && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.GaugeBand))
+                Incompatible("gaugeBands", "仪表色带");
+            if (node.Setpoint is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Setpoint))
+                Incompatible("setpoint", "设定值标记");
+            if (node.TableColumns is { Count: > 0 } && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.TableColumns))
+                Incompatible("tableColumns", "表格列");
+            if (node.ChartOptions is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.ChartOptions))
+                Incompatible("chartOptions", "图表选项");
+            if (node.Bindings is { Count: > 0 } && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.TemplateInstance))
+                Incompatible("bindings", "模板实例");
+            if (node.TemplateKey is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.TemplateInstance))
+                Incompatible("templateKey", "模板实例");
+            if (node.Params is { Count: > 0 } && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.TemplateInstance))
+                Incompatible("params", "模板实例");
+            if (node.Symbol is not null && !ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Symbol))
+                Incompatible("symbol", "图库符号");
+        }
+    }
+
+    // 组件循环引用（错误）：模板定义中再次引用自身或形成 A→B→A 的模板依赖链时，
+    // 发布/展开无法得到有限结果；定位到引用环的模板实例。
+    protected virtual void CheckComponentCycles(
+        ScreenDocument document,
+        IReadOnlyList<TemplateGraphRow> templates,
+        List<ScreenValidationItem> items)
+    {
+        var graph = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var row in templates)
+        {
+            var refs = new List<string>();
+            if (ScreenDocumentCodec.TryParse(row.DocumentJson, false, out var templateDoc, out _, out _))
+                foreach (var node in templateDoc.Nodes ?? [])
+                    if (node?.Type == "template" && !string.IsNullOrWhiteSpace(node.TemplateKey) && !refs.Contains(node.TemplateKey))
+                        refs.Add(node.TemplateKey);
+            graph[row.Key] = refs;
+        }
+        var cycles = new List<string[]>();
+        var state = new Dictionary<string, int>(StringComparer.Ordinal);
+        var stack = new List<string>();
+        void Visit(string key)
+        {
+            if (state.TryGetValue(key, out var current))
+            {
+                if (current == 1)
+                {
+                    var start = stack.IndexOf(key);
+                    if (start >= 0)
+                    {
+                        var cycle = stack.Skip(start).Append(key).ToArray();
+                        if (!cycles.Any(existing => existing.SequenceEqual(cycle, StringComparer.Ordinal)))
+                            cycles.Add(cycle);
+                    }
+                }
+                return;
+            }
+            state[key] = 1;
+            stack.Add(key);
+            foreach (var next in graph.GetValueOrDefault(key) ?? [])
+                if (graph.ContainsKey(next)) Visit(next);
+            stack.RemoveAt(stack.Count - 1);
+            state[key] = 2;
+        }
+        foreach (var key in graph.Keys) Visit(key);
+        if (cycles.Count == 0) return;
+
+        var affected = cycles.SelectMany(cycle => cycle).ToHashSet(StringComparer.Ordinal);
+        var rule = ScreenValidationRules.Get(ScreenValidationRules.ComponentCycle);
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in document.Nodes ?? [])
+        {
+            if (node?.Type != "template" || string.IsNullOrWhiteSpace(node.TemplateKey) || !affected.Contains(node.TemplateKey)) continue;
+            var cycle = cycles.First(item => item.Contains(node.TemplateKey, StringComparer.Ordinal));
+            var message = $"组件循环引用：{string.Join(" → ", cycle)}（模板实例“{node.TemplateKey}”无法完成展开）";
+            if (!reported.Add(node.Id + "\u001f" + message)) continue;
+            items.Add(new(rule.Id, rule.Title, rule.Severity, node.Id, message));
+        }
+    }
+
+    // 画面跳转循环（警告）：A→B→A 或 A→B→C→B；运行端可进入但缺少自然返回路径，
+    // 不直接阻断（菜单型画面经常双向跳转），由发布确认提示组态人员核对。
+    protected virtual void CheckNavigationCycles(
+        ScreenDocument document,
+        int? selfId,
+        IReadOnlyList<NavigationGraphRow> publishedScreens,
+        List<ScreenValidationItem> items)
+    {
+        var startId = selfId ?? -1;
+        var names = new Dictionary<int, string>();
+        var edges = new Dictionary<int, List<(int Target, string NodeId)>>();
+        foreach (var row in publishedScreens)
+        {
+            names[row.Id] = row.Name;
+            if (!ScreenDocumentCodec.TryParse(row.DocumentJson, false, out var parsed, out _, out _)) continue;
+            edges[row.Id] = NavigationEdges(parsed);
+        }
+        names[startId] = names.GetValueOrDefault(startId, "当前画面");
+        edges[startId] = NavigationEdges(document);
+
+        var rule = ScreenValidationRules.Get(ScreenValidationRules.ScreenNavigationCycle);
+        var cycles = new List<int[]>();
+        var state = new Dictionary<int, int>();
+        var path = new List<int>();
+        void Visit(int screenId)
+        {
+            if (state.TryGetValue(screenId, out var current))
+            {
+                if (current == 1)
+                {
+                    var existing = path.IndexOf(screenId);
+                    if (existing >= 0)
+                    {
+                        var cycle = path.Skip(existing).Append(screenId).ToArray();
+                        if (!cycles.Any(item => item.SequenceEqual(cycle)))
+                            cycles.Add(cycle);
+                    }
+                }
+                return;
+            }
+            if (path.Count >= 128) return;
+            state[screenId] = 1;
+            path.Add(screenId);
+            foreach (var edge in edges.GetValueOrDefault(screenId) ?? [])
+                Visit(edge.Target);
+            path.RemoveAt(path.Count - 1);
+            state[screenId] = 2;
+        }
+        Visit(startId);
+        if (cycles.Count == 0) return;
+
+        var currentNodes = (document.Nodes ?? []).Where(node =>
+            node is not null && node.Action?.Type is ("navigate" or "popup") && node.Action.ScreenId is > 0).ToList();
+        foreach (var cycle in cycles)
+        {
+            var text = string.Join(" → ", cycle.Select(id => $"{names.GetValueOrDefault(id, $"#{id}")} (#{id})"));
+            var nodeId = currentNodes.FirstOrDefault(node => cycle.Contains(node.Action!.ScreenId!.Value))?.Id
+                ?? currentNodes.FirstOrDefault()?.Id ?? "";
+            items.Add(new(rule.Id, rule.Title, rule.Severity, nodeId,
+                $"画面跳转存在循环引用：{text}；运行端可能缺少自然返回路径，请确认菜单或返回入口"));
+        }
+    }
+
+    private static List<(int Target, string NodeId)> NavigationEdges(ScreenDocument document)
+    {
+        var result = new List<(int Target, string NodeId)>();
+        foreach (var node in document.Nodes ?? [])
+        {
+            if (node is null || node.Action?.Type is not ("navigate" or "popup")) continue;
+            if (node.Action.ScreenId is int target && target > 0)
+                result.Add((target, node.Id));
+        }
+        return result;
     }
 
     private static void Run(List<ScreenValidationItem> items, string ruleId, Action check)

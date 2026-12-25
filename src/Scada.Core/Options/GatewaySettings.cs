@@ -60,4 +60,14 @@ public sealed class GatewaySettings
 
     /// <summary>提前轮换时待生效证书的宽限秒数；首用新证书认证成功后自动转正。</summary>
     public int CertRotationGraceSeconds { get; set; } = 7 * 86400;
+
+    // ── 远程升级/回退治理 ───────────────────────────────────────────────────
+    /// <summary>中心保存网关发布包的目录；为空时取配置库同目录的 gateway-releases。</summary>
+    public string ReleaseStorePath { get; set; } = "";
+
+    /// <summary>单个网关发布包上限，默认 512 MiB。</summary>
+    public long MaxReleasePackageBytes { get; set; } = 512L * 1024 * 1024;
+
+    /// <summary>远程升级/回退操作从排队到被网关领取的最长等待秒数，超时标记 Expired。</summary>
+    public int ReleaseOperationTimeoutSeconds { get; set; } = 86400;
 }

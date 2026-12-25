@@ -33,6 +33,10 @@ public static class ScreenValidationRules
     public const string Advisory = "advisory";
     public const string StructureInvalid = "structure-invalid";
     public const string ValidationFailed = "validation-failed";
+    // v1.1 补充：组件字段兼容性、模板循环引用与画面跳转循环。
+    public const string ComponentIncompatible = "component-incompatible";
+    public const string ComponentCycle = "component-cycle";
+    public const string ScreenNavigationCycle = "screen-navigation-cycle";
 
     // 发布前检查清单：严重错误阻止发布，警告需确认后再发布。
     public static readonly IReadOnlyList<ScreenValidationRule> All =
@@ -55,7 +59,10 @@ public static class ScreenValidationRules
         new(OeeLineUnavailable, "OEE 产线不可用", ScreenValidationSeverities.Warning),
         new(Advisory, "其他发布提示", ScreenValidationSeverities.Warning),
         new(StructureInvalid, "画面结构或引用配置无效", ScreenValidationSeverities.Error),
-        new(ValidationFailed, "发布前检查执行失败", ScreenValidationSeverities.Error)
+        new(ValidationFailed, "发布前检查执行失败", ScreenValidationSeverities.Error),
+        new(ComponentIncompatible, "图元字段与组件类型不兼容", ScreenValidationSeverities.Error),
+        new(ComponentCycle, "组件模板存在循环引用", ScreenValidationSeverities.Error),
+        new(ScreenNavigationCycle, "画面跳转存在循环引用", ScreenValidationSeverities.Warning)
     ];
 
     private static readonly Dictionary<string, ScreenValidationRule> ById = All.ToDictionary(rule => rule.Id, StringComparer.Ordinal);

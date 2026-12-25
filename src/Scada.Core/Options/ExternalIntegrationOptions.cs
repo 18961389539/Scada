@@ -20,6 +20,13 @@ public sealed class ExternalRestOptions
     public int DefaultRateLimitPerMinute { get; set; } = 120;
     // 是否允许用登录 JWT 访问 /api/v1（权限按用户区域授权映射到 scopes）。
     public bool AllowJwt { get; set; } = true;
+    // 是否允许外部 API Key（X-Api-Key / Bearer scada_...）访问 /api/v1。
+    public bool AllowApiKey { get; set; } = true;
+    // 外部 REST 请求/响应上限：与 MCP 保持同一安全量级，超限返回 413。
+    public int MaxRequestBytes { get; set; } = 64 * 1024;
+    public int MaxResponseBytes { get; set; } = 1024 * 1024;
+    // 密钥轮换后的旧密钥宽限期（分钟）；0 表示轮换后旧密钥立即失效。
+    public int SecretRotationGraceMinutes { get; set; } = 60;
 }
 
 public sealed class ExternalTcpOptions

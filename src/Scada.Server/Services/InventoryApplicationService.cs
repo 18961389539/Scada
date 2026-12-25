@@ -8,6 +8,7 @@ using Scada.Data;
 using Scada.Data.Infrastructure;
 using Scada.Server.Auth;
 using Scada.Server.Endpoints;
+using Scada.Server.Assets.Dtos;
 
 namespace Scada.Server.Services;
 

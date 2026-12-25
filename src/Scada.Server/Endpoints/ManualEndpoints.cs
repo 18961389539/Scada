@@ -51,7 +51,7 @@ public static class ManualEndpoints
                     new { result.Id, sectionKey }, ct);
                 return Results.Ok(result);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).Produces<ManualDocumentView>(200).MarkConfigurationWrite();
 
@@ -66,7 +66,7 @@ public static class ManualEndpoints
                     new { result.Id, sectionKey, request.AcceptAuto }, ct);
                 return Results.Ok(result);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).Produces<ManualDocumentView>(200).MarkConfigurationWrite();
 
@@ -80,7 +80,7 @@ public static class ManualEndpoints
                     new { result.Id, result.Role, result.Version }, ct);
                 return Results.Ok(result);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<ManualDocumentView>(200).MarkConfigurationWrite();
 
@@ -92,7 +92,7 @@ public static class ManualEndpoints
                 return EndpointHelpers.BadRequest("手册导出格式须为 html 或 pdf");
             ManualDocumentView view;
             try { view = await service.RequireAsync(id, ct); }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             var name = $"manual-{view.Role}-v{view.Version}";
             if (normalized == "html")
                 return Results.File(ManualService.RenderHtml(view), "text/html; charset=utf-8", name + ".html");

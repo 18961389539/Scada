@@ -3,11 +3,14 @@ using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
+using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Notifications;
 using Scada.Server.Auth;
+using Scada.Server.Infrastructure.Paging;
 using Scada.Core.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace Scada.Server.Endpoints;
 
@@ -23,6 +26,11 @@ public sealed record OutboxConfirmRequest(string? Note);
 /// <summary>通知通道的对外视图：凭据只回显是否已设置与掩码，永不返回明文。</summary>
 public sealed record NotificationChannelView(int Id, string Name, NotificationChannelType Type, bool Enabled, long Revision,
     NotificationChannelSettings? Settings, bool HasSecret, string? Secret);
+public sealed record NotificationChannelStatusView(int ChannelId, string Name, string Type, bool Enabled, string Status,
+    int Pending, int Retrying, int Sent24h, int Failed24h, int DeadLetter, int Reassigned24h,
+    long? LastSuccessTs, long? LastFailureTs, string? LastError, int Routes, long Revision);
+public sealed record NotificationOutboxSummary(int Pending, int Retrying, int Sent24h, int FinalFailed, int DeadLetter,
+    int AcknowledgedDeadLetter, int Reassigned24h, int MaxAttempts, int RetryBaseSec, int RetryMaxSec, int RetentionDays);
 
 // 报警通知配置：通道（含加密凭据）与班次是跨区域对象，需全局配置权限；路由按区域授权，区域管理员只能管理本区域路由。
 public static class NotificationEndpoints
@@ -52,6 +60,7 @@ public static class NotificationEndpoints
             var access = await http.GetAccessAsync();
             var page = await FailedAsync(factory, runtime, includeAcknowledged == true, ct, visibleTo: access, before: before);
             EndpointHelpers.MarkPage(http, page.HasMore, page.Next);
+            PageGovernance.Apply(http, FailedLimit, page.Rows, page.HasMore, setLegacyHeaders: false);
             return Results.Ok(page.Rows.Select(x => new { x.Item.Id, x.Item.AlarmEventId, alarmMessage = x.Message, x.Item.ReportRunId, x.Item.RouteId, x.Item.ChannelId, x.Item.Action, x.Item.Attempts, x.Item.LastError, x.Item.FinishedTs, x.Item.AcknowledgedTs, x.Item.AcknowledgedBy, x.Item.DeliveryKey, x.Item.OutcomeUnknown, x.Item.MayDuplicate, x.Item.AcceptedTs, x.Item.ConfirmedTs, x.Item.ConfirmedBy }));
         });
         outbox.MapPost("/acknowledge", async (OutboxAcknowledgeRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, AlarmNotificationDispatcher dispatcher, CancellationToken ct) =>
@@ -95,13 +104,38 @@ public static class NotificationEndpoints
             else await dispatcher.RefreshStatsAsync(ct);
             return Results.Ok(new { retried = result.Retried, skipped = result.Skipped, reasons = result.Reasons });
         }).MarkConfigurationWrite();
+        // 发件箱汇总：待发/重试中/已发送/最终失败（死信）/已转交与重试策略参数，供运维判断通知通道健康度。
+        outbox.MapGet("/summary", async (IDbContextFactory<RuntimeDbContext> runtime, IOptions<ScadaSettings> options, CancellationToken ct) =>
+        {
+            await using var db = await runtime.CreateDbContextAsync(ct);
+            var rows = await db.NotificationOutbox.AsNoTracking()
+                .Where(x => x.Status != NotificationOutboxStatus.Sent && x.Status != NotificationOutboxStatus.Reassigned
+                    || x.FinishedTs >= ScadaTime.NowMs() - 86_400_000L)
+                .Select(x => new { x.Status, x.Attempts, x.AcknowledgedTs, x.AlarmEventId, x.ReportRunId })
+                .ToListAsync(ct);
+            var settings = options.Value;
+            return Results.Ok(new NotificationOutboxSummary(
+                rows.Count(x => x.Status == NotificationOutboxStatus.Pending || x.Status == NotificationOutboxStatus.Sending),
+                rows.Count(x => (x.Status == NotificationOutboxStatus.Pending || x.Status == NotificationOutboxStatus.Sending) && x.Attempts > 0),
+                rows.Count(x => x.Status == NotificationOutboxStatus.Sent),
+                rows.Count(x => x.Status == NotificationOutboxStatus.Failed && x.AcknowledgedTs == null),
+                rows.Count(x => x.Status == NotificationOutboxStatus.Failed),
+                rows.Count(x => x.Status == NotificationOutboxStatus.Failed && x.AcknowledgedTs != null),
+                rows.Count(x => x.Status == NotificationOutboxStatus.Reassigned),
+                Math.Max(settings.NotificationMaxAttempts, 1),
+                Math.Max(settings.NotificationRetryBaseSec, 0),
+                Math.Max(settings.NotificationRetryMaxSec, 0),
+                Math.Max(settings.NotificationOutboxRetentionDays, 1)));
+        }).Produces<NotificationOutboxSummary>();
 
         // 投递记录与人员确认：值班人员（AckAlarm）按报警区域可见，确认是独立于报警确认的“人员确认”阶段。
         var deliveries = app.MapGroup("/api/notification-outbox").AddEndpointFilter<AuditFailuresFilter>();
         deliveries.MapGet("/recent", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, int? take, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
-            var rows = await RecentAsync(factory, runtime, access, Math.Clamp(take ?? 50, 1, 200), ct);
+            var size = PageLimits.Resolve(access, take);
+            var rows = await RecentAsync(factory, runtime, access, size, ct);
+            PageGovernance.Apply(http, size, rows, rows.Count >= size);
             return Results.Ok(rows);
         }).RequireAuthorization(AccessPolicies.AckAlarm);
         deliveries.MapPost("/{id:long}/confirm", async (long id, OutboxConfirmRequest? body, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct) =>
@@ -143,10 +177,13 @@ public static class NotificationEndpoints
 
         var channels = app.MapGroup("/api/notification-channels").AddEndpointFilter<AuditFailuresFilter>();
         // 路由编辑需要选通道，区域配置员可读通道列表（凭据已脱敏）。
-        channels.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        channels.MapGet("", async (int? take, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
+            var size = PageLimits.Resolve(await http.GetAccessAsync(), take);
             await using var db = await factory.CreateDbContextAsync(ct);
-            return Results.Ok((await db.NotificationChannels.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct)).Select(View).ToList());
+            var page = await PagedQuery.ExecuteAsync(http,
+                db.NotificationChannels.AsNoTracking().OrderBy(x => x.Name).ThenBy(x => x.Id), size, ct);
+            return Results.Ok(page.Items.Select(View).ToList());
         }).RequireAuthorization(AccessPolicies.Configure).Produces<List<NotificationChannelView>>();
 
         channels.MapPost("", async (NotificationChannelRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, ISecretProtector secrets, CancellationToken ct) =>
@@ -189,6 +226,46 @@ public static class NotificationEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        // 通知渠道状态（邮件/短信/Webhook（含企业微信机器人））：按运行库发件箱统计待发、重试、最终失败（死信）、
+        // 最近成功/失败时间与错误，给出 healthy/degraded/dead-letter/disabled 状态，供运维与现场验收核对。
+        channels.MapGet("/status", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct) =>
+        {
+            await using var config = await factory.CreateDbContextAsync(ct);
+            await using var operational = await runtime.CreateDbContextAsync(ct);
+            var now = ScadaTime.NowMs();
+            var since = now - 86_400_000L;
+            var channels = await config.NotificationChannels.AsNoTracking().OrderBy(x => x.Name).ThenBy(x => x.Id).ToListAsync(ct);
+            var routes = await config.NotificationRoutes.AsNoTracking()
+                .Select(x => new { x.Id, x.ChannelId, x.Enabled, x.FallbackChannelId }).ToListAsync(ct);
+            var rows = await operational.NotificationOutbox.AsNoTracking()
+                .Where(x => x.Status == NotificationOutboxStatus.Pending || x.Status == NotificationOutboxStatus.Sending
+                    || x.Status == NotificationOutboxStatus.Failed || x.FinishedTs >= since)
+                .Select(x => new { x.ChannelId, x.Status, x.Attempts, x.FinishedTs, x.CreatedTs, x.AcceptedTs, x.SentTs, x.AcknowledgedTs, x.LastError })
+                .ToListAsync(ct);
+            var items = channels.Select(channel =>
+            {
+                var own = rows.Where(x => x.ChannelId == channel.Id).ToList();
+                var pending = own.Count(x => x.Status == NotificationOutboxStatus.Pending || x.Status == NotificationOutboxStatus.Sending);
+                var retrying = own.Count(x => (x.Status == NotificationOutboxStatus.Pending || x.Status == NotificationOutboxStatus.Sending) && x.Attempts > 0);
+                var sent24h = own.Count(x => x.Status == NotificationOutboxStatus.Sent);
+                var failed24h = own.Count(x => x.Status == NotificationOutboxStatus.Failed);
+                var deadLetter = own.Count(x => x.Status == NotificationOutboxStatus.Failed && x.AcknowledgedTs == null);
+                var reassigned = own.Count(x => x.Status == NotificationOutboxStatus.Reassigned);
+                var lastSuccessTs = own.Where(x => x.Status == NotificationOutboxStatus.Sent).Select(x => x.AcceptedTs ?? x.SentTs).Where(x => x != null).DefaultIfEmpty(null).Max();
+                var lastFailure = own.Where(x => x.Status == NotificationOutboxStatus.Failed)
+                    .OrderByDescending(x => x.FinishedTs ?? x.CreatedTs).FirstOrDefault();
+                var status = !channel.Enabled ? "disabled"
+                    : deadLetter > 0 ? "dead-letter"
+                    : failed24h > 0 ? "degraded"
+                    : retrying > 0 ? "retrying" : "healthy";
+                return new NotificationChannelStatusView(channel.Id, channel.Name, channel.Type.ToString(), channel.Enabled, status,
+                    pending, retrying, sent24h, failed24h, deadLetter, reassigned, lastSuccessTs,
+                    lastFailure?.FinishedTs ?? lastFailure?.CreatedTs, lastFailure?.LastError,
+                    routes.Count(x => x.Enabled && (x.ChannelId == channel.Id || x.FallbackChannelId == channel.Id)),
+                    channel.Revision);
+            }).ToList();
+            return Results.Ok(items);
+        }).Produces<List<NotificationChannelStatusView>>().RequireAuthorization(AccessPolicies.Configure);
 
         channels.MapPost("/{id:int}/test", async (int id, ChannelTestRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, AlarmNotificationDispatcher dispatcher, CancellationToken ct) =>
         {
@@ -213,10 +290,13 @@ public static class NotificationEndpoints
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         var shifts = app.MapGroup("/api/duty-shifts").AddEndpointFilter<AuditFailuresFilter>();
-        shifts.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        shifts.MapGet("", async (int? take, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
+            var size = PageLimits.Resolve(await http.GetAccessAsync(), take);
             await using var db = await factory.CreateDbContextAsync(ct);
-            return Results.Ok(await db.DutyShifts.AsNoTracking().OrderBy(x => x.StartMinute).ToListAsync(ct));
+            var page = await PagedQuery.ExecuteAsync(http,
+                db.DutyShifts.AsNoTracking().OrderBy(x => x.StartMinute).ThenBy(x => x.Id), size, ct);
+            return Results.Ok(page.Items);
         }).RequireAuthorization(AccessPolicies.Configure).Produces<List<DutyShift>>();
 
         shifts.MapPost("", async (DutyShiftRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
@@ -257,12 +337,20 @@ public static class NotificationEndpoints
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         var routes = app.MapGroup("/api/notification-routes").AddEndpointFilter<AuditFailuresFilter>();
-        routes.MapGet("", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        routes.MapGet("", async (int? take, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
+            var size = PageLimits.Resolve(access, take);
             await using var db = await factory.CreateDbContextAsync(ct);
-            var list = await db.NotificationRoutes.AsNoTracking().OrderBy(x => x.AreaId).ThenBy(x => x.Name).ToListAsync(ct);
-            return Results.Ok(list.Where(x => CanRoute(access, x.AreaId)));
+            var query = db.NotificationRoutes.AsNoTracking();
+            if (!access.HasGlobal(Permission.Configure))
+            {
+                var areas = access.AreasWith(Permission.Configure)?.ToArray() ?? [];
+                query = query.Where(x => x.AreaId != null && areas.Contains(x.AreaId.Value));
+            }
+            var page = await PagedQuery.ExecuteAsync(http,
+                query.OrderBy(x => x.AreaId).ThenBy(x => x.Name).ThenBy(x => x.Id), size, ct);
+            return Results.Ok(page.Items);
         }).RequireAuthorization(AccessPolicies.Configure).Produces<List<NotificationRoute>>();
 
         routes.MapPost("", async (NotificationRouteRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>

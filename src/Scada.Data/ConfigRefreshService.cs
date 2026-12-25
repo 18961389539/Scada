@@ -63,7 +63,7 @@ public sealed class ConfigRefreshService(
                     last = current;
                     await snapshot.ReloadAsync(stoppingToken);
                     // 授权模型跟着配置走：用户、角色、区域分配变了就一起失效。
-                    access.Invalidate();
+                    access.Invalidate("config-refresh");
                     if (tracker is not null)
                     {
                         var (changeset, calendarChanged) = await tracker.DiffAfterReloadAsync(snapshot, stoppingToken);

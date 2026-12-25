@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Logging;
+using Scada.Core.Models;
 using Scada.Core.Security;
 
 namespace Scada.Gateway.Hosting;
@@ -33,6 +34,23 @@ public sealed class GatewayClientCertificateSource(GatewayAgentOptions options, 
             return new GatewayCertificateStatus(cert.Subject ?? "", cert.Thumbprint ?? "", cert.NotAfter,
                 notAfterUtc <= until, notAfterUtc <= now);
         }
+    }
+
+    /// <summary>转换为随心跳/status.json 上报的公开状态；不包含私钥、口令或证书文件路径。</summary>
+    public GatewayCertificateReport? Report()
+    {
+        var status = Status;
+        if (status is null) return null;
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var notAfterUtc = status.NotAfter.ToUniversalTime();
+        var days = (int)Math.Floor((notAfterUtc - now).TotalDays);
+        var warning = status.Expired
+            ? $"网关客户端证书已于 {notAfterUtc:yyyy-MM-dd HH:mm} 过期，请立即轮换"
+            : status.ExpiringSoon
+                ? $"网关客户端证书（指纹 {status.Thumbprint}，主题 {status.Subject}）将于 {notAfterUtc:yyyy-MM-dd HH:mm} 过期，请提前轮换"
+                : null;
+        return new(status.Subject, status.Thumbprint, new DateTimeOffset(notAfterUtc).ToUnixTimeMilliseconds(),
+            status.ExpiringSoon, status.Expired, days, warning);
     }
 
     public void EnsureFresh()

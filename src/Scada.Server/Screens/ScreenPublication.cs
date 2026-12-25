@@ -37,7 +37,7 @@ internal static class ScreenPublication
         if (libraryOverride is { Kind: "template" })
         {
             var baseLookup = lookup;
-            var templateDoc = JsonSerializer.Deserialize<ScreenDocument>(libraryOverride.DocumentJson ?? "{}", HmiLibraryEndpoints.Json) ?? new ScreenDocument();
+            var templateDoc = ScreenDocumentCodec.Parse(libraryOverride.DocumentJson ?? "{}");
             var definition = new HmiTemplateDefinition(
                 libraryOverride.Key,
                 libraryOverride.Version ?? 0,

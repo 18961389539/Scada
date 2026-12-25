@@ -63,6 +63,30 @@ describe('serverFormErrors', () => {
 
     expect(serverFormErrors(error, '保存失败').fields).toEqual({ name: '设备名称已存在' }) // i18n-ignore
   })
+
+  it('maps from issue codes and details.field before any text heuristic', () => {
+    const issueCode = {
+      response: {
+        data: {
+          code: 'validation_failed',
+          message: 'Validation failed',
+          issues: [{ code: 'device.serial.portConflict', field: null, message: 'Port is already used' }]
+        }
+      }
+    }
+    const detailField = {
+      response: {
+        data: {
+          code: 'invalid_argument',
+          message: 'Invalid input',
+          details: { field: 'deviceId' }
+        }
+      }
+    }
+
+    expect(serverFormErrors(issueCode, 'Save failed').fields).toEqual({ serialPort: 'Port is already used' })
+    expect(serverFormErrors(detailField, 'Save failed').fields).toEqual({ deviceId: 'Invalid input' })
+  })
 })
 
 describe('field error helpers', () => {

@@ -1,3 +1,4 @@
+import { parseApiError } from '../api/apiError'
 import { errorMessage } from '../api/http'
 
 /** 根据服务端 400 文案猜测应高亮的表单字段（无字段级 errors 时的启发式）。 */
@@ -25,6 +26,27 @@ const FIELD_HINTS: [RegExp, string][] = [
 ]
 
 export type FieldErrorMap = Record<string, string>
+
+const ISSUE_CODE_FIELD_PREFIXES: [string, string][] = [
+  ['tag.name', 'name'],
+  ['tag.address', 'address'],
+  ['tag.device', 'deviceId'],
+  ['device.name', 'name'],
+  ['device.host', 'host'],
+  ['device.port', 'port'],
+  ['device.serial', 'serialPort'],
+  ['alarm.expression', 'expression'],
+  ['alarm.threshold', 'threshold'],
+  ['alarm.delay', 'delaySec'],
+  ['alarm.deadband', 'recoverDeadband'],
+  ['alarm.suppressTag', 'suppressTagId']
+]
+
+function fieldForCode(code: string | undefined): string {
+  if (!code) return ''
+  const hit = ISSUE_CODE_FIELD_PREFIXES.find(([prefix]) => code === prefix || code.startsWith(prefix + '.'))
+  return hit?.[1] ?? ''
+}
 
 /** 服务端结构化校验问题（与 EndpointHelpers.ApiIssue 对应）。 */
 export interface ServerIssue {
@@ -73,10 +95,16 @@ export function serverFormErrors(error: unknown, fallback: string, preferredFiel
   const issues = readServerIssues(error)
   const fields: FieldErrorMap = {}
   for (const issue of issues) {
-    const field = issue.field?.trim()
+    const field = issue.field?.trim() || fieldForCode(issue.code)
     const text = issue.message?.trim()
     if (!field || !text) continue
     fields[field] = fields[field] ? `${fields[field]}；${text}` : text
+  }
+  if (Object.keys(fields).length === 0) {
+    const api = parseApiError(error)
+    const detailField = api?.details.field
+    const field = fieldForCode(api?.code) || (typeof detailField === 'string' ? detailField.trim() : '')
+    if (field && message) fields[field] = message
   }
   return {
     message,

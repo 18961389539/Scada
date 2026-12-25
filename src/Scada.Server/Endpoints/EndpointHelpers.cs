@@ -42,7 +42,13 @@ public static class EndpointHelpers
     public static IResult ValidationProblem(IReadOnlyList<ApiIssue> issues, string? message = null)
     {
         if (issues.Count == 0) return BadRequest(message ?? "请求无效");
-        return ApiProblem.ValidationFailed(issues, message ?? issues[0].Message);
+        var details = new Dictionary<string, object?>
+        {
+            ["issueCount"] = issues.Count,
+            ["field"] = issues.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.Field))?.Field,
+            ["issueCodes"] = issues.Select(x => x.Code).Distinct(StringComparer.Ordinal).Take(10).ToArray()
+        };
+        return ApiProblem.ValidationFailed(issues, message ?? issues[0].Message, details);
     }
 
     public static ApiIssue ToApiIssue(this ValidationIssue issue, int? row = null) =>

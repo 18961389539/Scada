@@ -11,6 +11,8 @@
     "test:e2e:build": "vue-tsc -b && vite build --mode e2e && npm run check:bundle && dotnet build ../src/Scada.Server/Scada.Server.csproj -c Release --nologo -v:q && dotnet build ../tools/Scada.OpcSimulator/Scada.OpcSimulator.csproj -c Release --nologo -v:q && dotnet build ../src/Scada.Gateway.Host/Scada.Gateway.Host.csproj -c Release --nologo -v:q",
     "test:e2e": "npm run test:e2e:build && playwright test",
     "test:smoke": "playwright test --grep \"core:|@smoke\"",
+    "perf:p1-13": "npm run build && playwright test tests/legacy-pc-performance.spec.ts",
+    "perf:p1-13:check": "node scripts/check-legacy-pc-performance.mjs",
     "check:bundle": "node scripts/bundle-check.mjs",
     "check:hygiene": "node scripts/hygiene-check.mjs",
     "lint": "eslint src tests",

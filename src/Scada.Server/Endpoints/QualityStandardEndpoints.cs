@@ -101,7 +101,9 @@ public static class QualityStandardEndpoints
             if (standard.Status != QualityStandardStatus.Draft)
                 return EndpointHelpers.BadRequest("已发布或已停用的标准不能直接修改，请新建版本");
             if (request.Revision is long revision && revision != standard.Revision)
-                return ApiProblem.Conflict("检验标准已被他人修改，请刷新后重试", extra: [("currentRevision", standard.Revision)]);
+                return ApiProblem.Conflict("检验标准已被他人修改，请刷新后重试", null, ApiErrorCodes.VersionConflict,
+                    ("currentRevision", standard.Revision),
+                    ("details", new Dictionary<string, object?> { ["currentRevision"] = standard.Revision, ["field"] = "revision" }));
             if (await ValidateAsync(db, http, request, ct) is { } error) return error;
             standard.Name = request.Name!.Trim();
             standard.ProductId = request.ProductId;

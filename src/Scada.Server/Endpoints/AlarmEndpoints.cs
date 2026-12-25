@@ -13,6 +13,10 @@ namespace Scada.Server.Endpoints;
 
 public sealed record AlarmAckRequest(string? Note);
 public sealed record AlarmNoteRequest(string? Note);
+public sealed record AlarmSuppressRequest(string? Reason, int? Minutes = null);
+public sealed record AlarmUnsuppressRequest(string? Note = null);
+public sealed record AlarmEscalateRequest(string? Note = null);
+public sealed record AlarmActionResponse(bool Success, object Alarm);
 
 /// <summary>A filtered alarm page and its exact visible result count.</summary>
 public sealed record AlarmPageResponse(IReadOnlyList<object> Items, int Total, int Offset, int Limit, bool Capped);
@@ -23,9 +27,13 @@ public static class AlarmEndpoints
     public static object View(AlarmEvent x, AccessContext? access = null) => new
     {
         x.Id, x.TagId, x.DeviceId, x.GatewayId, x.RuleId, x.Level, x.Category, x.Consequence, x.ResponseTimeSec,
-        x.Value, x.StartTs, x.EndTs, x.EndReason, x.AckUser, x.AckTs, x.Message, x.MessageEn,
-        x.Shelved, x.Suppressed, x.SuppressReason, x.Chattering, x.FirstOut, x.FirstUp, x.Simulated,
+        x.Value, x.StartTs, x.EndTs, x.EndReason, x.AckUser, x.AckTs, x.AckNote, x.Message, x.MessageEn,
+        x.Shelved, x.Suppressed, x.SuppressReason, x.SuppressSource, x.SuppressedBy, x.SuppressedTs, x.SuppressUntilTs,
+        x.Escalated, x.EscalatedTs, x.EscalationCount, x.OutOfService, x.MergedCount, x.FloodAreaId, x.CorrelationId,
+        x.Chattering, x.FirstOut, x.FirstUp, x.Simulated,
         state = AlarmStates.Of(x),
+        status = AlarmStateMachine.StatusOf(x).ToString(),
+        annunciated = AlarmStates.Annunciated(x),
         areas = Areas(access, x)
     };
 
@@ -249,6 +257,10 @@ public static class AlarmEndpoints
                 .ToList();
             var areaNames = await db.Areas.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
             var policy = options.Value;
+            var escalated = await alarmService.CountAsync(null, null, cancellationToken: ct, liveOnly: true,
+                filter: VisibilityFilter(access, Permission.View) with { State = AlarmListState.Escalated });
+            var closedRecent = await alarmService.CountAsync(DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds(), null,
+                cancellationToken: ct, filter: VisibilityFilter(access, Permission.View) with { State = AlarmListState.Closed });
             // 报警引擎诊断：订阅拒收量、边沿回放进度、监控缺口、状态转换表与最近一次主备切换。
             var alarmEngine = http.RequestServices.GetService<AlarmEngine>();
             var engineDiagnostics = alarmEngine?.Diagnostics();
@@ -293,6 +305,18 @@ public static class AlarmEndpoints
                 simulatedRtnUnack = counts.SimulatedRtnUnack,
                 shelvedRules = shelf.Active.Count(x => visibleRuleIds.Contains(x.RuleId)),
                 outOfServiceRules = visibleRules.Count(x => x.OutOfService),
+                statusCounts = new
+                {
+                    normal = 0,
+                    active = counts.Unack,
+                    acknowledged = counts.Acked,
+                    shelved = counts.Shelved,
+                    suppressed = counts.Suppressed,
+                    escalated,
+                    outOfService = visibleRules.Count(x => x.OutOfService),
+                    returned = counts.RtnUnack,
+                    closed = closedRecent
+                },
                 flood,
                 floodGuard = new
                 {
@@ -313,11 +337,72 @@ public static class AlarmEndpoints
                 stateMachine = new
                 {
                     table = AlarmStateMachine.Table,
+                    unifiedStates = Enum.GetNames<AlarmStatus>(),
+                    unifiedTable = AlarmStateMachine.UnifiedTable,
                     lastRoleTransition = engineDiagnostics?.LastRoleTransition,
                     lastRoleTransitionTs = engineDiagnostics?.LastRoleTransitionTs
                 }
             });
         }).RequireAuthorization(AccessPolicies.View);
+
+        group.MapPost("/{id:int}/suppress", async (
+            int id,
+            AlarmSuppressRequest request,
+            HttpContext http,
+            AlarmService alarmService,
+            IDbContextFactory<RuntimeDbContext> runtime,
+            CancellationToken cancellationToken) =>
+        {
+            if (await RequireAlarmAsync(http, runtime, id, $"抑制报警 #{id}", cancellationToken) is { } denied) return denied;
+            var result = await alarmService.SuppressAsync(id, http.User.GetUserName(), request.Reason, request.Minutes, cancellationToken);
+            if (!result.Success) return result.RejectCode == "alarm.not_found" ? Results.NotFound() : EndpointHelpers.BadRequest(result.Error ?? "报警抑制失败");
+            return Results.Ok(new AlarmActionResponse(true, View(result.Alarm!, await http.GetAccessAsync())));
+        }).Produces<AlarmActionResponse>().RequireAuthorization(AccessPolicies.AckAlarm).AddEndpointFilter<AuditFailuresFilter>().RequireControlSession();
+
+        group.MapPost("/{id:int}/unsuppress", async (
+            int id,
+            AlarmUnsuppressRequest? request,
+            HttpContext http,
+            AlarmService alarmService,
+            IDbContextFactory<RuntimeDbContext> runtime,
+            CancellationToken cancellationToken) =>
+        {
+            if (await RequireAlarmAsync(http, runtime, id, $"解除报警抑制 #{id}", cancellationToken) is { } denied) return denied;
+            var result = await alarmService.UnsuppressAsync(id, http.User.GetUserName(), request?.Note, cancellationToken);
+            if (!result.Success) return result.RejectCode == "alarm.not_found" ? Results.NotFound() : EndpointHelpers.BadRequest(result.Error ?? "解除报警抑制失败");
+            return Results.Ok(new AlarmActionResponse(true, View(result.Alarm!, await http.GetAccessAsync())));
+        }).Produces<AlarmActionResponse>().RequireAuthorization(AccessPolicies.AckAlarm).AddEndpointFilter<AuditFailuresFilter>().RequireControlSession();
+
+        group.MapPost("/{id:int}/escalate", async (
+            int id,
+            AlarmEscalateRequest? request,
+            HttpContext http,
+            AlarmService alarmService,
+            IDbContextFactory<RuntimeDbContext> runtime,
+            CancellationToken cancellationToken) =>
+        {
+            if (await RequireAlarmAsync(http, runtime, id, $"升级报警 #{id}", cancellationToken) is { } denied) return denied;
+            var result = await alarmService.EscalateAsync(id, http.User.GetUserName(), request?.Note, cancellationToken);
+            if (!result.Success) return result.RejectCode == "alarm.not_found" ? Results.NotFound() : EndpointHelpers.BadRequest(result.Error ?? "报警升级失败");
+            return Results.Ok(new AlarmActionResponse(true, View(result.Alarm!, await http.GetAccessAsync())));
+        }).Produces<AlarmActionResponse>().RequireAuthorization(AccessPolicies.AckAlarm).AddEndpointFilter<AuditFailuresFilter>().RequireControlSession();
+
+        group.MapGet("/{id:int}/related", async (
+            int id,
+            int? windowMinutes,
+            HttpContext http,
+            IDbContextFactory<RuntimeDbContext> runtime,
+            AlarmIncidentService incidents,
+            CancellationToken cancellationToken) =>
+        {
+            await using var db = await runtime.CreateDbContextAsync(cancellationToken);
+            var alarm = await db.AlarmEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            if (alarm is null) return Results.NotFound();
+            var access = await http.GetAccessAsync();
+            if (!EndpointHelpers.CanAlarm(access, Permission.View, alarm)) return Results.NotFound();
+            var related = await incidents.GetRelatedAsync(id, windowMinutes ?? 10, cancellationToken);
+            return related is null ? Results.NotFound() : Results.Ok(related);
+        }).Produces<AlarmRelatedReport>().RequireAuthorization(AccessPolicies.View);
 
         group.MapGet("/incidents", async (string? from, string? to, int? windowMinutes, HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] AlarmIncidentService incidents, CancellationToken ct) =>
         {

@@ -37,6 +37,8 @@ public class ConfigDbContext : DbContext
     public DbSet<CalcJobPublication> CalcJobPublications => Set<CalcJobPublication>();
     public DbSet<ScriptLibrary> ScriptLibraries => Set<ScriptLibrary>();
     public DbSet<User> Users => Set<User>();
+    // 密码历史：禁止复用近期用过的口令，只保存哈希。
+    public DbSet<UserPasswordHistory> PasswordHistory => Set<UserPasswordHistory>();
     public DbSet<Area> Areas => Set<Area>();
     public DbSet<AccessRole> AccessRoles => Set<AccessRole>();
     public DbSet<UserRoleAssignment> UserRoleAssignments => Set<UserRoleAssignment>();
@@ -113,6 +115,10 @@ public class ConfigDbContext : DbContext
 
     public DbSet<SiteOperationsSettings> SiteOperationsSettings => Set<SiteOperationsSettings>();
 
+    // 授权模型版本与跨节点失效通知：与权限/设备/标签写操作同事务维护，见 AddAuthorizationModelVersion 迁移。
+    public DbSet<AuthorizationModelVersion> AuthorizationModelVersions => Set<AuthorizationModelVersion>();
+    public DbSet<AuthorizationModelChangeEvent> AuthorizationModelChangeEvents => Set<AuthorizationModelChangeEvent>();
+
     public override int SaveChanges(bool acceptAllChangesOnSuccess) { PrepareForSave(); return base.SaveChanges(acceptAllChangesOnSuccess); }
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { PrepareForSave(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
 
@@ -167,6 +173,26 @@ public class ConfigDbContext : DbContext
         // 否则另一个 DbContext 的实体会被一起建进当前模型（凭空多出几十张表）。
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ConfigDbContext).Assembly,
             type => type.Namespace == "Scada.Data.Configurations.Config");
+
+        // 数据版本单例：Id 固定为 1，由数据库触发器递增，应用层只读。
+        modelBuilder.Entity<AuthorizationModelVersion>(entity =>
+        {
+            entity.ToTable("AuthorizationModelVersion"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Version).HasDefaultValue(1L);
+            entity.Property(x => x.ChangedAt).HasDefaultValue(0L);
+            entity.Property(x => x.ChangedBy).IsRequired().HasMaxLength(100).HasDefaultValue("system");
+            entity.Property(x => x.ChangeType).IsRequired().HasMaxLength(64).HasDefaultValue("init");
+        });
+        modelBuilder.Entity<AuthorizationModelChangeEvent>(entity =>
+        {
+            entity.ToTable("AuthorizationModelChangeEvent"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Version).IsRequired();
+            entity.Property(x => x.ChangedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ChangeType).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.SourceNodeId).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.Version).IsUnique();
+            entity.HasIndex(x => x.ChangedAt);
+        });
 
         // 写接口幂等键：与业务写入同库同事务，重启后仍可重放首次响应。
         modelBuilder.Entity<IdempotencyRecord>(entity =>
@@ -483,6 +509,13 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.SignatureSha256).IsRequired().HasMaxLength(64);
             entity.Property(x => x.RecordedBy).IsRequired().HasMaxLength(100);
             entity.HasIndex(x => new { x.RunId, x.SignerRole }).IsUnique();
+        });
+        // 密码历史：内联配置，保持模型配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
+        modelBuilder.Entity<UserPasswordHistory>(entity =>
+        {
+            entity.ToTable("PasswordHistory"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.PasswordHash).IsRequired().HasMaxLength(500);
+            entity.HasIndex(x => new { x.UserId, x.Id });
         });
     }
 }

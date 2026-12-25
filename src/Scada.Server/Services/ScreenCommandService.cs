@@ -95,6 +95,7 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
     {
         if (!ValidName(name)) return ScreenCommandResult.Failed(ScreenCommandError.InvalidName, "画面名称须为 1～100 个字符");
         if (document is null) return ScreenCommandResult.Failed(ScreenCommandError.EmptyDocument, "画面内容不能为空");
+        var migration = ScreenDocumentCodec.Migrate(document);
         var shapeIssues = ScreenValidator.Validate(document);
         if (shapeIssues.Count > 0)
             return ScreenCommandResult.Failed(ScreenCommandError.InvalidDocument, "画面格式无效", shapeIssues);
@@ -125,7 +126,8 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         screen.Revision++;
         screen.UpdatedTs = now;
         screen.UpdatedBy = actorName;
-        AuditOutbox.Enqueue(db, Audit(actorName, actorUserId, $"保存画面 {screen.Name} r{screen.Revision}", screen.Id, now));
+        AuditOutbox.Enqueue(db, Audit(actorName, actorUserId, $"保存画面 {screen.Name} r{screen.Revision}", screen.Id, now,
+            new { revision = screen.Revision, schemaVersion = document.SchemaVersion, migration }));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -170,14 +172,10 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
             name = version.Name;
         }
 
-        ScreenDocument? document;
-        try { document = JsonSerializer.Deserialize<ScreenDocument>(json, Json); }
-        catch (JsonException ex)
+        if (!ScreenDocumentCodec.TryParse(json, requireNodes: true, out var document, out var migration, out var parseError))
         {
-            return ScreenCommandResult.Failed(ScreenCommandError.Unreadable, "画面内容无法解析: " + ex.Message, screen: screen);
+            return ScreenCommandResult.Failed(ScreenCommandError.Unreadable, parseError ?? "画面内容无法解析", screen: screen);
         }
-        if (document is null)
-            return ScreenCommandResult.Failed(ScreenCommandError.EmptyDocument, "画面内容不能为空", screen: screen);
         if (await ScreenAreaRules.MismatchAsync(db, screen.AreaId, document, cancellationToken) is string mismatch)
             return ScreenCommandResult.Failed(ScreenCommandError.AreaMismatch, mismatch, screen: screen);
 
@@ -218,6 +216,7 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         }
 
         var now = ScadaTime.NowMs();
+        var previousPublishedRevision = screen.PublishedRevision;
         await ProcessScreenHistory.PreserveCurrentAsync(db, screen, cancellationToken);
         screen.PublishedJson = json;
         screen.PublishedName = name;
@@ -230,8 +229,22 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         var action = rollbackToRevision is int from
             ? $"回退画面 {name} r{from} → r{screen.Revision}：{text}"
             : $"发布画面 {name} r{screen.Revision}";
+        // 无版本号的旧草稿首次发布成功后，把可审阅的 v1 草稿写回；回滚不得改动用户草稿。
+        if (rollbackToRevision is null && migration.Changed)
+            screen.DraftJson = ScreenDocumentCodec.Serialize(document);
         ProcessScreenHistory.Record(db, screen, now, actorName, text, kind, rollbackToRevision);
-        AuditOutbox.Enqueue(db, Audit(actorName, actorUserId, action, screen.Id, now));
+        AuditOutbox.Enqueue(db, Audit(actorName, actorUserId, action, screen.Id, now, new
+        {
+            kind,
+            fromRevision = rollbackToRevision,
+            restoredFromRevision = rollbackToRevision,
+            previousPublishedRevision,
+            toRevision = screen.Revision,
+            publishedRevision = screen.PublishedRevision,
+            note = text,
+            schemaVersion = document.SchemaVersion,
+            migration
+        }));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -262,10 +275,11 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
 
     private static bool ValidName(string? name) => !string.IsNullOrWhiteSpace(name) && name.Trim().Length <= 100;
 
-    private static OperationLog Audit(string actorName, int? actorUserId, string action, int screenId, long ts) =>
+    private static OperationLog Audit(string actorName, int? actorUserId, string action, int screenId, long ts, object? details = null) =>
         new()
         {
             UserId = actorUserId, UserName = actorName, Ts = ts, Action = action,
-            Result = "成功", TargetType = "ProcessScreen", TargetId = screenId.ToString()
+            Result = "成功", TargetType = "ProcessScreen", TargetId = screenId.ToString(),
+            Details = details is null ? null : JsonSerializer.Serialize(details, Json)
         };
 }

@@ -82,6 +82,7 @@ export interface AlarmRulesPaths {
                 query?: {
                     format?: string;
                     tagId?: number | string;
+                    background?: boolean;
                 };
                 header?: never;
                 path?: never;

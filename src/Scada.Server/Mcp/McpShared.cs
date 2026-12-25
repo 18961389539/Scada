@@ -89,10 +89,17 @@ internal static class McpAuditLog
 // 区域目录同时服务 list_areas 工具与 scada://areas 资源，避免两处计数口径分叉。
 internal static class McpAreaCatalog
 {
-    internal static async Task<McpAreaList> ListAsync(IDbContextFactory<ConfigDbContext> factory, CancellationToken cancellationToken)
+    internal static async Task<McpAreaList> ListAsync(IDbContextFactory<ConfigDbContext> factory, CancellationToken cancellationToken,
+        IReadOnlySet<int>? visibleAreas = null)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var areas = await db.Areas.AsNoTracking().OrderBy(x => x.Id).Take(101).ToListAsync(cancellationToken);
+        var areaQuery = db.Areas.AsNoTracking();
+        if (visibleAreas is not null)
+        {
+            var ids = visibleAreas.ToArray();
+            areaQuery = ids.Length == 0 ? areaQuery.Where(_ => false) : areaQuery.Where(x => ids.Contains(x.Id));
+        }
+        var areas = await areaQuery.OrderBy(x => x.Id).Take(101).ToListAsync(cancellationToken);
         var deviceCounts = await db.Devices.AsNoTracking().GroupBy(x => x.AreaId)
             .Select(g => new { AreaId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.AreaId, x => x.Count, cancellationToken);

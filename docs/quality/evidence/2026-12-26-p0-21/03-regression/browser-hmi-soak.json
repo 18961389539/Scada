@@ -1,0 +1,18 @@
+{
+  "TestName": "browser-hmi-refresh-reconnect-soak",
+  "GeneratedAtUtc": "2026-12-25T18:11:08.095Z",
+  "Scale": "regression",
+  "DurationSeconds": 20.05,
+  "ConfiguredDurationSeconds": 20,
+  "ReconnectIntervalMs": 8000,
+  "TagId": 1,
+  "RefreshCount": 73,
+  "ReconnectCycles": 3,
+  "ReconnectFailures": 0,
+  "UnhandledPageErrors": 0,
+  "PageErrors": [],
+  "HeapStartBytes": 23097886,
+  "HeapEndBytes": 29470470,
+  "HeapGrowthRatio": 0.27589468577340803,
+  "Passed": true
+}

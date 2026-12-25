@@ -1,6 +1,7 @@
 using Microsoft.Extensions.FileProviders;
 using Scada.Core.Options;
 using Scada.Server.Endpoints;
+using Scada.Server.External.Rest;
 using Scada.Server.Mcp;
 using Serilog;
 
@@ -27,6 +28,8 @@ internal static class ScadaApiPipeline
             app.UseMiddleware<Scada.Server.Middleware.ReverseProxyWarning>();
         }
 
+        // 追踪号最先建立：后续认证拒绝、限流、版本错误、静态与健康响应都能返回同一个 X-Trace-Id。
+        app.UseMiddleware<Scada.Server.Middleware.TraceIdMiddleware>();
         app.UseSerilogRequestLogging();
         // 安全头紧随其后：静态资源、API 与异常响应都要带上同一套，晚于静态文件就漏掉了首屏。
         app.UseMiddleware<Scada.Server.Middleware.SecurityHeaders>();
@@ -41,9 +44,15 @@ internal static class ScadaApiPipeline
         });
         // 压缩必须在本地化外层：本地化要读取明文 JSON 再翻译，翻译后的结果再交给压缩。
         app.UseResponseCompression();
+        // 分页响应头与响应体积监控：排在压缩之后，统计的是未压缩 JSON 大小。
+        app.UseMiddleware<Scada.Server.Infrastructure.Query.QueryGovernanceMiddleware>();
         // 英文界面：翻译 /api 响应中的提示文字（异常处理产生的提示也会被翻译）。
         app.UseMiddleware<Scada.Server.Localization.ResponseLocalization>();
         app.UseExceptionHandler();
+        // 兜底空错误响应：Results.NotFound()/Forbid()/Unauthorized() 等历史端点不写 body，
+        // 这里统一补成带稳定错误码、traceId、details 的 ProblemDetails。位于本地化外层以内，
+        // 因此英文界面也会翻译这里生成的提示。
+        app.UseStatusCodePages(Scada.Server.Endpoints.ApiProblem.HandleStatusCodeAsync);
         // 请求超时：默认策略保护读请求，长任务端点用 WriteTimeoutPolicy 单独放宽。
         app.UseRequestTimeouts();
         app.UseCors("web");
@@ -101,6 +110,8 @@ internal static class ScadaApiPipeline
             });
         }
         app.UseMiddleware<Scada.Server.Ha.HaStandbyMiddleware>();
+        // 外部 REST 在认证/模型绑定前统一加版本、追踪号并限制请求体大小。
+        app.UseScadaExternalRestGuard(externalRest);
         app.UseAuthentication();
         // 限流排在认证之后：分区器要按 userId 分配配额。放在审计之前是刻意的——
         // 被拒绝的高频请求如果逐条写审计，等于用磁盘换攻击者的 CPU。
@@ -123,7 +134,12 @@ internal static class ScadaApiPipeline
             await next();
             if (context.Response.StatusCode == StatusCodes.Status404NotFound && !context.Response.HasStarted
                 && context.GetEndpoint() is null && context.Request.Path.StartsWithSegments("/api"))
-                await ApiProblem.FromStatus(404, $"接口不存在：{context.Request.Path}").ExecuteAsync(context);
+                await ApiProblem.Create(
+                    StatusCodes.Status404NotFound,
+                    ApiErrorCodes.RouteNotFound,
+                    $"接口不存在：{context.Request.Path}",
+                    Scada.Core.Models.ScadaErrorCategory.Business,
+                    details: new Dictionary<string, object?> { ["path"] = context.Request.Path.Value }).ExecuteAsync(context);
         });
         app.UseScadaMcp();
         app.MapScadaMcp();

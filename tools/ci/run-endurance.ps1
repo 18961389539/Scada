@@ -75,7 +75,7 @@ param(
     [string]$Commit = '',
     [int]$StartupTimeoutSeconds = 30,
     [int]$HeartbeatIntervalSeconds = 30,
-    [int]$MetricsIntervalSeconds = 300,
+    [int]$MetricsIntervalSeconds = 60,
     [int]$PhaseReportIntervalSeconds = 3600
 )
 
@@ -625,13 +625,24 @@ function New-MetricsSample {
         }
     }
     $testWorkingSet = 0L
+    $testPrivateBytes = 0L
     $testCpuSeconds = 0.0
+    $testThreadCount = 0
+    $testHandleCount = 0
     $procCount = 0
     foreach ($processId in $treePids) {
         $p = $procMap[$processId]
         $testWorkingSet += [long]$p.WorkingSetSize
+        $testPrivateBytes += [long]$p.PageFileUsage * 1024L
         $testCpuSeconds += ([double]$p.UserModeTime + [double]$p.KernelModeTime) / 1e7
+        $testThreadCount += [int]$p.ThreadCount
+        $testHandleCount += [int]$p.HandleCount
         $procCount++
+    }
+    $processRestartCount = 0
+    if ($Previous -and $Previous.ContainsKey('testPid') -and [int]$Previous.testPid -gt 0) {
+        if ($Previous.ContainsKey('processRestartCount')) { $processRestartCount = [int]$Previous.processRestartCount }
+        if ($rootPid -gt 0 -and $rootPid -ne [int]$Previous.testPid) { $processRestartCount++ }
     }
     $workerWorkingSet = 0L
     try { $workerWorkingSet = [long](Get-Process -Id $PID).WorkingSet64 } catch { }
@@ -655,6 +666,8 @@ function New-MetricsSample {
     $target = [double]$RunMeta.targetDurationSeconds
     return [ordered]@{
         timestampUtc = $now.ToUniversalTime().ToString('o')
+        tsUtc = $now.ToUniversalTime().ToString('o')
+        source = 'process-tree'
         runId = [string]$RunMeta.runId
         scale = [string]$RunMeta.scale
         acceptanceMode = [string]$RunMeta.classification.mode
@@ -664,12 +677,21 @@ function New-MetricsSample {
         standardDurationSeconds = [double]$RunMeta.standardDurationSeconds
         progressPercent = if ($target -gt 0) { [math]::Round([math]::Min(100d, $elapsed / $target * 100d), 2) } else { 0 }
         stage = [string]$RunState.stage
+        targetPid = if ($rootPid -gt 0) { $rootPid } else { $null }
         testPid = $rootPid
+        processRestartCount = $processRestartCount
         testProcessCount = $procCount
         testProcessAlive = ($procCount -gt 0)
+        cpuSeconds = [math]::Round($testCpuSeconds, 2)
+        memoryWorkingSetBytes = $testWorkingSet
+        privateMemoryBytes = $testPrivateBytes
+        threadCount = $testThreadCount
+        fileHandleCount = $testHandleCount
         testWorkingSetBytes = $testWorkingSet
         testCpuSeconds = [math]::Round($testCpuSeconds, 2)
         testCpuPercent = $cpuPercent
+        testThreadCount = $testThreadCount
+        testHandleCount = $testHandleCount
         workerWorkingSetBytes = $workerWorkingSet
         systemFreeMemoryMb = $freeMb
         systemTotalMemoryMb = $totalMb
@@ -832,6 +854,12 @@ function Reset-EnduranceReportDirectory {
             Remove-Item -LiteralPath $file.FullName -Force
         }
     }
+    $metricsDir = Join-Path $Directory 'metrics'
+    if (Test-Path -LiteralPath $metricsDir -PathType Container) {
+        foreach ($file in Get-ChildItem -LiteralPath $metricsDir -File -ErrorAction SilentlyContinue) {
+            Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
 }
 
 function Test-EnduranceReportDirectoryWritable {
@@ -908,12 +936,58 @@ function Invoke-RunSync {
     $startedAt = (Get-Date).ToUniversalTime()
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $dotnetWorkDir = [System.IO.Path]::GetTempPath()
+    $dotnetExe = try { (Get-Command dotnet -ErrorAction Stop).Source } catch { 'dotnet' }
+    $testProcess = $null
+    $samplerProcess = $null
     Push-Location $dotnetWorkDir
     try {
-        & dotnet @testArgs
-        $exitCode = $LASTEXITCODE
+        if ($resolvedReport) {
+            $metricsDir = Join-Path $resolvedReport 'metrics'
+            [void][System.IO.Directory]::CreateDirectory($metricsDir)
+            $testStdout = Join-Path $resolvedReport 'test.stdout.log'
+            $testStderr = Join-Path $resolvedReport 'test.stderr.log'
+            $testProcess = Start-Process -FilePath $dotnetExe -ArgumentList (ConvertTo-ProcessArguments $testArgs) `
+                -WorkingDirectory $dotnetWorkDir -PassThru -RedirectStandardOutput $testStdout -RedirectStandardError $testStderr -WindowStyle Hidden
+            $samplerScript = Join-Path $PSScriptRoot 'collect-endurance-metrics.ps1'
+            $samplerOut = Join-Path $metricsDir 'sampler.stdout.log'
+            $samplerErr = Join-Path $metricsDir 'sampler.stderr.log'
+            $samplerArgs = @(
+                '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $samplerScript,
+                '-TargetPid', [string]$testProcess.Id, '-StopWhenProcessExits',
+                '-IntervalSeconds', [string][Math]::Max(1, $MetricsIntervalSeconds),
+                '-DurationSeconds', [string][Math]::Max(60, [int]$target.TotalSeconds + 300),
+                '-OutputDir', $metricsDir
+            )
+            $samplerProcess = Start-Process -FilePath $script:PwshExe -ArgumentList (ConvertTo-ProcessArguments $samplerArgs) `
+                -WorkingDirectory $script:Root -PassThru -RedirectStandardOutput $samplerOut -RedirectStandardError $samplerErr -WindowStyle Hidden
+            $testProcess.WaitForExit()
+            $exitCode = $testProcess.ExitCode
+            if (-not $samplerProcess.WaitForExit(10000)) {
+                try { Stop-Process -Id $samplerProcess.Id -Force -ErrorAction SilentlyContinue } catch { }
+            }
+            if ($exitCode -ne 0) {
+                foreach ($log in @($testStdout, $testStderr)) {
+                    if (Test-Path -LiteralPath $log) {
+                        Write-Host "--- $(Split-Path -Leaf $log) ---"
+                        Get-Content -LiteralPath $log -Tail 80 | ForEach-Object { Write-Host $_ }
+                    }
+                }
+            }
+        }
+        else {
+            & dotnet @testArgs
+            $exitCode = $LASTEXITCODE
+        }
     }
     finally {
+        if ($testProcess -and -not $testProcess.HasExited) {
+            try { Stop-Process -Id $testProcess.Id -Force -ErrorAction SilentlyContinue } catch { }
+        }
+        if ($samplerProcess -and -not $samplerProcess.HasExited) {
+            try { Stop-Process -Id $samplerProcess.Id -Force -ErrorAction SilentlyContinue } catch { }
+        }
+        if ($testProcess) { try { $testProcess.Dispose() } catch { } }
+        if ($samplerProcess) { try { $samplerProcess.Dispose() } catch { } }
         Pop-Location
     }
     $stopwatch.Stop()
@@ -994,6 +1068,27 @@ function Invoke-RunSync {
                 if (-not $failureReason) { $failureReason = "正式验收未通过：$($runReport.conclusion)" }
             }
             Write-Host "[endurance] 验收结论：$($runReport.conclusion)"
+        }
+        if ([bool]$classification.official -and $exitCode -eq 0) {
+            $thresholdScript = Join-Path $PSScriptRoot 'check-endurance-thresholds.mjs'
+            $thresholdLines = @(& node $thresholdScript --report-dir $resolvedReport --scale $Scale --commit $commitHash 2>&1)
+            $thresholdCode = $LASTEXITCODE
+            foreach ($line in $thresholdLines) { Write-Host ([string]$line) }
+            if ($thresholdCode -ne 0) {
+                $status = 'failed'
+                $exitCode = 1
+                $detail = (@($thresholdLines | Select-Object -Last 8) -join '；')
+                $failureReason = "正式验收阈值/指标/P0-21 验收矩阵门禁未通过：$detail"
+                $runState.status = $status
+                $runState.exitCode = $exitCode
+                $runState.interruptionReason = $failureReason
+                try {
+                    $null = Write-RunReportFile -RunKey $runIdValue -RunMeta $runMeta -RunState $runState -Status $status `
+                        -ReportsSourceDir $resolvedReport -OutputDir $resolvedReport -RunDirOverride $resolvedReport -ActualDurationSeconds $elapsed
+                }
+                catch { Write-Host "[endurance] 覆盖失败状态报告失败：$($_.Exception.Message)" }
+                Write-Host "[endurance] $failureReason"
+            }
         }
     }
 
@@ -1491,6 +1586,25 @@ function Invoke-Worker {
             $runState.exitCode = $exitCode
             if (-not $runState.interruptionReason) { $runState.interruptionReason = "正式验收未通过：$($report.conclusion)" }
             Write-JsonAtomic -Path (Join-Path $runDir 'state.json') -Value $runState
+        }
+        if ([bool]$runMeta.official -and $exitCode -eq 0) {
+            $thresholdScript = Join-Path $PSScriptRoot 'check-endurance-thresholds.mjs'
+            $thresholdLines = @(& node $thresholdScript --report-dir $runDir --scale ([string]$runMeta.scale) --commit ([string]$runMeta.commit) 2>&1)
+            $thresholdCode = $LASTEXITCODE
+            foreach ($line in $thresholdLines) { Write-WorkerLine $logPath ([string]$line) }
+            if ($thresholdCode -ne 0) {
+                $status = 'failed'
+                $exitCode = 1
+                $detail = (@($thresholdLines | Select-Object -Last 8) -join '；')
+                $runState.status = $status
+                $runState.exitCode = $exitCode
+                $runState.interruptionReason = "正式验收阈值/指标/P0-21 验收矩阵门禁未通过：$detail"
+                Write-JsonAtomic -Path (Join-Path $runDir 'state.json') -Value $runState
+                try {
+                    $report = Write-RunReportFile -StateRootValue $stateRootValue -RunKey $RunId -RunMeta $runMeta -RunState $runState -Status $status -ReportsSourceDir $reportsDir
+                }
+                catch { Write-WorkerLine $logPath "覆盖阈值门禁失败报告失败：$($_.Exception.Message)" }
+            }
         }
         if ($report) {
             Write-WorkerLine $logPath "运行结束：status=$status，验收结论=$($report.conclusion)，报告=$runDir\run-report.md"

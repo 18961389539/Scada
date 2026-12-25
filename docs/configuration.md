@@ -82,6 +82,7 @@
 | `OpenBrowserOnStart` | `（无）` | — | 交互式双击启动后自动打开默认浏览器；未显式配置时仅生产环境生效，开发与自动化不弹窗。 |
 | `ConfigDbPath` | `"data/scada.db"` | ✓ | — |
 | `DriverPluginRoot` | `（无）` | — | 外部驱动插件目录。为空时（默认）不加载任何外部程序集。 配置目录后仍须把 DLL 的 SHA-256 写入 DriverPluginAllowSha256；插件自带的托管/非托管依赖 也要逐一并入允许列表，未列入的程序集一律拒绝（只校验主文件等于给替换依赖留后门）。 覆盖已有内置协议还须写入 DriverPluginOverrideProtocols；IEC 61850 无内置实现，只需通过允许列表。 |
+| `DriverPluginRequireSignature` | `（无）` | — | — |
 | `RuntimeDbPath` | `""` | — | 空字符串表示与配置库同目录的 runtime.db。报警、命令账本、网关收件箱和 OEE 采样写在这里。 |
 | `OpcPkiRoot` | `（无）` | — | — |
 | `CapacitySampleIntervalSeconds` | `300` | ✓ | 容量历史采样周期与保留天数（采样文件位于配置库同目录，不占用历史目录空间）。 |
@@ -263,6 +264,16 @@
 | `RealtimeHeartbeatMs` | `5000` | ✓ | 常值点周期校准（轻量心跳）间隔毫秒：采集在数值/质量不变时不推总线，缓存时间戳仍随采样推进； 推送侧按此周期把时间戳已推进的常值点补发给界面，刷新新鲜度。0 关闭。 |
 | `RealtimeMaxSubscribeBatchSize` | `500` | ✓ | 实时订阅单次请求规模上限：客户端按批发送 Subscribe/Unsubscribe 与 Snapshot，超限时服务端返回明确错误。 |
 | `RealtimeMaxSnapshotBatchSize` | `500` | ✓ | — |
+| `RealtimeMaxSubscriptionsPerClient` | `5000` | — | 实时连接连续性：单客户端订阅总量上限（超出部分不生效并在结果中拒绝）。 |
+| `RealtimeClientRateLimitPerSecond` | `50` | — | 每客户端请求令牌桶：每秒补充令牌数；Subscribe/Unsubscribe/Snapshot/Resume 共享，心跳与确认不占用。 |
+| `RealtimeClientRateLimitBurst` | `200` | — | 每客户端请求令牌桶突发容量，覆盖重连时的大批量快照/订阅请求。 |
+| `RealtimeEventBufferCapacity` | `4096` | — | 每逻辑会话事件补发环形缓冲条数上限（超出淘汰最旧事件并标记补发截断）。 |
+| `RealtimeResumeWindowMs` | `120_000` | — | 断线后保留停放订阅与补发缓冲的恢复窗口毫秒数，超时由巡检回收。 |
+| `RealtimeSubscriptionIdleTimeoutMs` | `300_000` | — | 长时间未使用订阅回收：连接超过该时长没有任何订阅/快照/确认/心跳请求时，服务端清空其订阅并推进订阅版本。 |
+| `RealtimeSlowClientSendTimeoutMs` | `10_000` | — | 慢客户端背压：单次发送超时后取消并断开慢连接、清空待发队列，避免消息无限堆积。 |
+| `RealtimeOutboundMaxPendingValues` | `4096` | — | 每连接出站队列按测点合并待发值的兜底上限（实际容量取与单客户端订阅上限的较大值）。 |
+| `RealtimeOutboundBatchSize` | `256` | — | 每连接单次出站 values 消息最多携带的测点条数。 |
+| `RealtimeSubscriptionSweepIntervalMs` | `5_000` | — | 实时订阅巡检周期（空闲回收、运行中无权限清理、过期断线会话回收）。 |
 
 ### Control
 
@@ -318,6 +329,7 @@
 |---|---|---|
 | `DriverPluginAllowSha256` | `string[]` | — |
 | `DriverPluginOverrideProtocols` | `string[]` | — |
+| `DriverPluginTrustedPublicKeys` | `string[]` | 驱动插件签名信任根（RSA PEM 公钥）。配置后要求每个加载的 DLL 旁有 <Dll>.sig（RSA-SHA256 PKCS#1 v1.5 对 DLL 原始字节签名，Base64 文本）；DriverPluginRequireSignature=true 且未配置公钥时一律拒绝加载。 |
 | `BackupTargets` | `List<BackupTargetOptions>` | — |
 | `CollectorTargetAllowlist` | `List<string>` | 采集侧出站目标策略：默认只允许环回与内网地址，避免把公网 IP 误配成设备后对外发起连接。 白名单支持精确 IP、CIDR（如 10.20.0.0/16）与 *.域 后缀；配置白名单后主机名也必须命中。 |
 | `NotificationTargetAllowlist` | `List<string>` | 通知出站白名单：公网 IP 必须命中此名单或内置云邮件/短信网关。域名默认放行。 |

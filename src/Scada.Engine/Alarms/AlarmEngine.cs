@@ -57,6 +57,10 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
     private readonly Dictionary<int, Queue<long>> _raiseHistory = new();
     // 被洪水自动抑制的报警实例；洪水退出时逐个恢复，避免把条件抑制误解除。
     private readonly HashSet<int> _floodSuppressed = new();
+    // 被设备维护工单自动屏蔽的报警实例；工单完成/取消后恢复，人工/条件抑制优先保留。
+    private readonly HashSet<int> _maintenanceSuppressed = new();
+    private Dictionary<int, string> _maintenanceDevices = new();
+    private long _maintenanceRefreshAt;
 
     private readonly AlarmEvaluator _evaluator = new();
     private readonly Dictionary<int, int> _activeEventIds = new();
@@ -596,25 +600,44 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 var existing = await db.AlarmEvents.FirstOrDefaultAsync(x => x.RuleId == rule.Id && x.EndTs == null, cancellationToken);
                 if (existing is not null)
                 {
-                    // 主备接管/边沿重放再次触发：状态机判定为 already-active（拒绝重复创建），复用未结束事件。
-                    _ = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(existing), AlarmLifecycleEvent.Raise);
+                    // 主备接管/边沿重放再次触发：状态机判定为 already-active（拒绝重复创建），复用未结束事件并记录合并次数。
+                    var duplicate = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(existing), AlarmLifecycleEvent.Raise);
+                    _ = AlarmStateMachine.DecideStatus(existing, AlarmLifecycleEvent.Raise);
+                    if (!duplicate.Allowed)
+                    {
+                        existing.MergedCount++;
+                        db.AlarmActivities.Add(new AlarmActivity
+                        {
+                            AlarmEventId = existing.Id, Ts = transition.Value.Ts, Action = "merge",
+                            Note = "重复触发已合并到未关闭报警，不新建事件",
+                            CorrelationId = CorrelationContext.Current
+                        });
+                        await db.SaveChangesAsync(cancellationToken);
+                        await NotifyAsync(existing, "change", cancellationToken);
+                    }
                     _evaluator.RestoreActive(rule.Id);
                     _activeEventIds[rule.Id] = existing.Id;
                     _activeSimulated[rule.Id] = existing.Simulated;
                     _suppressed[rule.Id] = existing.Suppressed;
+                    if (existing.SuppressSource == "Maintenance" || existing.SuppressSource == "Flood") _suppressed[rule.Id] = true;
                     RememberTransition(rule.Id, transition);
                     latched = true;
                     return;
                 }
 
+                // 设备维护期间自动屏蔽：工单进行中/挂起或资产处于 Maintenance 时，新报警照常记录但标记
+                // Suppressed(Maintenance) 不发声、不外发，工单结束自动解除。
+                await RefreshMaintenanceAsync(ScadaTime.NowMs(), cancellationToken);
+                var maintenanceReason = tag.DeviceId is int dev && _maintenanceDevices.TryGetValue(dev, out var work) ? work : null;
                 var decision = _flood.OnRaise(areaId, transition.Value.Ts, transition.Value.Simulated || DeviceOf(tag) is { SimulationEnabled: true });
                 var alarm = NewAlarm(tag, rule, transition, end: false);
-                ApplyFlags(alarm, rule, transition.Value.Ts);
+                ApplyFlags(alarm, rule, transition.Value.Ts, maintenanceReason);
                 var floodSuppressed = ShouldSuppressByFlood(alarm, rule, decision) && !decision.Entered;
                 if (floodSuppressed)
                 {
                     alarm.Suppressed = true;
                     alarm.SuppressReason = FloodReason(areaId, decision.Count);
+                    alarm.SuppressSource = "Flood";
                 }
 
                 // 设备级首出：同一设备当前没有其他同类（正式或演练）活动报警时，本条就是本次报警片段的根因候选。
@@ -624,6 +647,8 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
 
                 db.AlarmEvents.Add(alarm);
                 db.AlarmActivities.Add(Activity(alarm, "raise", RaiseNote(alarm)));
+                if (alarm.Suppressed && alarm.SuppressSource == "Maintenance")
+                    db.AlarmActivities.Add(Activity(alarm, "suppress", alarm.SuppressReason));
                 await AlarmEventOutboxWriter.AddAsync(db, alarm, "raise", transition.Value.Ts, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 _occupancy.Add(alarm.DeviceId, alarm.Simulated);
@@ -632,6 +657,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 latched = true;
                 _suppressed[rule.Id] = alarm.Suppressed;
                 if (floodSuppressed) TrackFloodSuppressed(areaId, alarm.Id);
+                if (alarm.SuppressSource == "Maintenance") _maintenanceSuppressed.Add(alarm.Id);
                 RecordReplayAlarm(rule, tag, alarm, transition, "raise");
                 await NotifyAsync(alarm, "raise", cancellationToken);
 
@@ -687,14 +713,17 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 // 洪水抑制随报警恢复结束：恢复记录仍应进入操作员视图（RTN 未确认）。
                 var wasFlood = _floodSuppressed.Remove(eventId);
                 if (wasFlood) _flood.RemoveSuppressed(areaId, eventId);
+                _maintenanceSuppressed.Remove(eventId);
                 alarm.EndTs = transition.Value.Ts;
                 if (rule.OutOfService) alarm.EndReason = Trim($"停用：{rule.OutOfServiceReason}", 100);
                 else if (!rule.Enabled) alarm.EndReason = "规则已禁用";
+                alarm.OutOfService = rule.OutOfService;
                 if (wasFlood)
                 {
                     var keep = rule.SuppressMode == AlarmSuppressMode.None ? null : SuppressionReason(rule);
                     alarm.Suppressed = keep is not null;
                     alarm.SuppressReason = keep;
+                    alarm.SuppressSource = keep is null ? null : "Condition";
                 }
 
                 _suppressed.Remove(rule.Id);
@@ -797,6 +826,8 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
     // 候选来自内存里的活动规则报警，区域用测点当前配置判断，只按这些 Id 回表。
     private async Task OnFloodEnteredAsync(int? areaId, AlarmFloodDecision decision, CancellationToken cancellationToken)
     {
+        // 洪水触发系统级告警（独立于是否自动抑制低等级报警）；区域/全局路由均可收到。
+        await EnsureFloodSystemAlarmAsync(areaId, decision, cancellationToken);
         if (!_flood.AutoSuppress && !_flood.FirstOutEnabled) return;
         var ids = ActiveOfficialEventIdsInArea(areaId);
         if (ids.Count == 0) return;
@@ -827,10 +858,14 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 ? candidates.Where(x => x.Id != first?.Id && x.Level <= _flood.SuppressMaxLevel).ToList()
                 : [];
             var reason = FloodReason(areaId, decision.Count);
+            var floodNow = ScadaTime.NowMs();
             foreach (var alarm in suppressed)
             {
                 alarm.Suppressed = true;
                 alarm.SuppressReason = reason;
+                alarm.SuppressSource = "Flood";
+                alarm.SuppressedBy = "system:flood";
+                alarm.SuppressedTs ??= floodNow;
                 if (alarm.RuleId is int ruleId) _suppressed[ruleId] = true;
                 TrackFloodSuppressed(areaId, alarm.Id);
                 db.AlarmActivities.Add(Activity(alarm, "suppress", reason));
@@ -849,35 +884,117 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
     private async Task ReleaseFloodSuppressionAsync(int? areaId, CancellationToken cancellationToken)
     {
         var ids = _flood.ReleaseSuppressed(areaId);
-        if (ids.Count == 0) return;
+        if (ids.Count > 0)
+        {
+            try
+            {
+                await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
+                var alarms = await db.AlarmEvents.Where(x => ids.Contains(x.Id)).ToListAsync(cancellationToken);
+                var changed = new List<(AlarmEvent Alarm, string Action)>();
+                foreach (var alarm in alarms)
+                {
+                    if (!_floodSuppressed.Remove(alarm.Id)) continue;
+                    // 人工/维护抑制优先：洪水退出不能静默解除这些来源的抑制。
+                    if (alarm.EndTs is null && alarm.Suppressed && alarm.SuppressSource is "Manual" or "Maintenance")
+                    {
+                        if (alarm.RuleId is int rid) _suppressed[rid] = true;
+                        continue;
+                    }
+                    var rule = alarm.RuleId is int ruleId && _rules.TryGetValue(ruleId, out var found) ? found : null;
+                    var reason = rule is null || rule.SuppressMode == AlarmSuppressMode.None ? null : SuppressionReason(rule);
+                    alarm.Suppressed = reason is not null;
+                    alarm.SuppressReason = reason;
+                    alarm.SuppressSource = reason is null ? null : "Condition";
+                    if (reason is null)
+                    {
+                        alarm.SuppressedBy = null;
+                        alarm.SuppressedTs = null;
+                        alarm.SuppressUntilTs = null;
+                    }
+                    if (alarm.RuleId is int id) _suppressed[id] = alarm.Suppressed;
+                    if (alarm.EndTs is null)
+                    {
+                        var action = reason is null ? "unsuppress" : "suppress";
+                        db.AlarmActivities.Add(Activity(alarm, action, reason ?? "洪水结束"));
+                        changed.Add((alarm, action));
+                    }
+                }
+
+                await AlarmEventOutboxWriter.AddRangeAsync(db, changed.Select(x => (x.Alarm, x.Action)), cancellationToken: cancellationToken);
+                await db.SaveChangesAsync(cancellationToken);
+                foreach (var (alarm, action) in changed) await NotifyAsync(alarm, action, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "解除洪水抑制失败");
+            }
+        }
+        await CloseFloodSystemAlarmAsync(areaId, cancellationToken);
+    }
+
+    // 报警洪水系统级告警：进入洪水时新建一条无测点/无设备的诊断类 Critical 报警（同一区域去重），
+    // 写发件箱走统一通知路由（标签/区域为空时按洪水区域路由），洪水退出时自动恢复关闭。
+    private async Task EnsureFloodSystemAlarmAsync(int? areaId, AlarmFloodDecision decision, CancellationToken cancellationToken)
+    {
         try
         {
             await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
-            var alarms = await db.AlarmEvents.Where(x => ids.Contains(x.Id)).ToListAsync(cancellationToken);
-            var changed = new List<(AlarmEvent Alarm, string Action)>();
-            foreach (var alarm in alarms)
+            var exists = await db.AlarmEvents.AsNoTracking().AnyAsync(x =>
+                x.EndTs == null && x.FloodAreaId == areaId && x.RuleId == null && x.TagId == null && x.DeviceId == null
+                && x.Category == AlarmCategory.Diagnostic, cancellationToken);
+            if (exists) return;
+            var now = ScadaTime.NowMs();
+            var areaName = areaId is int id
+                ? (_config.TryGetArea(id, out var found) ? found.Name : $"区域 #{id}")
+                : "全部区域";
+            var minutes = Math.Max(1, (int)(AlarmFloodGuard.WindowMs / 60000));
+            var alarm = new AlarmEvent
             {
-                if (!_floodSuppressed.Remove(alarm.Id)) continue;
-                var rule = alarm.RuleId is int ruleId && _rules.TryGetValue(ruleId, out var found) ? found : null;
-                var reason = rule is null || rule.SuppressMode == AlarmSuppressMode.None ? null : SuppressionReason(rule);
-                alarm.Suppressed = reason is not null;
-                alarm.SuppressReason = reason;
-                if (alarm.RuleId is int id) _suppressed[id] = alarm.Suppressed;
-                if (alarm.EndTs is null)
-                {
-                    var action = reason is null ? "unsuppress" : "suppress";
-                    db.AlarmActivities.Add(Activity(alarm, action, reason ?? "洪水结束"));
-                    changed.Add((alarm, action));
-                }
-            }
-
-            await AlarmEventOutboxWriter.AddRangeAsync(db, changed.Select(x => (x.Alarm, x.Action)), cancellationToken: cancellationToken);
+                Level = AlarmLevel.Critical,
+                Category = AlarmCategory.Diagnostic,
+                Consequence = AlarmConsequence.Major,
+                Value = decision.Count,
+                StartTs = now,
+                FloodAreaId = areaId,
+                Message = Trim($"报警洪水：{areaName} {minutes} 分钟内 {decision.Count} 条报警，触发系统级告警", 500),
+                MessageEn = Trim($"Alarm flood: {decision.Count} alarms in {minutes} min in {areaName}; system-level alarm raised", 500),
+                CorrelationId = CorrelationContext.Current ?? CorrelationContext.NewId()
+            };
+            db.AlarmEvents.Add(alarm);
+            db.AlarmActivities.Add(Activity(alarm, "raise", "报警洪水触发系统级告警"));
+            await AlarmEventOutboxWriter.AddAsync(db, alarm, "raise", now, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
-            foreach (var (alarm, action) in changed) await NotifyAsync(alarm, action, cancellationToken);
+            await NotifyAsync(alarm, "system", cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "解除洪水抑制失败");
+            _logger.LogWarning(ex, "创建报警洪水系统级告警失败");
+        }
+    }
+
+    internal async Task CloseFloodSystemAlarmAsync(int? areaId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
+            var alarms = await db.AlarmEvents.Where(x =>
+                x.EndTs == null && x.FloodAreaId == areaId && x.RuleId == null && x.TagId == null && x.DeviceId == null
+                && x.Category == AlarmCategory.Diagnostic).ToListAsync(cancellationToken);
+            if (alarms.Count == 0) return;
+            var now = ScadaTime.NowMs();
+            foreach (var alarm in alarms)
+            {
+                alarm.EndTs = now;
+                alarm.EndReason = "报警洪水结束";
+                db.AlarmActivities.Add(Activity(alarm, "recover", "报警洪水结束"));
+            }
+            await AlarmEventOutboxWriter.AddRangeAsync(db, alarms.Select(x => (x, "recover")), now, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            foreach (var alarm in alarms) await NotifyAsync(alarm, "system-recover", cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "关闭报警洪水系统级告警失败");
         }
     }
 
@@ -1272,6 +1389,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                         : null;
                     alarm.Suppressed = keep is not null;
                     alarm.SuppressReason = keep;
+                    alarm.SuppressSource = keep is not null ? "Condition" : null;
                     dirty = true;
                 }
 
@@ -1281,7 +1399,22 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                     _activeEventIds[ruleId] = alarm.Id;
                     _activeSimulated[ruleId] = alarm.Simulated;
                     _suppressed[ruleId] = alarm.Suppressed;
+                    if (alarm.Suppressed && alarm.SuppressSource == "Maintenance") _maintenanceSuppressed.Add(alarm.Id);
                 }
+            }
+
+            // 洪水状态不跨重启保留：上一进程遗留的报警洪水系统级告警随引擎重启关闭恢复。
+            var staleFloodSystems = await db.AlarmEvents
+                .Where(x => x.EndTs == null && x.FloodAreaId != null && x.RuleId == null && x.TagId == null && x.DeviceId == null)
+                .ToListAsync(cancellationToken);
+            foreach (var alarm in staleFloodSystems)
+            {
+                alarm.EndTs = now;
+                alarm.EndReason = "报警洪水结束（引擎重启）";
+                db.AlarmActivities.Add(new AlarmActivity
+                {
+                    AlarmEventId = alarm.Id, Ts = now, Action = "recover", Note = "报警洪水结束（引擎重启）"
+                });
             }
 
             var staleOffline = await db.AlarmEvents
@@ -1293,7 +1426,9 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 alarm.EndTs = now;
             }
 
-            if (dirty || staleOffline.Count > 0)
+            if (staleFloodSystems.Count > 0)
+                await AlarmEventOutboxWriter.AddRangeAsync(db, staleFloodSystems.Select(x => (x, "recover")), now, cancellationToken);
+            if (dirty || staleOffline.Count > 0 || staleFloodSystems.Count > 0)
             {
                 await db.SaveChangesAsync(cancellationToken);
             }
@@ -1362,7 +1497,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
         }
     }
 
-    private void ApplyFlags(AlarmEvent alarm, AlarmRule rule, long now)
+    private void ApplyFlags(AlarmEvent alarm, AlarmRule rule, long now, string? maintenanceReason = null)
     {
         alarm.Shelved = _shelf.IsShelved(rule.Id);
         // 新建时若抑制条件无法判定（含仿真条件对正式报警），按不抑制处理，宁可多报。
@@ -1370,6 +1505,17 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
         {
             alarm.Suppressed = reason is not null;
             alarm.SuppressReason = reason;
+            alarm.SuppressSource = reason is null ? null : "Condition";
+            alarm.SuppressedTs = reason is null ? null : now;
+        }
+        if (maintenanceReason is not null)
+        {
+            // 设备维护自动屏蔽优先于条件抑制：原因明确指向维护工单/资产维护状态。
+            alarm.Suppressed = true;
+            alarm.SuppressReason = Trim($"设备维护：{maintenanceReason}", 200);
+            alarm.SuppressSource = "Maintenance";
+            alarm.SuppressedTs = now;
+            alarm.SuppressedBy = "system:maintenance";
         }
 
         // 抖动：窗口内触发次数达到阈值即标记。演练默认不计入正式抖动窗口，避免一次演练把后续正式报警标成抖动。
@@ -1413,29 +1559,31 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
         return true;
     }
 
-    // 定时处理：暂挂到期、活动报警的抑制状态随条件变化。
+    // 定时处理：暂挂到期、人工抑制到期、设备维护自动屏蔽/解除、洪水退出与条件抑制变化。
     private async Task TickManagementAsync(long now, CancellationToken cancellationToken)
     {
         try
         {
             await _shelf.ExpireDueAsync(now, cancellationToken);
+            await RefreshMaintenanceAsync(now, cancellationToken);
+            await ExpireManualSuppressionAsync(now, cancellationToken);
             foreach (var areaId in _flood.Tick(now)) await ReleaseFloodSuppressionAsync(areaId, cancellationToken);
+            await ReconcileMaintenanceSuppressionAsync(now, cancellationToken);
 
-            var rules = _rules.Values.Where(x => x.SuppressMode != AlarmSuppressMode.None).ToDictionary(x => x.Id);
             foreach (var (ruleId, eventId) in _activeEventIds.ToList())
             {
-                if (!rules.TryGetValue(ruleId, out var rule))
+                if (!_rules.TryGetValue(ruleId, out var rule))
                 {
-                    if (_floodSuppressed.Contains(eventId)) continue;
+                    if (_floodSuppressed.Contains(eventId) || _maintenanceSuppressed.Contains(eventId)) continue;
                     if (_suppressed.GetValueOrDefault(ruleId)) await SetSuppressedAsync(eventId, ruleId, null, now, cancellationToken);
                     continue;
                 }
                 if (!TrySuppressionReason(rule, _activeSimulated.GetValueOrDefault(ruleId), out var reason))
                     continue;
-                // 条件抑制未生效时保留洪水抑制，等待洪水退出统一释放。
-                if (reason is null && _floodSuppressed.Contains(eventId)) continue;
+                // 条件抑制未生效时保留洪水/维护抑制，等待对应释放路径统一处理。
+                if (reason is null && (_floodSuppressed.Contains(eventId) || _maintenanceSuppressed.Contains(eventId))) continue;
                 if ((reason is not null) != _suppressed.GetValueOrDefault(ruleId))
-                    await SetSuppressedAsync(eventId, ruleId, reason, now, cancellationToken);
+                    await SetSuppressedAsync(eventId, ruleId, reason, now, cancellationToken, reason is null ? null : "Condition");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1444,15 +1592,152 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
         }
     }
 
-    private async Task SetSuppressedAsync(int eventId, int ruleId, string? reason, long now, CancellationToken cancellationToken)
+    // 读取设备维护期间自动屏蔽清单（工单 InProgress/OnHold 或资产 Maintenance），1 秒节流，避免每拍查库。
+    private async Task RefreshMaintenanceAsync(long now, CancellationToken cancellationToken)
+    {
+        if (_maintenanceRefreshAt != 0 && now - _maintenanceRefreshAt < 1000) return;
+        _maintenanceRefreshAt = now;
+        try
+        {
+            await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+            var orders = await db.MaintenanceWorkOrders.AsNoTracking()
+                .Where(x => x.Status == WorkOrderStatus.InProgress || x.Status == WorkOrderStatus.OnHold)
+                .Select(x => new { x.Id, x.Number, x.DeviceId, x.AssetId, x.Status })
+                .ToListAsync(cancellationToken);
+            var assetIds = orders.Where(x => x.AssetId != null).Select(x => x.AssetId!.Value).Distinct().ToList();
+            var assets = await db.Assets.AsNoTracking()
+                .Where(x => x.DeviceId != null && (assetIds.Contains(x.Id) || x.Status == AssetStatus.Maintenance))
+                .Select(x => new { x.Id, x.Name, x.DeviceId, x.Status })
+                .ToListAsync(cancellationToken);
+            var map = new Dictionary<int, string>();
+            foreach (var asset in assets.Where(x => x.Status == AssetStatus.Maintenance && x.DeviceId is not null))
+                map[asset.DeviceId!.Value] = $"资产维护：{asset.Name}";
+            var byId = assets.ToDictionary(x => x.Id);
+            foreach (var order in orders.OrderBy(x => x.Id))
+            {
+                var deviceId = order.DeviceId ?? (order.AssetId is int aid && byId.TryGetValue(aid, out var asset) ? asset.DeviceId : null);
+                if (deviceId is int id) map[id] = $"工单 {order.Number}（{order.Status}）";
+            }
+            _maintenanceDevices = map;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "读取设备维护状态失败，沿用上一份维护屏蔽清单");
+        }
+    }
+
+    // 设备进入维护：对已活动且未暂挂/未人工抑制的报警补标记 Maintenance 抑制；维护结束：恢复为条件抑制或解除。
+    private async Task ReconcileMaintenanceSuppressionAsync(long now, CancellationToken cancellationToken)
+    {
+        foreach (var (ruleId, eventId) in _activeEventIds.ToList())
+        {
+            var rule = _rules.TryGetValue(ruleId, out var found) ? found : null;
+            var deviceId = rule is not null && _tags.TryGetValue(rule.TagId, out var tag) ? tag.DeviceId : null;
+            var maintenance = deviceId is int id && _maintenanceDevices.TryGetValue(id, out var work) ? work : null;
+            if (maintenance is not null)
+            {
+                if (_maintenanceSuppressed.Contains(eventId) || _floodSuppressed.Contains(eventId)) continue;
+                _maintenanceSuppressed.Add(eventId);
+                if (_suppressed.GetValueOrDefault(ruleId)) continue; // 已有条件抑制：保留条件来源，维护结束后按最新条件恢复
+                await SetSuppressedAsync(eventId, ruleId, Trim($"设备维护：{maintenance}", 200), now, cancellationToken, "Maintenance");
+            }
+            else if (_maintenanceSuppressed.Remove(eventId))
+            {
+                if (_floodSuppressed.Contains(eventId)) continue;
+                string? nextReason = null;
+                if (rule is not null && rule.SuppressMode != AlarmSuppressMode.None && TrySuppressionReason(rule, _activeSimulated.GetValueOrDefault(ruleId), out var condition))
+                    nextReason = condition;
+                // 条件抑制仍在生效且已抑制：保留现状，由条件抑制循环推进后续变化；无条件且未抑制时也无需写库。
+                if ((nextReason is not null) == _suppressed.GetValueOrDefault(ruleId)) continue;
+                await SetSuppressedAsync(eventId, ruleId, nextReason, now, cancellationToken, nextReason is null ? null : "Condition");
+            }
+        }
+    }
+
+    // 人工抑制到期自动解除（未设置到期时间的手动抑制或报警恢复不受影响）。
+    private async Task ExpireManualSuppressionAsync(long now, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
+            var due = await db.AlarmEvents
+                .Where(x => x.EndTs == null && x.Suppressed && x.SuppressSource == "Manual" && x.SuppressUntilTs != null && x.SuppressUntilTs <= now)
+                .ToListAsync(cancellationToken);
+            if (due.Count == 0) return;
+            var changed = new List<AlarmEvent>();
+            foreach (var alarm in due)
+            {
+                alarm.Suppressed = false;
+                alarm.SuppressReason = null;
+                alarm.SuppressSource = null;
+                alarm.SuppressedBy = null;
+                alarm.SuppressedTs = null;
+                alarm.SuppressUntilTs = null;
+                db.AlarmActivities.Add(Activity(alarm, "unsuppress", "人工抑制到期自动解除"));
+                changed.Add(alarm);
+                if (alarm.RuleId is int ruleId) _suppressed[ruleId] = false;
+            }
+            await AlarmEventOutboxWriter.AddRangeAsync(db, changed.Select(x => (x, "unsuppress")), now, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            foreach (var alarm in changed) await NotifyAsync(alarm, "unsuppress", cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "人工抑制到期解除失败");
+        }
+    }
+
+    private async Task SetSuppressedAsync(int eventId, int ruleId, string? reason, long now, CancellationToken cancellationToken, string? source = null)
     {
         await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
         var alarm = await db.AlarmEvents.FirstOrDefaultAsync(x => x.Id == eventId, cancellationToken);
+        if (alarm is null || alarm.EndTs is not null)
+        {
+            _suppressed[ruleId] = reason is not null;
+            return;
+        }
+        // 人工抑制最高优先：条件解除/洪水退出/维护结束都不能静默清除人工抑制。
+        if (alarm.Suppressed && alarm.SuppressSource == "Manual" && source != "Manual")
+        {
+            _suppressed[ruleId] = true;
+            return;
+        }
+        // 维护抑制在维护工单结束前保持；由 ReconcileMaintenanceSuppressionAsync 显式释放。
+        if (alarm.Suppressed && alarm.SuppressSource == "Maintenance" && source is not ("Maintenance" or "Manual") && _maintenanceSuppressed.Contains(eventId))
+        {
+            _suppressed[ruleId] = true;
+            return;
+        }
+        // 洪水抑制由洪水退出统一释放；避免条件抑制变化提前清除。
+        if (reason is null && _floodSuppressed.Contains(eventId))
+        {
+            _suppressed[ruleId] = true;
+            return;
+        }
         _suppressed[ruleId] = reason is not null;
-        if (alarm is null || alarm.EndTs is not null) return;
         alarm.Suppressed = reason is not null;
         alarm.SuppressReason = reason;
-        db.AlarmActivities.Add(Activity(alarm, reason is null ? "unsuppress" : "suppress", reason ?? "抑制条件解除"));
+        alarm.SuppressSource = reason is null ? null : (source ?? "Condition");
+        if (reason is null)
+        {
+            alarm.SuppressedBy = null;
+            alarm.SuppressedTs = null;
+            alarm.SuppressUntilTs = null;
+        }
+        else if (source == "Maintenance")
+        {
+            alarm.SuppressedBy = "system:maintenance";
+            alarm.SuppressedTs ??= now;
+            alarm.SuppressUntilTs = null;
+        }
+        else if (source == "Condition" || source is null)
+        {
+            alarm.SuppressedBy = null;
+            alarm.SuppressedTs ??= now;
+            alarm.SuppressUntilTs = null;
+        }
+        var note = reason ?? (source == "Condition" ? "抑制条件解除" : "抑制解除");
+        db.AlarmActivities.Add(Activity(alarm, reason is null ? "unsuppress" : "suppress", note));
         await AlarmEventOutboxWriter.AddAsync(db, alarm, reason is null ? "unsuppress" : "suppress", now, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await NotifyAsync(alarm, reason is null ? "unsuppress" : "suppress", cancellationToken);

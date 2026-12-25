@@ -24,10 +24,11 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
         var local = await runtime.LocalControlCommands.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         var gatewayRow = await runtime.GatewayCommands.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         var approval = await runtime.ControlRequests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (local is null && gatewayRow is null && approval is null) return null;
+        var central = await runtime.ControlCommands.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (local is null && gatewayRow is null && approval is null && central is null) return null;
 
         var admin = access.HasGlobal(Permission.Configure);
-        if (!admin && !CanSee(access, local, gatewayRow, approval)) return null;
+        if (!admin && !CanSee(access, local, gatewayRow, approval, central)) return null;
 
         GatewayCommandStatus? gateway = null;
         if (gatewayRow is not null)
@@ -55,7 +56,8 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
                 payloadType == CommandPayloadTypes.Text ? gatewayRow?.Text : null,
                 gateway.State, gateway.CreatedTs, gateway.ExpiresTs, gateway.CompletedTs,
                 result, approvalInfo, feedback, manual, manual ? ManualCheckMessage : null,
-                gateway.ErrorCode, gateway.CorrelationId);
+                gateway.ErrorCode, gateway.CorrelationId,
+                gatewayRow?.ResultCode ?? central?.ResultCode ?? gateway.ErrorCode, gatewayRow?.ExecutedAt ?? central?.ExecutedAt);
         }
 
         if (local is not null)
@@ -70,17 +72,35 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
                 payloadType == CommandPayloadTypes.Text ? local.Text : null,
                 local.State, local.CreatedTs, null, local.CompletedTs,
                 result, approvalInfo, feedback, manual, manual ? ManualCheckMessage : null,
-                local.ErrorCode, local.CorrelationId);
+                local.ErrorCode, local.CorrelationId,
+                local.ResultCode ?? central?.ResultCode ?? local.ErrorCode, local.ExecutedAt ?? central?.ExecutedAt);
         }
 
-        var request = approval!;
-        var requestType = request.Text is not null ? CommandPayloadTypes.Text : CommandPayloadTypes.Number;
+        if (approval is not null)
+        {
+            var request = approval;
+            var requestType = request.Text is not null ? CommandPayloadTypes.Text : CommandPayloadTypes.Number;
+            return new CommandTrackingStatus(
+                request.Id, "Approval", requestType, null, null, request.TagId,
+                requestType == CommandPayloadTypes.Text ? null : request.Value,
+                requestType == CommandPayloadTypes.Text ? request.Text : null,
+                EffectiveApprovalStatus(request, now), request.RequestedTs, request.ExpiresTs, request.DecidedTs,
+                null, approvalInfo, feedback, false, null, request.ErrorCode, request.CorrelationId,
+                request.ErrorCode, request.DecidedTs);
+        }
+
+        var row = central!;
+        var centralType = CommandPayloadTypes.Normalize(row.PayloadType);
+        var centralResult = DeserializeCentral(row.ResultJson);
+        var centralManual = centralResult?.Outcome == GatewayCommandOutcome.Unknown
+            || row.Status == Scada.Core.Entities.ControlCommandStatus.Unknown;
         return new CommandTrackingStatus(
-            request.Id, "Approval", requestType, null, null, request.TagId,
-            requestType == CommandPayloadTypes.Text ? null : request.Value,
-            requestType == CommandPayloadTypes.Text ? request.Text : null,
-            EffectiveApprovalStatus(request, now), request.RequestedTs, request.ExpiresTs, request.DecidedTs,
-            null, approvalInfo, feedback, false, null, request.ErrorCode, request.CorrelationId);
+            row.Id, "Control", centralType, null, row.DeviceId, row.TagId,
+            centralType == CommandPayloadTypes.Text ? null : row.RequestedValue,
+            centralType == CommandPayloadTypes.Text ? row.RequestedText : null,
+            row.Status.ToString(), row.RequestedAt, row.ExpireAt, row.CompletedAt,
+            centralResult, null, feedback, centralManual, centralManual ? ManualCheckMessage : null,
+            row.ResultCode, row.CorrelationId, row.ResultCode, row.ExecutedAt);
     }
 
     public async Task<CommandTraceStatus?> TraceAsync(string correlationId, AccessContext access, CancellationToken ct = default)
@@ -90,6 +110,7 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var locals = await runtime.LocalControlCommands.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.CreatedTs).ToListAsync(ct);
         var gateways = await runtime.GatewayCommands.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.CreatedTs).ToListAsync(ct);
+        var centrals = await runtime.ControlCommands.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.RequestedAt).ToListAsync(ct);
         var approvals = await runtime.ControlRequests.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.RequestedTs).ToListAsync(ct);
         var runs = await runtime.ControlSequenceRuns.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.StartedTs).ToListAsync(ct);
 
@@ -104,12 +125,15 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
             : gateways.Where(x => userId is int uid && x.UserId == uid && CanTag(x.TagId)).ToList();
         var visibleApprovals = admin ? approvals
             : approvals.Where(x => userId is int uid && (x.RequestedByUserId == uid || x.DecidedByUserId == uid) && CanTag(x.TagId)).ToList();
+        var visibleCentrals = admin ? centrals
+            : centrals.Where(x => userId is int uid && x.UserId == uid && CanTag(x.TagId)).ToList();
         var visibleRuns = admin ? runs
             : runs.Where(x => userId is int uid && x.StartedByUserId == uid && CanArea(x.AreaId)).ToList();
 
         var allowedIds = visibleLocals.Select(x => x.Id.ToString("D"))
             .Concat(visibleGateways.Select(x => x.Id.ToString("D")))
             .Concat(visibleApprovals.Select(x => x.Id.ToString("D")))
+            .Concat(visibleCentrals.Select(x => x.Id.ToString("D")))
             .ToHashSet(StringComparer.Ordinal);
         var logs = await runtime.OperationLogs.AsNoTracking()
             .Where(x => x.CorrelationId == key)
@@ -120,7 +144,7 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
             (userId is int uid && x.UserId == uid)
             || (x.CommandId is not null && allowedIds.Contains(x.CommandId))
             || (x.TargetId is not null && allowedIds.Contains(x.TargetId))).ToList();
-        if (!admin && visibleLocals.Count == 0 && visibleGateways.Count == 0 && visibleApprovals.Count == 0
+        if (!admin && visibleLocals.Count == 0 && visibleGateways.Count == 0 && visibleApprovals.Count == 0 && visibleCentrals.Count == 0
             && visibleRuns.Count == 0 && visibleLogs.Count == 0)
             return null;
         var activities = await runtime.AlarmActivities.AsNoTracking()
@@ -132,6 +156,7 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
             .Concat(visibleGateways.Select(x => x.UserName))
             .Concat(visibleApprovals.Select(x => x.RequestedBy))
             .Concat(visibleApprovals.Where(x => x.DecidedBy is not null).Select(x => x.DecidedBy!))
+            .Concat(visibleCentrals.Select(x => x.UserName))
             .Concat(visibleRuns.Select(x => x.StartedBy))
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .ToHashSet(StringComparer.Ordinal);
@@ -142,10 +167,20 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
                 x.Id, "Local", null, x.DeviceId, x.TagId,
                 CommandPayloadTypes.Normalize(x.PayloadType) == CommandPayloadTypes.Text ? null : x.Value,
                 CommandPayloadTypes.Normalize(x.PayloadType) == CommandPayloadTypes.Text ? x.Text : null,
-                x.State, DeserializeLocal(x.ResultJson), x.ErrorCode, x.CorrelationId, x.CreatedTs, x.CompletedTs))
+                x.State, DeserializeLocal(x.ResultJson), x.ErrorCode, x.CorrelationId, x.CreatedTs, x.CompletedTs,
+                x.ResultCode ?? x.ErrorCode, x.ExecutedAt))
             .Concat(visibleGateways.Select(x => new CommandTraceCommand(
                 x.Id, "Gateway", x.GatewayId, x.DeviceId, x.TagId, x.Text is null ? x.Value : null, x.Text,
-                x.State, DeserializeGateway(x.ResultJson), x.ErrorCode, x.CorrelationId, x.CreatedTs, x.CompletedTs)))
+                x.State, DeserializeGateway(x.ResultJson), x.ErrorCode, x.CorrelationId, x.CreatedTs, x.CompletedTs,
+                x.ResultCode ?? x.ErrorCode, x.ExecutedAt)))
+            .Concat(visibleCentrals
+                .Where(c => !visibleLocals.Any(l => l.Id == c.Id) && !visibleGateways.Any(g => g.Id == c.Id))
+                .Select(x => new CommandTraceCommand(
+                    x.Id, "Control", null, x.DeviceId, x.TagId,
+                    CommandPayloadTypes.Normalize(x.PayloadType) == CommandPayloadTypes.Text ? null : x.RequestedValue,
+                    CommandPayloadTypes.Normalize(x.PayloadType) == CommandPayloadTypes.Text ? x.RequestedText : null,
+                    x.Status.ToString(), DeserializeCentral(x.ResultJson), x.ResultCode, x.CorrelationId,
+                    x.RequestedAt, x.CompletedAt, x.ResultCode, x.ExecutedAt)))
             .OrderBy(x => x.CreatedTs)
             .ToList();
         var traceApprovals = visibleApprovals.Select(x => new CommandTraceApproval(
@@ -166,19 +201,21 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
             manual, manual ? ManualCheckMessage : null);
     }
 
-    private static bool CanSee(AccessContext access, LocalControlCommand? local, GatewayControlCommand? gateway, ControlRequest? approval)
+    private static bool CanSee(AccessContext access, LocalControlCommand? local, GatewayControlCommand? gateway, ControlRequest? approval,
+        Scada.Core.Entities.ControlCommand? central = null)
     {
         if (access.UserId is not int userId) return false;
         var owners = new List<int>();
         if (local?.UserId is int localUser) owners.Add(localUser);
         if (gateway is { UserId: not 0 }) owners.Add(gateway.UserId);
+        if (central?.UserId is int centralUser) owners.Add(centralUser);
         if (approval is not null)
         {
             owners.Add(approval.RequestedByUserId);
             if (approval.DecidedByUserId is int decidedBy) owners.Add(decidedBy);
         }
         if (!owners.Contains(userId)) return false;
-        var tagId = local?.TagId ?? gateway?.TagId ?? approval?.TagId;
+        var tagId = local?.TagId ?? gateway?.TagId ?? approval?.TagId ?? central?.TagId;
         if (tagId is int tag && !access.CanTag(Permission.View, tag) && !access.CanTag(Permission.Control, tag)) return false;
         return true;
     }
@@ -205,6 +242,13 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
         try { return JsonSerializer.Deserialize<GatewayCommandResult>(json, GatewayProtocol.Json); }
+        catch (JsonException) { return null; }
+    }
+
+    private static GatewayCommandResult? DeserializeCentral(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonSerializer.Deserialize<GatewayCommandResult>(json, LocalJson); }
         catch (JsonException) { return null; }
     }
 

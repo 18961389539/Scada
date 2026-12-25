@@ -9,8 +9,8 @@
     "previous"
   ],
   "current": {
-    "Config": "20261224090910_AddProjectPublishState",
-    "Runtime": "20261225145004_AddConsistencyChecks",
+    "Config": "20261225160550_AddUserMfaAndPasswordHistory",
+    "Runtime": "20261225175516_AddControlCommandFinalValidation",
     "History": "20261213121037_InitialHistory"
   },
   "formalReleases": []

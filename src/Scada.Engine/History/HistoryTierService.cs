@@ -47,6 +47,7 @@ public sealed class HistoryTierService
         var realtimePoints = _realtime?.Snapshot().Count ?? 0;
         var historyBytes = usage.RawBytes + usage.AggregateBytes + usage.JournalBytes + usage.OtherBytes;
         var archiveBytes = archiveMeasure.Bytes;
+        var isPostgres = _history.Capabilities.ProviderId == "postgresql";
         var tiers = new List<HistoryTierUsage>
         {
             new(
@@ -59,12 +60,14 @@ public sealed class HistoryTierService
                 $"内存中 {realtimePoints} 个测点当前值，不占磁盘；采集线程只写内存缓存，不被历史查询阻塞"),
             new(
                 HistoryTier.History.ToString(),
-                "在线历史库（SQLite 分片）",
+                isPostgres ? "在线历史库（PostgreSQL 月分区表）" : "在线历史库（SQLite 分片）",
                 historyBytes,
                 usage.RawFiles + usage.AggregateFiles,
-                _settings.HistoryRoot,
+                isPostgres ? "PostgreSQL:HistoryValue/Agg5Min/AggHour" : _settings.HistoryRoot,
                 $"原始月库保留 {_policy.RawRetentionMonths} 个月；5 分钟聚合 {_policy.FiveMinuteRetentionDays} 天；小时聚合 {(_policy.HourRetentionDays > 0 ? _policy.HourRetentionDays + " 天" : "永久")}",
-                $"原始月库 {usage.RawFiles} 个 / 聚合年库 {usage.AggregateFiles} 个；原始与聚合物理分离，聚合年库按年合并"),
+                isPostgres
+                    ? $"月分区：原始表 {usage.RawFiles} 个 / 聚合表 {usage.AggregateFiles} 个；保留清理只删除已归档并校验通过的月分区"
+                    : $"原始月库 {usage.RawFiles} 个 / 聚合年库 {usage.AggregateFiles} 个；原始与聚合物理分离，聚合年库按年合并"),
             new(
                 HistoryTier.Archive.ToString(),
                 "归档库（压缩校验包）",

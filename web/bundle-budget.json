@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-25",
-  "baseline": "main@631332e，NODE_OPTIONS=--max-old-space-size=4096 的 vite build 实测",
-  "precacheTotalBytes": 6334076,
+  "asOf": "2026-12-26",
+  "baseline": "2026-12-26 含 P1-12 画面版本差异与国际化文案的 vite build 实测",
+  "precacheTotalBytes": 6353162,
   "businessChunkMaxBytes": 1572864,
   "vendorChunkPrefixes": ["vendor-monaco", "vendor-echarts", "editor.worker"]
 }

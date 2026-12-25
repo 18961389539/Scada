@@ -5,11 +5,13 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Oee;
 using Scada.Engine.Reports;
 using Scada.Engine.Traceability;
 using Scada.Server.Endpoints;
+using Scada.Server.Traceability.Dtos;
 using Scada.Server.Services;
 using static Scada.Server.Mcp.McpArgs;
 
@@ -24,7 +26,8 @@ public sealed class McpProductionQueryTools(
     OeeService oee,
     ReportService reports,
     McpQueryBudget queryBudget,
-    QueryConcurrencyBudget mesBudget)
+    QueryConcurrencyBudget mesBudget,
+    IHttpContextAccessor? httpAccessor = null)
 {
     [McpServerTool(Name = "list_production_catalog", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Discover production line, product or shift IDs/names across all areas. kind is lines, products or shifts. Pages contain at most 100 records.")]
@@ -32,6 +35,8 @@ public sealed class McpProductionQueryTools(
         string kind = "lines", int afterId = 0, int limit = 50)
     {
         ValidatePage(afterId, limit);
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        var visibleAreas = McpAccess.VisibleAreas(access);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var query = kind switch
         {
@@ -40,6 +45,13 @@ public sealed class McpProductionQueryTools(
             "shifts" => db.ProductionShifts.AsNoTracking().Select(x => new { x.Id, x.Name, AreaId = (int?)x.AreaId }),
             _ => throw new McpException("kind must be lines, products or shifts.")
         };
+        if (visibleAreas is not null)
+        {
+            var areaIds = visibleAreas.ToArray();
+            query = areaIds.Length == 0
+                ? query.Where(_ => false)
+                : query.Where(x => x.AreaId != null && areaIds.Contains(x.AreaId.Value));
+        }
         var rows = await query.Where(x => x.Id > afterId).OrderBy(x => x.Id).Take(limit + 1).ToListAsync(cancellationToken);
         return new(rows.Take(limit).Select(x => new McpNamedItem(x.Id, x.Name, x.AreaId)).ToArray(),
             rows.Count > limit ? rows[limit - 1].Id : null, ScadaTime.NowMs(), rows.Count > limit);
@@ -54,12 +66,23 @@ public sealed class McpProductionQueryTools(
         ValidateWindow(from, to);
         return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
         {
+            var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct);
             await using var db = await factory.CreateDbContextAsync(ct);
-            await RequireLinesAsync(db, ids, ct);
+            await RequireLinesAsync(db, ids, access, ct);
             if (productId is not null && (productId <= 0 || !await db.ProductionProducts.AnyAsync(x => x.Id == productId, ct)))
                 throw new McpException("Product does not exist.");
+            if (productId is int product)
+            {
+                var productArea = await db.ProductionProducts.AsNoTracking().Where(x => x.Id == product).Select(x => x.AreaId).SingleAsync(ct);
+                if (productArea is int area) McpAccess.RequireArea(access, area);
+            }
             if (shiftId is not null && (shiftId <= 0 || !await db.ProductionShifts.AnyAsync(x => x.Id == shiftId, ct)))
                 throw new McpException("Shift does not exist.");
+            if (shiftId is int shift)
+            {
+                var shiftArea = await db.ProductionShifts.AsNoTracking().Where(x => x.Id == shift).Select(x => x.AreaId).SingleAsync(ct);
+                McpAccess.RequireArea(access, shiftArea);
+            }
             var thresholds = (await oee.GetThresholdsAsync(ct)).Thresholds.Clone();
             thresholds.TopN = Math.Min(thresholds.TopN, 20);
             var result = await oee.AnalyzeAsync(from, to, ids, productId, shiftId, ScadaTime.NowMs(), thresholds, ct);
@@ -88,9 +111,10 @@ public sealed class McpProductionQueryTools(
         ValidateCursor(beforeId, limit);
         return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
         {
+            var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct);
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-            await RequireLinesAsync(db, ids, ct);
+            await RequireLinesAsync(db, ids, access, ct);
             var query = runtime.DowntimeEvents.AsNoTracking().Where(x => ids.Contains(x.LineId) && x.StartTs < to && (x.EndTs == null || x.EndTs > from));
             if (confirmed is not null) query = query.Where(x => x.Confirmed == confirmed);
             if (beforeId is not null) query = query.Where(x => x.Id < beforeId);
@@ -113,9 +137,16 @@ public sealed class McpProductionQueryTools(
             throw new McpException("Traceability requires limit 1-50, SN up to 200 characters, positive job ID and a valid outcome.");
         return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
         {
+            var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct);
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var query = runtime.TraceabilityRecords.AsNoTracking().Where(x => x.Ts >= from && x.Ts <= to);
+            var visibleAreas = McpAccess.VisibleAreas(access);
+            if (visibleAreas is not null)
+            {
+                var areaIds = visibleAreas.ToArray();
+                query = areaIds.Length == 0 ? query.Where(_ => false) : query.Where(x => areaIds.Contains(x.AreaId));
+            }
             if (!string.IsNullOrWhiteSpace(sn)) query = query.Where(x => x.Sn == sn.Trim());
             if (jobId is not null) query = query.Where(x => x.JobId == jobId);
             if (outcome is not null) query = query.Where(x => x.Outcome == outcome);
@@ -147,6 +178,7 @@ public sealed class McpProductionQueryTools(
         return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
         {
             await factory.RequireTagsAsync(ids, ct);
+            McpAccess.RequireTags(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct), ids);
             var result = await reports.BuildStoredAsync(type, ids, from, to, ct);
             return new McpStoredReport(result, "stored_hourly_aggregates", false, ids.Except(result.Series.Select(x => x.TagId)).ToArray());
         }, budgetCt), cancellationToken);
@@ -160,9 +192,16 @@ public sealed class McpProductionQueryTools(
         ValidateWindow(from, to);
         ValidateCursor(beforeId, limit);
         if (templateId is <= 0) throw new McpException("templateId must be positive.");
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
         var query = runtime.ReportRuns.AsNoTracking().Where(x => x.GeneratedTs >= from && x.GeneratedTs <= to);
+        var visibleAreas = McpAccess.VisibleAreas(access);
+        if (visibleAreas is not null)
+        {
+            var areaIds = visibleAreas.ToArray();
+            query = areaIds.Length == 0 ? query.Where(_ => false) : query.Where(x => areaIds.Contains(x.AreaId));
+        }
         if (templateId is not null) query = query.Where(x => x.TemplateId == templateId);
         if (beforeId is not null) query = query.Where(x => x.Id < beforeId);
         var rows = await query.OrderByDescending(x => x.Id).Take(limit + 1)
@@ -178,11 +217,13 @@ public sealed class McpProductionQueryTools(
     {
         ValidatePage(offset, limit);
         if (runId <= 0 || offset > 10000) throw new McpException("runId must be positive and offset must not exceed 10000.");
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
         var row = await runtime.ReportRuns.AsNoTracking().Where(x => x.Id == runId)
-            .Select(x => new { Data = x.DataJson.Length <= 2 * 1024 * 1024 ? x.DataJson : null })
+            .Select(x => new { x.AreaId, Data = x.DataJson.Length <= 2 * 1024 * 1024 ? x.DataJson : null })
             .SingleOrDefaultAsync(cancellationToken) ?? throw new McpException("Report run does not exist.");
+        McpAccess.RequireArea(access, row.AreaId);
         var table = ReadStoredJson<ReportTable>(row.Data, "Report snapshot");
         if (table.Columns is null || table.Rows is null || table.Summary is null || table.Columns.Count > 100
             || table.Rows.Count > 10000 || table.Rows.Any(x => x is null || x.Values is null || x.Values.Length != table.Columns.Count)
@@ -207,10 +248,14 @@ public sealed class McpProductionQueryTools(
         return ids.Distinct().ToArray();
     }
 
-    private static async Task RequireLinesAsync(ConfigDbContext db, int[] ids, CancellationToken ct)
+    private static async Task RequireLinesAsync(ConfigDbContext db, int[] ids, AccessContext access, CancellationToken ct)
     {
-        if (await db.ProductionLines.CountAsync(x => ids.Contains(x.Id), ct) != ids.Length)
+        var rows = await db.ProductionLines.AsNoTracking().Where(x => ids.Contains(x.Id))
+            .Select(x => new { x.Id, x.AreaId }).ToListAsync(ct);
+        if (rows.Count != ids.Length)
             throw new McpException("One or more production lines do not exist.");
+        if (rows.Any(x => !access.Has(Permission.View, x.AreaId)))
+            throw new McpToolException(McpErrorCodes.Forbidden, "One or more production lines are outside the caller's authorized area scope.");
     }
 
     private static void ValidateCursor(long? beforeId, int limit)

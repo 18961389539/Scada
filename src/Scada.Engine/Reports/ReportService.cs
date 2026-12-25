@@ -3,7 +3,9 @@ using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Engine.Calculations;
+using Scada.Engine.History;
 using Microsoft.Extensions.Options;
+using System.Runtime.CompilerServices;
 
 namespace Scada.Engine.Reports;
 
@@ -54,8 +56,22 @@ public sealed class ReportService
         return rows;
     }
 
-    public Task<IReadOnlyList<HistorySeries>> RawAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default) =>
-        _store.QueryRawAsync(tagIds, from, to, cancellationToken);
+    /// <summary>兼容返回列表的原始序列查询：内部走流式读取并按点数上限/超时保护（P1-6）。</summary>
+    public Task<IReadOnlyList<HistorySeries>> RawAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default)
+    {
+        var settings = _options?.Value ?? new ScadaSettings();
+        return _store.ReadRawSeriesBoundedAsync(tagIds, from, to, settings.HistoryQueryMaxReadPoints,
+            TimeSpan.FromSeconds(Math.Clamp(settings.HistoryQueryTimeoutSeconds, 1, 300)), cancellationToken);
+    }
+
+    /// <summary>流式原始序列（按标签分组边读边产出），报表构建等上层调用方默认使用。</summary>
+    public async IAsyncEnumerable<HistorySeries> RawStreamAsync(IReadOnlyCollection<int> tagIds, long from, long to,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var series in _store.StreamRawAsync(tagIds, from, to, cancellationToken)
+                           .GroupSeriesAsync(tagIds, cancellationToken).WithCancellation(cancellationToken))
+            yield return series;
+    }
 
     /// <summary>小时聚合最近一次写入时间（UTC 毫秒）；未落库或旧后端返回 null。</summary>
     public Task<long?> LatestAggregateUpdatedTsAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default) =>
@@ -140,32 +156,37 @@ public sealed class ReportService
         }
 
         var covered = existing.Select(x => (x.TagId, x.Ts)).ToHashSet();
-        var raw = await _store.QueryRawAsync(tagIds, fallbackFrom, windowEnd, cancellationToken);
-        var points = new List<AggregatePoint>();
-        foreach (var series in raw)
+        // 边读边按 (TagId, 小时桶) 累计，不先构造整段原始序列（P1-6）。
+        var accumulators = new Dictionary<(int TagId, long Hour), HourlyAccumulator>();
+        await foreach (var row in _store.StreamRawAsync(tagIds, fallbackFrom, windowEnd, cancellationToken).WithCancellation(cancellationToken))
         {
-            foreach (var group in series.Points.GroupBy(x => AlignToHour(x.Ts)))
+            var hour = AlignToHour(row.Ts);
+            if (covered.Contains((row.TagId, hour))) continue;
+            if (!accumulators.TryGetValue((row.TagId, hour), out var accumulator))
+                accumulators[(row.TagId, hour)] = accumulator = new HourlyAccumulator();
+            if (row.Quality == TagQuality.Good && !row.Simulated && double.IsFinite(row.Value))
             {
-                if (covered.Contains((series.TagId, group.Key)))
-                {
-                    continue;
-                }
-
-                var live = group.Where(x => x.Quality == TagQuality.Good && !x.Simulated && double.IsFinite(x.Value)).ToList();
-                var simulatedCount = group.Count(x => x.Simulated);
-                if (live.Count == 0 && simulatedCount == 0) continue;
-                points.Add(new AggregatePoint(
-                    series.TagId,
-                    group.Key,
-                    live.Count == 0 ? 0 : live.Average(x => x.Value),
-                    live.Count == 0 ? 0 : live.Min(x => x.Value),
-                    live.Count == 0 ? 0 : live.Max(x => x.Value),
-                    live.Count,
-                    simulatedCount));
+                accumulator.Count++;
+                accumulator.Sum += row.Value;
+                if (row.Value < accumulator.Min) accumulator.Min = row.Value;
+                if (row.Value > accumulator.Max) accumulator.Max = row.Value;
             }
+            if (row.Simulated) accumulator.SimulatedCount++;
         }
+        return accumulators.Where(x => x.Value.Count > 0 || x.Value.SimulatedCount > 0)
+            .OrderBy(x => x.Key.TagId).ThenBy(x => x.Key.Hour)
+            .Select(x => new AggregatePoint(x.Key.TagId, x.Key.Hour,
+                x.Value.Count == 0 ? 0 : x.Value.Sum / x.Value.Count,
+                x.Value.Count == 0 ? 0 : x.Value.Min,
+                x.Value.Count == 0 ? 0 : x.Value.Max,
+                (int)x.Value.Count, (int)x.Value.SimulatedCount))
+            .ToList();
+    }
 
-        return points;
+    private sealed class HourlyAccumulator
+    {
+        public long Count, SimulatedCount;
+        public double Sum, Min = double.PositiveInfinity, Max = double.NegativeInfinity;
     }
 
     // 未配置工厂时区时仍按 UTC 整点，与历史库里已有的小时键一致。

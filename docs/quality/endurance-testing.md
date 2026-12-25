@@ -24,7 +24,9 @@
 | `EnduranceProfile.cs` | 规模档位定义与环境变量解析 | 三档正式规模 + 提交检查用的 regression 冒烟档；提供基准/固定负载属性与 `PollIntervalForDevice` |
 | `EnduranceMonitor.cs` | 统一观测与验收门 | 进程 CPU、工作集采样、按指标分类的延迟统计（蓄水池抽样全周期 + 最近 5 分钟固定桶直方图 + 每小时趋势）、死锁/等待超时、注入/观察故障计数、JSON/Markdown 报告；写入基准与负载计数器；拆分「未处理异常」「进程崩溃」两门；CPU 与端到端延迟门按档位阈值判定 |
 | `LatencyStatistics.cs` / `LatencyStatisticsTests.cs` | 延迟统计引擎与统计验收 | Algorithm R 蓄水池抽样（20 万条容量，记录原始总数/实际抽样数与精确最大值）；100 万条已知分布 P95 误差验证、前半段高延迟注入验证、长时内存有界验证 |
-| `web/tests/endurance-latency.spec.ts` | 真实浏览器端到端延迟 | 真实 Scada.Server + 仿真设备 + 真实 Chromium/Edge 页面；测量推送延迟、渲染延迟、端到端延迟并输出浏览器延迟报告（与 C# 总线延迟报告分开归档）；页面实时延迟 P95 门按 `SCADA_ENDURANCE_PAGE_P95_MS` 或 `SCADA_ENDURANCE_SCALE` 档位阈值（300/500/1000 ms）判定 |
+| `BackupEnduranceTests.cs` | 持续写入期间数据库备份与恢复 | 真实 SQLite 历史写入器持续落盘时按档位循环 `BackupService.CreateAsync`、`VerifyAsync`，结束后从最新包还原到空白目录并核对历史库无丢失/无重复 |
+| `HaHeartbeatEnduranceTests.cs` | 主备心跳与零双主 | 两个 `HaCoordinator` 共享第三方文件仲裁，按档位循环执行“主机停机释放租约 → 备机接管 → 旧主机重启回备机”，高频采样双方角色，双主次数必须为 0 |
+| `web/tests/endurance-latency.spec.ts` | 真实浏览器端到端延迟 + HMI 刷新/重连 | 真实 Scada.Server + 仿真设备 + 真实 Chromium/Edge 页面；测量推送/渲染/端到端延迟并输出 `browser-end-to-end-latency.json/.md`；另执行 HMI 持续刷新与周期性断网重连，输出 `browser-hmi-soak.json/.md`（可用 `SCADA_ENDURANCE_BROWSER_SOAK_SECONDS` 设置为正式档位时长） |
 
 测试程序集禁用并行执行（`AssemblyInfo.cs`），因为 CPU/内存指标是进程级的；每个用例内部仍可并发驱动被测算子。
 
@@ -91,14 +93,15 @@
 
 | 验收项目 | 建议目标 | 测试判定口径 |
 |---|---|---|
-| 稳态内存增长 | ≤10% | 运行 ≥ 48h：最后 24h 工作集均值相对前 24h 均值增长 ≤10%；不足 48h（含 8h 小型档）：预热后末段 25% 均值相对中前段 25% 均值增长 ≤10%（口径见 `EnduranceMonitor.ComputeSteadyStateGrowth`） |
+| 稳态内存增长 | ≤10% 且无持续单调增长 | 运行 ≥ 48h：最后 24h 工作集均值相对前 24h 均值增长 ≤10%；不足 48h（含 8h 小型档）：预热后末段 25% 均值相对中前段 25% 均值增长 ≤10%；同时用预热后最多 12 桶均值检测持续单调增长，门禁名为「内存持续单调增长」；`metrics.jsonl` 再做一次独立复核 |
+| 线程数/文件句柄 | 无持续单调增长 | 运行满档位时长的场景与 `metrics.jsonl` 均按分桶均值计算非递减比例（≥80% 且增长达到阈值即判定持续增长）；门禁名为「线程数持续单调增长」「文件句柄持续单调增长」 |
 | 平均 CPU | 小型 <40% / 中型 <60% / 大型 <70% | `进程 CPU 时间增量 / (墙钟时长 × 逻辑核数)`；验收门名「平均 CPU」，阈值按档位取 `EnduranceBaseline.CpuPercentLimit`（regression 冒烟档 <85%） |
 | 未处理异常 | 0 次 | 未收集到未处理异常或异常等待任务（验收门「未处理异常」） |
-| 进程崩溃 | 0 次 | 用例结束进程存活、运行期间无进程崩溃（验收门「进程崩溃」；与「未处理异常」分开判定） |
+| 进程崩溃 | 0 次 | 用例结束进程存活、运行期间无进程崩溃（验收门「进程崩溃」；与「未处理异常」分开判定），`metrics.jsonl` 的 `processRestartCount` 必须为 0 |
 | 未解释数据丢失 | 0 条 | 历史：`Accepted == Stored + Pending + Lost` 且 `Unaccounted == 0`，真实 SQLite 逐条核对；实时：客户端收到数一致且总线下游无丢弃；网关：服务端确认值/哈希与发送值逐批一致（验收门「非预期数据丢失」） |
 | 重复控制 | 0 次 | 每次点动恰有一次按下写入与一次成功确认释放；重试命令号互不相同；重启恢复不重新下发按下；按测点写入序列严格 `1,0,1,0...`（验收门「非预期重复控制」） |
 | 线程死锁 | 0 次 | 主循环推进停滞检测、所有停止/等待均有超时并计为死锁；调度器与租约清零 |
-| 数据库恢复 | 自动完成 | 故障期间 `Degraded=true`、样本进入 spool、`Lost=0`；撤除故障后无需人工操作自动补写，`Recoveries >= 循环数` 且恢复 `Degraded=false`；数据库锁定（SQLITE_BUSY）与磁盘写满（SQLITE_FULL + spool 拒收）分别由 `StorageFaultTests` 验证暂存补传与告警降级 |
+| 数据库恢复 | 自动完成 | 故障期间 `Degraded=true`、样本进入 spool、`Lost=0`；撤除故障后无需人工操作自动补写，`Recoveries >= 循环数` 且恢复 `Degraded=false`；数据库锁定（SQLITE_BUSY）与磁盘写满（SQLITE_FULL + spool 拒收）分别由 `StorageFaultTests` 验证暂存补传与告警降级；持续写入期间的备份/校验/还原由 `BackupEnduranceTests` 覆盖 |
 | 网络恢复 | 自动重连 | Modbus TCP 停止监听再恢复后不重启采集引擎自动回到 `Online` 并继续出数；网关上传器自动重试到待传为 0；PLC 断电时其他设备不受影响、复电自动恢复（`PowerLossFaultTests`） |
 | 采集延迟 | 按协议制定（仅记录） | 驱动 `ReadAsync` 开始到返回的耗时（含固定模拟网络延迟 5/10/20 ms），报告输出全周期与最近 5 分钟 P50/P95/P99/最大及每小时趋势 |
 | 总线延迟 | P95 < 50 ms | `RealtimeBus.Publish` 入口到 UI 订阅端消费的耗时；与采集耗时、SignalR、浏览器、渲染严格分离 |
@@ -106,6 +109,8 @@
 | 渲染延迟 | P95 < 100 ms | 真实浏览器用例：浏览器收到推送到页面 DOM 更新 |
 | 端到端延迟（页面实时延迟） | 小型 <300 ms / 中型 <500 ms / 大型 <1000 ms | 真实浏览器用例：采集完成时间戳（`TagValue.ts`）到页面 DOM 显示；阈值由 `SCADA_ENDURANCE_PAGE_P95_MS` 覆盖或按 `SCADA_ENDURANCE_SCALE` 取档位值（small 300 / medium 及默认 500 / large 1000）；C# 耐力报告的同口径端到端延迟门同步按档位阈值判定 |
 | 关键异常 | 全部可追踪 | 注入故障计数 == 观察到故障的计数（离线状态、降级状态、HTTP 异常/重试、`ReleaseFailed`/恢复诊断等）；异常统一登记到报告 |
+| 关键报警丢失 | 0 条 | 报警洪水场景单独统计规则报警/关键报警与洪水系统级告警，关键报警被抑制或未落库均计为丢失（场门「关键报警丢失」） |
+| 主备双主 | 0 次 | `HaHeartbeatEnduranceTests` 反复心跳续租、停机交接、旧主回备，高频采样双主次数必须为 0（场门「主备双主」「主备心跳」） |
 | 基准与固定负载计数器 | 与基准表一致 | 报告写入负载指纹、基准规模、采集周期分布、历史存储比例、测点变化率、初始历史库行数、模拟网络延迟计数器，供跨版本比对 |
 
 补充断言：报警洪水用例要求 ≤Warning 抑制数 >0、Critical 被抑制数 ==0、全部报警恢复闭环且首出记录存在；网关用例要求重试报文与首次发送哈希一致；历史恢复用例要求时间戳单调递增且最终行数与预期完全一致。
@@ -154,7 +159,7 @@ pwsh tools/ci/run-endurance.ps1 -Mode collect -ReportDir TestResults/endurance-c
 ### 4.3 报告与归档（含完整性校验，评审项 08）
 
 - 每个用例生成 `{Scale}-{TestName}.json` 与 `.md`；持久化/同步运行生成总报告 `run-report.json` 与 `run-report.md`。报告包含：**提交版本、测试档位、运行时长（标准/计划/实际）、验收模式与结论、测试机器配置**（主机名、OS、CPU 型号与物理核/逻辑核、内存、系统盘型号/容量/剩余空间、.NET SDK、PowerShell、时区、启动时间）、CPU 平均、工作集起始/峰值/结束、稳态内存增长与窗口、按指标分类的延迟统计（口径、目标、全周期/最近 5 分钟 P50/P95/P99/最大、总样本数/实际抽样数、每小时趋势）、死锁/未处理异常、注入/观察故障计数、全部验收门（目标/实际/结果）、用例计数明细与阶段报告列表。
-- **报告清单 `manifest.json`**：每次运行在报告目录根下生成（`EnduranceReportStore`），记录 `schemaVersion=1`、提交编号 `commitSha`/`commitShort`、运行 ID、运行模式 `mode=Acceptance|Development`、档位、起止时间、必需场景清单与每个场景的独立结论、`complete` 完整性标记、报告文件名、SHA-256 哈希及错误信息。必需场景清单见 `tests/Scada.Endurance.Tests/endurance-scenarios.json`（14 个正式场景，C# 存储与校验脚本共用同一份清单；在原有 10 个场景基础上补齐 `PowerLossFaultTests.PlcPowerLossIsolatesFaultyDeviceWhileOtherDevicesContinue`、`StorageFaultTests.HistoryDatabaseLockSpoolsUntilUnlocked`、`StorageFaultTests.DiskFullRaisesAlarmAndDegradesInControlledFashion`、`AlarmFloodEnduranceTests.ThousandAlarmsWithinTenSeconds_AreAllTraceableAndSurviveFloodAnalysis` 四个正式验收场景，覆盖 PLC 突然断电、数据库锁定、磁盘写满与 10 秒 1000 条报警洪水分析）。
+- **报告清单 `manifest.json`**：每次运行在报告目录根下生成（`EnduranceReportStore`），记录 `schemaVersion=1`、提交编号 `commitSha`/`commitShort`、运行 ID、运行模式 `mode=Acceptance|Development`、档位、起止时间、必需场景清单与每个场景的独立结论、`complete` 完整性标记、报告文件名、SHA-256 哈希及错误信息。必需场景清单见 `tests/Scada.Endurance.Tests/endurance-scenarios.json`（16 个正式场景，C# 存储与校验脚本共用同一份清单；在原有 14 个场景基础上补齐持续写入期间数据库备份/校验/还原与主备心跳零双主两个场景；P0-21 验收矩阵由 `tools/ci/check-endurance-thresholds.mjs` 汇总生成 `p0-21-summary.json/.md`）。
 - **独立测试结论（与验收门分离）**：每个场景报告与 `manifest.json` 都带 `Conclusion`/`conclusion` 字段，仅允许四种取值：
   - `Passed`：用例完整执行到 `FinishAndAssert` 且全部验收门通过，报告成功落盘；
   - `Failed`：用例完整执行到 `FinishAndAssert` 但存在未通过的验收门（JSON/Markdown/manifest/`dotnet test` 结果一致为失败）；
@@ -214,3 +219,12 @@ npx playwright test tests/endurance-latency.spec.ts
 - 2026-12-22 评审项 06 分档执行策略验证：`pwsh tools/ci/run-endurance.ps1` 语法解析通过；`EnduranceProfileTests` 5/5 通过（标准档位 8h/72h/168h、regression 非正式、时长/故障循环覆盖均为调试运行非正式验收）；`-Mode status` 对伪造状态目录正确识别测试机重启并将运行标记 `interrupted`、保留数据并提示正式 168h 须重跑完整窗口，`-Mode collect` 归档完整；`-Mode start -Scale regression -DurationSeconds 1 -SkipBuild` 通过 WMI（`launch.json` method=wmi）拉起持久化 worker 自检，状态心跳/指标采样（`metrics/metrics.jsonl` 6 条，自检时加快采样与阶段间隔以验证机制）/阶段报告（`phases/phase-001.md`、`phase-002.md`）/最终 `run-report.md` 均生成且含提交版本、档位、时长与机器配置；完整 regression 用例因并行会话在途 EF 迁移差异（`PendingModelChangesWarning`）与新增 `latency-report-shape` 自测污染共享报告清单暂未全绿，固定测试机正式 small/medium/large 标定待执行。
 - 2026-12-22 评审项 07 延迟统计方法验证：`Scada.Endurance.Tests` Release 构建通过；`LatencyStatisticsTests` 4/4 通过（100 万条 U(0,1000) 全周期/最近 5 分钟 P95 误差、前半段 200ms 高延迟注入后全周期仍反映异常、100 万条稳态记录堆分配 <8KB 与 400 小时小时桶有界、报告延迟表/JSON/门禁及总线与页面口径区分）；regression `LongRunningAcquisitionTests` 通过（报告含采集/总线延迟全周期、最近 5 分钟 P50/P95/P99/最大、总/抽样样本数与每小时趋势，总线延迟 P95 7.5ms < 50ms）；`web/tests/endurance-latency.spec.ts` 在真实 Scada.Server + Edge 上 1/1 通过并生成 `web/test-results/endurance-latency/browser-end-to-end-latency.json/.md`（117 对样本：推送 P95 16.05ms < 200ms、渲染 P95 4.6ms < 100ms、端到端 P95 97.9ms < 500ms，报告注明总线延迟由 C# 报告单独测量）；完整 regression 其余 6 项失败由并发会话在途改动引起（历史库恢复/磁盘写满/报警洪水/控制释放/报告完整性），与延迟统计改动无关。
 - 2026-12-22 评审建议五 统一基准与故障注入矩阵验证：`EnduranceBaselineTests` 6/6 通过（三档规模/时长/CPU/内存/页面 P95/零容忍门、固定采集周期分布与设备分配 3/5/2、15/20/15、40/80/80、历史存储 50%、变化率 20%、初始库 0 行、模拟网络延迟 5/10/20ms、负载指纹与理论归档速率 120/560/1,100 行/秒、`EnduranceMonitor` 门名称/目标与计数器）；`PowerLossFaultTests` 1/1 通过（PLC 断电隔离，其他设备持续采集并复电恢复）；`StorageFaultTests` 2/2 通过（SQLITE_BUSY 锁定暂存解锁补传、真实 SQLite 逐条核对零丢失零重复；SQLITE_FULL 磁盘写满触发 `history_writer_degraded` 告警、内存缓冲受限、`HistoryLossLog` 明确记录损失且 `Unaccounted=0`，恢复后告警消除并继续写入）；`ConfigSnapshotCorruptionTests` 1/1 通过（配置库损坏拒绝重载并保留上次可用快照）；`AiInterfaceFailureTests` 1/1 通过（`/api/ai/*` 持续 500 时健康检查、鉴权、设备、实时数据、报警均正常）；`web/tests/browser-crash-recovery.spec.ts` 1/1 通过（Edge，页面渲染进程崩溃后新开浏览器上下文凭持久化存储自动进入 `/realtime` 且测点值持续刷新、`/api/auth/me` 会话有效）；`web/tests/endurance-latency.spec.ts` 1/1 通过（Edge，页面实时延迟 P95 门默认 500ms，支持 `SCADA_ENDURANCE_SCALE=small|large` 与 `SCADA_ENDURANCE_PAGE_P95_MS` 按档位判定）；`Scada.Endurance.Tests` regression 全量 37/37 通过（14 个正式耐力场景清单含本次新增的 PLC 断电/数据库锁定/磁盘写满，`EnduranceReportIntegrityTests` 全部通过）；正式 small（8h）/medium（72h）/large（168h）档位仍待固定测试机标定后回填正式标准。详见 `docs/quality/fault-injection-acceptance.md`。
+
+## 8. P0-21 正式稳定性测试补充治理（2026-12-26）
+
+- 必需场景从 14 个扩展到 **16 个**：新增 `BackupEnduranceTests.BackupAndRestoreStayVerifiableDuringContinuousHistoryWrites`（持续写入期间备份、校验、还原）与 `HaHeartbeatEnduranceTests.HeartbeatLeasePreventsDualPrimaryAcrossRepeatedFailovers`（主备心跳续租、交接、旧主回备、零双主）。
+- `EnduranceMonitor` 增加文件句柄/线程/GC 采样与「内存持续单调增长」「线程数持续单调增长」「文件句柄持续单调增长」门禁；资源趋势只对真正跑满档位时长的场景判定，避免短故障注入场景启动抖动误判。
+- `run-endurance.ps1` 在同步与持久化运行中自动产出 `metrics/metrics.jsonl`，字段含 `tsUtc`、`cpuSeconds`、`memoryWorkingSetBytes`、`threadCount`、`fileHandleCount`、`processRestartCount`；`collect-endurance-metrics.ps1` 支持按 `-TargetPid` 采样进程树并修复历史写入速率等 /metrics 字段映射。
+- `check-endurance-thresholds.mjs` 增加 P0-21 十项验收矩阵（进程退出、未处理异常、重复控制、严重数据丢失、关键报警丢失、内存/线程/句柄持续增长、历史写入可恢复、主备双主），校验 `metrics.jsonl` 时间覆盖/采样空洞/重启计数/资源趋势，并输出 `p0-21-summary.json/.md`。
+- `web/tests/endurance-latency.spec.ts` 增加真实浏览器 HMI 持续刷新 + 断网重连用例，输出 `browser-hmi-soak.json/.md`；正式档位需通过 `SCADA_ENDURANCE_BROWSER_SOAK_SECONDS` 设置与档位一致的时长。
+- 正式三档（8h/72h/168h）仍**未执行**：固定测试机未就位、`baseline-freeze.json.status=awaiting-dedicated-machine`、三档采集 P95 基线为 `null`；任何 regression/调试运行不得当作正式结果。执行与阻塞记录见 `docs/quality/p0-21-stability-acceptance-2026-12-26.md`。

@@ -59,7 +59,7 @@ public static class ProjectAcceptanceEndpoints
                 await RecordAsync(runtimeFactory, http, "重新检查验收失败项", new { report.Id, report.PreviousReportId, report.RecheckedRuleKeys, report.Summary.Status }, ct);
                 return Results.Ok(report);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).MarkConfigurationWrite().Produces<ProjectAcceptanceReport>();
@@ -77,7 +77,7 @@ public static class ProjectAcceptanceEndpoints
         group.MapGet("/compare", async (string? from, string? to, ProjectAcceptanceService service) =>
         {
             try { return Results.Ok(await service.CompareAsync(from, to)); }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).Produces<ProjectAcceptanceComparison>();
 
@@ -156,7 +156,7 @@ public static class ProjectAcceptanceEndpoints
                     new { authorization.Id, authorization.Kind, authorization.TargetId, authorization.AuthorizedBy, authorization.ExpiresTs }, ct);
                 return Results.Ok(authorization);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).RequireControlSession().Produces<ProjectAcceptanceDeviceActionAuthorization>();
 
@@ -178,7 +178,7 @@ public static class ProjectAcceptanceEndpoints
                     new { report.Id, report.TagId, report.Success, report.Message, report.AuthorizationId, report.AuthorizedBy, report.ConfigVersion }, ct);
                 return Results.Ok(report);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).RequireControlSession().Produces<ProjectAcceptanceWriteTestReport>();
     }

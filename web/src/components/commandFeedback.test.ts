@@ -19,6 +19,50 @@ describe('命令反馈分类', () => {
     expect(classifyCommandError({ response: { status: 400 } })).toBe('rejected')
   })
 
+  it('设备超时与业务拒绝按结构化字段区分，不依赖中文文案', () => {
+    const timeout = {
+      response: {
+        status: 504,
+        data: {
+          code: 'control.feedback_timeout',
+          message: 'anything',
+          category: 'communication',
+          retryable: true,
+          details: { requiresReconciliation: true, deviceTimeout: true }
+        }
+      }
+    }
+    const refusal = {
+      response: {
+        status: 409,
+        data: {
+          code: 'control_interlock_failed',
+          message: 'anything',
+          category: 'business',
+          retryable: false,
+          details: { interlock: 'permit.condition' }
+        }
+      }
+    }
+
+    expect(classifyCommandError(timeout)).toBe('unknown')
+    expect(classifyCommandError(refusal)).toBe('rejected')
+    expect(classifyCommandResult({
+      success: false, message: 'anything', readBack: null, outcome: 'Unknown', errorCode: 'control.feedback_timeout',
+      error: {
+        code: 'control.feedback_timeout', message: 'anything', traceId: 'trace', category: 'communication',
+        retryable: true, details: { requiresReconciliation: true, deviceTimeout: true }
+      }
+    })).toBe('unknown')
+    expect(classifyCommandResult({
+      success: false, message: 'anything', readBack: null, outcome: 'NotSent', errorCode: 'control_interlock_failed',
+      error: {
+        code: 'control_interlock_failed', message: 'anything', traceId: 'trace', category: 'business',
+        retryable: false, details: { interlock: 'permit.condition' }
+      }
+    })).toBe('rejected')
+  })
+
   it('点动保持原有反馈语义，普通写入才区分未知', () => {
     const unknown = { success: false, message: '未知', readBack: null, outcome: 'Unknown' as const }
     expect(feedbackForCommandResult(unknown, 'momentary')).toBe('rejected')

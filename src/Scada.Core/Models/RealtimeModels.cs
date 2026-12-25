@@ -57,7 +57,20 @@ public sealed record RawTagValue(int TagId, double Value, TagQuality Quality = T
 public sealed record CommandExecutionResult(bool Success, string Message, double? ReadBack = null, GatewayCommandOutcome? Outcome = null, Guid? CommandId = null, string? ReadBackText = null,
     string? ErrorCode = null, string? CorrelationId = null);
 // Priority = true 表示失电优先的点动释放写入：设备命令队列优先处理，排在普通控制写入之前。
-public sealed record CollectorCommandContext(Guid? RequestId, int? UserId, string UserName, bool Service = false, bool Priority = false);
+// FinalValidation 只在真正写入前的最后一道校验调用；离线/过期检查由采集任务自己再做一次，
+// 因此命令即使在队列里等待了一会儿，也会在执行前重新校验用户、权限、设备状态、模式、急停与联锁。
+// 释放命令为失电优先，不携带该回调。
+public sealed record CollectorCommandContext(
+    Guid? RequestId,
+    int? UserId,
+    string UserName,
+    bool Service = false,
+    bool Priority = false,
+    long? ExpireAt = null,
+    string? IdempotencyKey = null,
+    string? ExpectedDeviceState = null,
+    string? InterlockSnapshot = null,
+    Func<CancellationToken, ValueTask<ControlGuardDecision>>? FinalValidation = null);
 
 public sealed record CollectorDeviceStatus(
     int DeviceId,
@@ -79,7 +92,10 @@ public sealed record CollectorDeviceStatus(
     string? StateReason = null,
     long? StateChangedTs = null,
     string? RecoveryAction = null,
-    string? Operator = null);
+    string? Operator = null,
+    // P1-20：驱动写/读等待队列长度与本实例累计采集失败未得到有效样本的测点数。
+    long QueueLength = 0,
+    long LostPoints = 0);
 
 public static class ScadaTime
 {

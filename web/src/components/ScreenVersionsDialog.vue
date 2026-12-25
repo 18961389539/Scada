@@ -34,9 +34,11 @@
           <h4>{{ $t('screenVersions.diffTitle') }}</h4>
           <p v-if="!diffRows.length" class="help" data-test="screen-version-diff-none">{{ $t('screenVersions.diffNone') }}</p>
           <p v-else class="help" data-test="screen-version-diff-summary">{{ $t('screenVersions.diffSummary', [diffRows.length]) }}</p>
+          <p v-if="diffRows.length" class="help" data-test="screen-version-diff-kinds">{{ $t('screenVersions.diffKindsSummary', [diffCounts.added, diffCounts.removed, diffCounts.modified]) }}</p>
           <el-alert v-if="actionChangedCount" :title="$t('screenVersions.diffActionSummary', [actionChangedCount])" type="warning" :closable="false" show-icon class="diff-action-alert" data-test="screen-version-diff-action" />
           <ul v-if="diffRows.length" class="diff-list">
             <li v-for="(row, index) in diffRows.slice(0, 8)" :key="index" :data-action-changed="row.actionChanged ? 'true' : undefined">
+              <el-tag size="small" :type="row.kind === 'added' ? 'success' : row.kind === 'removed' ? 'danger' : 'warning'" :data-test="`screen-version-diff-${row.kind}`">{{ diffKindLabel(row.kind) }}</el-tag>
               <el-tag v-if="row.actionChanged" type="danger" size="small" data-test="screen-version-diff-action-tag">{{ $t('screenVersions.diffActionTag') }}</el-tag>
               <strong>{{ row.label }}</strong>：{{ row.fields.join(', ') }}
             </li>
@@ -71,8 +73,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { screenApi, type ScreenPublicationResult, type ScreenVersion, type ScreenVersionSummary } from '../api/screens'
 import { errorMessage } from '../api/http'
-import type { ScreenDocument, ScreenIssue, ScreenNode } from '../screens/model'
-import { controlActionChanged, hasControlAction } from '../screens/controlActions'
+import type { ScreenDocument, ScreenIssue } from '../screens/model'
+import { countScreenDiff, diffScreenDocuments, type ScreenObjectDiffKind } from '../screens/versionDiff'
 import { tr } from '../i18n'
 import { formatTime } from '../utils'
 import ScreenRuntime from './ScreenRuntime.vue'
@@ -88,34 +90,28 @@ let generation = 0, listGeneration = 0, detailGeneration = 0
 const blocked = computed(() => submitting.value || props.busy)
 const noteError = computed(() => note.value && !note.value.trim() ? tr('screenVersions.noteRequired') : note.value.trim().length > 500 ? tr('screenVersions.noteTooLong') : '')
 const canSubmit = computed(() => props.modelValue && !!detail.value && !detail.value.requiresRepublish && !blocked.value && !props.dirty && !conflict.value && !listLoading.value && !detailLoading.value && acknowledged.value && note.value.trim().length >= 1 && note.value.trim().length <= 500)
-const diffGroups: { labelKey: string; keys: (keyof ScreenNode)[] }[] = [
-  { labelKey: 'screenVersions.diffGeometry', keys: ['x', 'y', 'width', 'height', 'rotation'] },
-  { labelKey: 'screenVersions.diffText', keys: ['text', 'texts', 'fontSize'] },
-  { labelKey: 'screenVersions.diffStyle', keys: ['color', 'activeColor'] },
-  { labelKey: 'screenVersions.diffData', keys: ['tagId', 'alarmTagId', 'unit', 'min', 'max', 'decimals', 'activeThreshold', 'states', 'tags', 'tagBinds', 'windowSec', 'lineId', 'animation', 'animationBind'] },
-  { labelKey: 'screenVersions.diffAction', keys: ['action', 'commands'] },
-  { labelKey: 'screenVersions.diffStructure', keys: ['type', 'symbol', 'templateKey', 'bindings', 'bind', 'alarmBind', 'points', 'source', 'target'] }
-]
-function nodeLabel(node: ScreenNode): string { return `${node.text || node.type} (#${node.id})` }
 const diffRows = computed(() => {
   const current = props.currentDocument
   const version = detail.value?.document
   if (!current || !version) return []
-  const currentNodes = new Map(current.nodes.map(node => [node.id, node]))
-  const versionNodes = new Map(version.nodes.map(node => [node.id, node]))
-  const actionLabel = tr('screenVersions.diffAction')
-  const rows: { label: string; fields: string[]; actionChanged: boolean }[] = []
-  for (const [id, node] of currentNodes) {
-    const previous = versionNodes.get(id)
-    if (!previous) { rows.push({ label: nodeLabel(node), fields: [tr('screenVersions.diffAdded')], actionChanged: hasControlAction(node) }); continue }
-    const fields = diffGroups.filter(group => JSON.stringify(group.keys.map(key => previous[key])) !== JSON.stringify(group.keys.map(key => node[key]))).map(group => tr(group.labelKey))
-    if (fields.length) rows.push({ label: nodeLabel(node), fields, actionChanged: fields.includes(actionLabel) || controlActionChanged(previous, node) })
-  }
-  for (const [id, node] of versionNodes) if (!currentNodes.has(id)) rows.push({ label: nodeLabel(node), fields: [tr('screenVersions.diffRemoved')], actionChanged: hasControlAction(node) })
-  // 控制动作变更排在前面：组态人员最需要先核对“发布后哪些按钮会写现场”。
-  return rows.sort((left, right) => Number(right.actionChanged) - Number(left.actionChanged))
+  return diffScreenDocuments(version, current, {
+    groups: {
+      geometry: tr('screenVersions.diffGeometry'),
+      text: tr('screenVersions.diffText'),
+      style: tr('screenVersions.diffStyle'),
+      data: tr('screenVersions.diffData'),
+      action: tr('screenVersions.diffAction'),
+      structure: tr('screenVersions.diffStructure')
+    },
+    added: tr('screenVersions.diffAdded'),
+    removed: tr('screenVersions.diffRemoved')
+  })
 })
+const diffCounts = computed(() => countScreenDiff(diffRows.value))
 const actionChangedCount = computed(() => diffRows.value.filter(row => row.actionChanged).length)
+function diffKindLabel(kind: ScreenObjectDiffKind): string {
+  return tr(`screenVersions.diffKind_${kind}`)
+}
 
 function invalidate(): void { generation++; listGeneration++; detailGeneration++; previewVisible.value = false; listLoading.value = false; detailLoading.value = false }
 function close(done?: () => void): void {

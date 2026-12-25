@@ -379,7 +379,7 @@ public static class AiDiagnosisJobEndpoints
 
     private static IResult JobProblem(int status, string code, string message, string traceId,
         params (string Key, object? Value)[] extra) =>
-        ApiProblem.Create(status, code, message, ScadaErrorCategory.Business, null, traceId, extra);
+        ApiProblem.Create(status, code, message, ScadaErrorCategory.Business, null, traceId, extra: extra);
 
     private static async Task<IResult?> RequireViewAsync(HttpContext http, ExternalApiScope need)
     {

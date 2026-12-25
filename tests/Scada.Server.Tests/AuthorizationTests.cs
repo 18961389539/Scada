@@ -347,6 +347,8 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
                 b.UseSetting("Serilog:MinimumLevel:Override:Microsoft.EntityFrameworkCore", "Warning");
                 b.UseSetting("Serilog:MinimumLevel:Override:Microsoft.Extensions.Hosting", "Warning");
                 b.UseSetting("Jwt:Key", "authorization-tests-signing-key-0123456789abcdef");
+                // 进程内测试宿主只监听明文 HTTP：显式放行，避免生产配置门禁挡住 Development 测试启动。
+                b.UseSetting("Security:AllowInsecureHttp", "true");
                 ConfigureSettings(b);
                 b.ConfigureTestServices(ConfigureServices);
                 extra?.Invoke(b);

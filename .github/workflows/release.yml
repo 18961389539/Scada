@@ -54,6 +54,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash tools/check-baseline.sh
           python tools/migration-baseline/analyze.py --warn 80
           python tools/migration-baseline/manifest.py --check
           python tools/migration-baseline/check_compatibility.py --require-formal "${{ vars.SCADA_REQUIRE_FORMAL_RELEASES || '0' }}"
@@ -101,6 +102,14 @@ jobs:
           echo "previous_tag=$previous" >> "$GITHUB_OUTPUT"
           echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - name: 生成统一构建信息
+        run: node tools/ci/generate-build-info.mjs --output build-info.json --version "${{ steps.resolve.outputs.version }}" --commit "${{ steps.resolve.outputs.commit }}"
+      - name: 上传统一构建信息
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-build-info
+          path: build-info.json
+          if-no-files-found: error
       - name: 上传验签公钥
         uses: actions/upload-artifact@v4
         with:
@@ -166,6 +175,11 @@ jobs:
         with:
           name: frontend-dist
           path: web/dist
+      - name: 下载统一构建信息
+        uses: actions/download-artifact@v4
+        with:
+          name: release-build-info
+          path: ${{ runner.temp }}/scada-build-info
       - name: 构建 Server Windows 包（含 BackupTool 与部署脚本）
         shell: pwsh
         run: |
@@ -194,6 +208,7 @@ jobs:
           '@.Replace('__VERSION__', $env:SCADA_VERSION) | Set-Content (Join-Path $stage 'INSTALL.md') -Encoding utf8
           node tools/release/finalize-package.mjs $stage --product Scada.Server --version $env:SCADA_VERSION `
             --commit $env:SCADA_COMMIT --runtime win-x64 --build $env:SCADA_BUILD `
+            --build-info "$env:RUNNER_TEMP\scada-build-info\build-info.json" `
             --private-key "$env:RUNNER_TEMP\release-private.pem" --web-lock web/package-lock.json `
             --require 'Scada.Server.exe,appsettings.json,wwwroot/index.html,tools/Scada.BackupTool.exe,Install-ScadaService.ps1,verify-release-package.mjs' `
             --zip (Join-Path $out "scada-server-win-x64-$env:SCADA_VERSION.zip") `
@@ -210,6 +225,7 @@ jobs:
           Copy-Item 'tools/release/verify-release-package.mjs' $stage -Force
           node tools/release/finalize-package.mjs $stage --product Scada.Gateway --version $env:SCADA_VERSION `
             --commit $env:SCADA_COMMIT --runtime win-x64 --build $env:SCADA_BUILD `
+            --build-info "$env:RUNNER_TEMP\scada-build-info\build-info.json" `
             --private-key "$env:RUNNER_TEMP\release-private.pem" `
             --require 'Scada.Gateway.Host.exe,Scada.Gateway.Host.dll,Install-GatewayService.ps1,Upgrade-GatewayService.ps1,Rollback-GatewayService.ps1,verify-release-package.mjs' `
             --zip (Join-Path $out "scada-gateway-win-x64-$env:SCADA_VERSION.zip") `
@@ -228,6 +244,7 @@ jobs:
           Copy-Item 'tools/release/verify-release-package.mjs' $stage -Force
           node tools/release/finalize-package.mjs $stage --product Scada.Desktop --version $env:SCADA_VERSION `
             --commit $env:SCADA_COMMIT --runtime win-x64 --build $env:SCADA_BUILD `
+            --build-info "$env:RUNNER_TEMP\scada-build-info\build-info.json" `
             --private-key "$env:RUNNER_TEMP\release-private.pem" `
             --require 'Scada.Desktop.exe,Microsoft.Web.WebView2.Core.dll,WebView2Loader.dll,Install-DesktopClient.ps1,Upgrade-DesktopClient.ps1,Rollback-DesktopClient.ps1,verify-release-package.mjs' `
             --zip (Join-Path $out "scada-desktop-win-x64-$env:SCADA_VERSION.zip") `
@@ -255,6 +272,7 @@ jobs:
           '@.Replace('__VERSION__', $env:SCADA_VERSION) | Set-Content (Join-Path $stage 'INSTALL.md') -Encoding utf8
           node tools/release/finalize-package.mjs $stage --product Scada.IndustryPacks --version $env:SCADA_VERSION `
             --commit $env:SCADA_COMMIT --build $env:SCADA_BUILD `
+            --build-info "$env:RUNNER_TEMP\scada-build-info\build-info.json" `
             --private-key "$env:RUNNER_TEMP\release-private.pem" `
             --require 'builtin-index.json,INSTALL.md,verify-release-package.mjs' `
             --zip (Join-Path $out "scada-industry-packs-$env:SCADA_VERSION.zip") `
@@ -278,6 +296,7 @@ jobs:
           '@.Replace('__VERSION__', $env:SCADA_VERSION) | Set-Content (Join-Path $stage 'INSTALL.md') -Encoding utf8
           node tools/release/finalize-package.mjs $stage --product Scada.BackupTool --version $env:SCADA_VERSION `
             --commit $env:SCADA_COMMIT --runtime win-x64 --build $env:SCADA_BUILD `
+            --build-info "$env:RUNNER_TEMP\scada-build-info\build-info.json" `
             --private-key "$env:RUNNER_TEMP\release-private.pem" `
             --require 'Scada.BackupTool.exe,INSTALL.md,verify-release-package.mjs' `
             --zip (Join-Path $out "scada-backuptool-win-x64-$env:SCADA_VERSION.zip") `
@@ -327,6 +346,11 @@ jobs:
         with:
           name: frontend-dist
           path: web/dist
+      - name: 下载统一构建信息
+        uses: actions/download-artifact@v4
+        with:
+          name: release-build-info
+          path: ${{ runner.temp }}/scada-build-info
       - name: 构建 Server Linux 包（含 BackupTool 与 systemd 部署脚本）
         shell: bash
         run: |
@@ -355,7 +379,7 @@ jobs:
           EOF
           node tools/release/finalize-package.mjs "$STAGE" \
             --product Scada.Server --version "$SCADA_VERSION" --commit "$SCADA_COMMIT" \
-            --runtime linux-x64 --build "$SCADA_BUILD" \
+            --runtime linux-x64 --build "$SCADA_BUILD" --build-info "$RUNNER_TEMP/scada-build-info/build-info.json" \
             --private-key "$RUNNER_TEMP/release-private.pem" --web-lock web/package-lock.json \
             --require 'Scada.Server.dll,wwwroot/index.html,tools/Scada.BackupTool,install.sh,upgrade.sh,rollback.sh,verify-release.sh,scada.service,verify-release-package.mjs' \
             --zip "$OUT/scada-server-linux-x64-$SCADA_VERSION.zip" \
@@ -370,7 +394,7 @@ jobs:
           bash tools/deployment/gateway/build-linux-package.sh "$STAGE"
           node tools/release/finalize-package.mjs "$STAGE" \
             --product Scada.Gateway --version "$SCADA_VERSION" --commit "$SCADA_COMMIT" \
-            --runtime linux-x64 --build "$SCADA_BUILD" \
+            --runtime linux-x64 --build "$SCADA_BUILD" --build-info "$RUNNER_TEMP/scada-build-info/build-info.json" \
             --private-key "$RUNNER_TEMP/release-private.pem" \
             --require 'Scada.Gateway.Host.dll,Scada.Gateway.Host.runtimeconfig.json,install.sh,upgrade.sh,rollback.sh,verify-release.sh,gateway.service,verify-release-package.mjs' \
             --zip "$OUT/scada-gateway-linux-x64-$SCADA_VERSION.zip" \
@@ -514,6 +538,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $broken | Out-Null
           Copy-Item (Join-Path $server '*') $broken -Recurse -Force
           '{ invalid json' | Set-Content (Join-Path $broken 'appsettings.json') -Encoding utf8
+          node tools/ci/generate-build-info.mjs --output (Join-Path $broken 'build-info.json') `
+            --version "$env:SCADA_VERSION-broken" --commit $env:SCADA_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw '故障包 build-info 生成失败' }
           $rsa = [System.Security.Cryptography.RSA]::Create(2048)
           try {
             Set-Content $testKey $rsa.ExportPkcs8PrivateKeyPem() -Encoding utf8
@@ -669,6 +696,8 @@ jobs:
           rm -rf "$FIX"; mkdir -p "$BROKEN"
           cp -a "$SRC/." "$BROKEN/"
           printf '{ invalid json' > "$BROKEN/appsettings.json"
+          node tools/ci/generate-build-info.mjs --output "$BROKEN/build-info.json" \
+            --version "$SCADA_VERSION-broken" --commit "$SCADA_COMMIT"
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$FIX/test-private.pem" 2>/dev/null
           openssl pkey -in "$FIX/test-private.pem" -pubout -out "$FIX/test-public.pem" 2>/dev/null
           node tools/deployment/package-manifest.mjs "$BROKEN" --product Scada.Server --version "$SCADA_VERSION-broken" \

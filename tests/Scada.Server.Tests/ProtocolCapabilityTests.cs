@@ -35,6 +35,14 @@ public sealed class ProtocolCapabilityTests
             Assert.True(c.SupportsDiagnostics, $"{protocol} 内置驱动支持采集诊断");
             Assert.False(c.SupportsBatchWrite, $"{protocol} 写入接口按单测点下发，不得声明批量写");
             Assert.True(c.MaxReadTags > 0);
+            Assert.InRange(c.ConnectTimeoutMs, 1, DriverSdkContract.MaxTimeoutMs);
+            Assert.InRange(c.ReadTimeoutMs, 1, DriverSdkContract.MaxTimeoutMs);
+            Assert.InRange(c.WriteTimeoutMs, 1, DriverSdkContract.MaxTimeoutMs);
+            Assert.InRange(c.MaxConcurrency, 1, DriverSdkContract.MaxConcurrencyLimit);
+            Assert.InRange(c.MaxBatchSize, 1, DriverSdkContract.MaxBatchSizeLimit);
+            Assert.NotNull(c.Reconnect);
+            Assert.NotEmpty(c.SupportedDataTypes);
+            Assert.NotEmpty(c.SupportedByteOrders);
         }
     }
 
@@ -220,6 +228,10 @@ public sealed class ProtocolCapabilityEndpointTests(AuthorizationTests.Site site
         Assert.Equal(65535, capabilities.GetProperty("maxAddressRange").GetInt32());
         Assert.Equal(125, capabilities.GetProperty("maxBatchPoints").GetInt32());
         Assert.Equal(1000, capabilities.GetProperty("recommendedScanPeriodMs").GetInt32());
+        Assert.Equal(3000, capabilities.GetProperty("connectTimeoutMs").GetInt32());
+        Assert.Equal(1, capabilities.GetProperty("maxConcurrency").GetInt32());
+        Assert.True(capabilities.GetProperty("reconnect").GetProperty("enabled").GetBoolean());
+        Assert.Contains("UInt16", capabilities.GetProperty("supportedDataTypes").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]

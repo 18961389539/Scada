@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Scada.Server.Configuration;
 
 namespace Scada.Server.Startup;
 
@@ -62,7 +63,8 @@ internal static class StartupPaths
     }
 
     // 站点配置：显式 --SiteSettings 优先；其次程序目录、数据目录下已有的 appsettings.Site.json；
-    // 生产环境首次运行自动生成（含随机 JWT 密钥），让“拷贝文件夹后双击 exe”可以直接启动。
+    // 仅 Test 环境首次运行自动生成临时站点配置。Staging/Production 必须显式提供安全配置，
+    // 缺少关键项时由启动校验失败，不能自动生成明文 HTTP 配置掩盖风险。
     public static string? ResolveSiteSettings(IConfiguration configuration, string dataRoot, IWebHostEnvironment environment)
     {
         var explicitPath = configuration["SiteSettings"];
@@ -80,7 +82,8 @@ internal static class StartupPaths
             if (File.Exists(candidate)) return candidate;
         }
 
-        return environment.IsDevelopment() ? null : CreatePortableSiteSettings(dataRoot);
+        var level = ConfigurationLevelResolver.Resolve(environment.EnvironmentName);
+        return level == ConfigurationLevel.Test ? CreatePortableSiteSettings(dataRoot) : null;
     }
 
     private static string CreatePortableSiteSettings(string dataRoot)
@@ -102,8 +105,7 @@ internal static class StartupPaths
                 ["ReportsRoot"] = Path.Combine(dataRoot, "reports"),
                 ["LogRoot"] = Path.Combine(dataRoot, "logs")
             },
-            // 便携首启没有证书，仍只监听本机回环 HTTP；把风险开关显式写进站点文件，
-            // 与生产环境“默认阻断、显式放行”的策略保持一致。
+            // Test 环境的临时自动化实例可使用本机回环 HTTP 与临时密钥；Staging/Production 不生成此文件。
             ["Security"] = new Dictionary<string, object>
             {
                 ["AllowInsecureHttp"] = true
@@ -130,7 +132,7 @@ internal static class StartupPaths
             File.Move(temp, path, overwrite: false);
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            Console.WriteLine($"[startup] 已生成便携站点配置 {path}（含随机 JWT 密钥，请与数据目录一起备份）");
+            Console.WriteLine($"[startup] 已生成 Test 临时站点配置 {path}（含随机 JWT 密钥，不得用于生产）");
         }
         catch (IOException) when (File.Exists(path))
         {

@@ -137,6 +137,11 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
         Set(permit, 1);
         var unconfirmed = await WriteAsync(op, tag, 15, confirmed: false);
         Assert.False(unconfirmed.GetProperty("success").GetBoolean()); Assert.Contains("确认", unconfirmed.GetProperty("message").GetString());
+        var unconfirmedError = unconfirmed.GetProperty("error");
+        Assert.Equal("control.confirm_required", unconfirmedError.GetProperty("code").GetString());
+        Assert.Equal("business", unconfirmedError.GetProperty("category").GetString());
+        Assert.False(unconfirmedError.GetProperty("retryable").GetBoolean());
+        Assert.False(unconfirmedError.GetProperty("details").GetProperty("deviceTimeout").GetBoolean());
         Assert.Contains("超出操作限幅", (await WriteAsync(op, tag, 120)).GetProperty("message").GetString());
         Assert.Equal(0, Collector.Count(tag));
         var ok = await WriteAsync(op, tag, 25);
@@ -156,7 +161,11 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
         Assert.Equal(HttpStatusCode.Forbidden, (await op.PutAsJsonAsync($"/api/control/modes/{_site.DeviceB}", new { mode = "Local", reason = "x" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await op.PutAsJsonAsync($"/api/control/modes/{_site.DeviceA}", new { mode = "Local", reason = "" })).StatusCode);
         await Ok(await op.PutAsJsonAsync($"/api/control/modes/{_site.DeviceA}", new { mode = "Local", reason = "现场调试" }));
-        Assert.Contains("就地控制", (await WriteAsync(op, tag, 1)).GetProperty("message").GetString());
+        var localDenied = await WriteAsync(op, tag, 1);
+        Assert.Contains("就地控制", localDenied.GetProperty("message").GetString());
+        Assert.Equal("control.device_local", localDenied.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("business", localDenied.GetProperty("error").GetProperty("category").GetString());
+        Assert.False(localDenied.GetProperty("error").GetProperty("retryable").GetBoolean());
         await Ok(await op.PutAsJsonAsync($"/api/control/modes/{_site.DeviceA}", new { mode = "Remote", reason = "调试结束" }));
         Assert.NotNull(await _site.LastLogAsync(x => x.Action.Contains("切换控制权") && x.Action.Contains("就地")));
 
@@ -306,6 +315,13 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
         var timedOut = await WriteAsync(op, valve, 1);
         Assert.False(timedOut.GetProperty("success").GetBoolean()); Assert.Contains("反馈超时", timedOut.GetProperty("message").GetString());
         Assert.Equal("Unknown", timedOut.GetProperty("outcome").GetString());
+        var timeoutError = timedOut.GetProperty("error");
+        Assert.Equal("control.feedback_timeout", timeoutError.GetProperty("code").GetString());
+        Assert.Equal("communication", timeoutError.GetProperty("category").GetString());
+        Assert.True(timeoutError.GetProperty("retryable").GetBoolean());
+        Assert.True(timeoutError.GetProperty("details").GetProperty("deviceTimeout").GetBoolean());
+        Assert.True(timeoutError.GetProperty("details").GetProperty("requiresReconciliation").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(timeoutError.GetProperty("traceId").GetString()));
         Set(position, 95);
         Assert.True((await WriteAsync(op, valve, 1)).GetProperty("success").GetBoolean());
 

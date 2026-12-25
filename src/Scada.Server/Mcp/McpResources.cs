@@ -7,6 +7,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Scada.Core.Enums;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 
 namespace Scada.Server.Mcp;
@@ -20,7 +21,8 @@ public sealed class McpResources(
     IDbContextFactory<RuntimeDbContext> runtimeFactory,
     McpQueryBudget queryBudget,
     McpIdempotency idempotency,
-    McpAuditWriter auditWriter)
+    McpAuditWriter auditWriter,
+    IHttpContextAccessor? httpAccessor = null)
 {
     [McpServerResource(UriTemplate = "scada://guide", Name = "scada_guide", MimeType = "text/plain")]
     [Description("SCADA MCP querying and operational guide, data-quality rules and limits. Contains no credentials or runtime configuration.")]
@@ -29,7 +31,8 @@ public sealed class McpResources(
         SCADA MCP offers read queries and operational actions to clients on the trusted LAN.
         Callers without credentials use the server's Mcp:Allow*Writes switches; callers presenting an external API key
         (X-Api-Key or Bearer scada_...) are authorized strictly by that key's MCP scopes, and tools/list only shows
-        the write tools they hold.
+        the write tools they hold. When that key also has areaIds, every query, analysis, resource and write is
+        restricted to those areas; cross-area IDs return forbidden/not_found and list results omit other areas.
         Write authorization is split into four independent items: production-record-write (confirm_downtime,
         save_report_template, generate_report), master-data-write (areas, devices, tags, alarm rules),
         engineering-publish (screens, HMI layouts, object templates) and field-control (tag writes, sequences,
@@ -63,7 +66,8 @@ public sealed class McpResources(
         and audited); list_alarm_rules/get_alarm_timeline stay read-only.
         write_tag_value, start_control_sequence and apply_recipe execute real actions through the existing control pipeline:
         active node, physical writable tag, enabled device, remote mode, lockouts, value policy, limits, max step,
-        permit expression, read-back and audit. MCP runs as user mcp:lan with no area restrictions.
+        permit expression, read-back and audit. Anonymous MCP runs as user mcp:lan using Mcp:ControlUser area permissions;
+        an area-restricted API key is additionally bounded by its own areaIds.
         Tags, sequences and recipes that require dual approval are refused because MCP has no login user.
         Local mode and NoOperate lockouts block MCP writes; maintenance lockouts are refused because they need a
         logged-in placer. set_device_control_mode, place_control_lockout and remove_control_lockout change local
@@ -110,6 +114,8 @@ public sealed class McpResources(
     public async Task<string> ReadTagMetadata(int tagId, CancellationToken cancellationToken)
     {
         if (tagId <= 0) throw new McpException("tagId must be positive.");
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        if (!access.CanTag(Permission.View, tagId)) throw new McpException("Tag does not exist.");
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var tag = await db.Tags.AsNoTracking().Where(x => x.Id == tagId)
             .Select(x => new McpTag(x.Id, x.Name, x.DeviceId,
@@ -123,14 +129,19 @@ public sealed class McpResources(
 
     [McpServerResource(UriTemplate = "scada://areas", Name = "areas", MimeType = "application/json")]
     [Description("Read all configured areas with IDs, names, descriptions, device/tag counts and the default-area flag. Static configuration, not live data.")]
-    public async Task<string> ReadAreas(CancellationToken cancellationToken) =>
-        JsonSerializer.Serialize(await McpAreaCatalog.ListAsync(factory, cancellationToken), McpEndpoints.Json);
+    public async Task<string> ReadAreas(CancellationToken cancellationToken)
+    {
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        return JsonSerializer.Serialize(await McpAreaCatalog.ListAsync(factory, cancellationToken, McpAccess.VisibleAreas(access)), McpEndpoints.Json);
+    }
 
     [McpServerResource(UriTemplate = "scada://devices/{deviceId}", Name = "device_metadata", MimeType = "application/json")]
     [Description("Read one device's name, area, protocol and gateway assignment. Connection addresses and credentials are omitted. Use search_tags with deviceId to discover its tags.")]
     public async Task<string> ReadDeviceMetadata(int deviceId, CancellationToken cancellationToken)
     {
         if (deviceId <= 0) throw new McpException("deviceId must be positive.");
+        var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken);
+        if (!access.CanDevice(Permission.View, deviceId)) throw new McpException("Device does not exist.");
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var device = await db.Devices.AsNoTracking().Where(x => x.Id == deviceId)
             .Select(x => new { x.Id, x.Name, x.AreaId, x.Protocol, x.Enabled, x.GatewayId })
@@ -158,7 +169,7 @@ public sealed class McpResources(
             ["configuration"] = "Screen, HMI layout and object-template saves edit drafts only; the matching publish tool validates references and changes the running HMI. Revision conflicts and validation errors return success=false.",
             ["downtime"] = "confirm_downtime sets confirmed and optionally classifies reason/note, then schedules an OEE rollup rebuild from the event start.",
             ["reports"] = "save_report_template validates period, columns, referenced tags and calculation jobs, email channel and unique names. generate_report appends an immutable XLSX/PDF archive version with SHA256 and audit.",
-            ["masterData"] = "Area, device, tag and alarm-rule tools reuse the configuration validators and dependency checks of the configuration UI, then reload configuration. Updates change only supplied fields. They bypass area permissions because MCP has no login user.",
+            ["masterData"] = "Area, device, tag and alarm-rule tools reuse the configuration validators and dependency checks of the configuration UI, then reload configuration. Updates change only supplied fields. Anonymous MCP has no login user; API keys with areaIds are restricted to their authorized areas and cannot create or move objects into other areas.",
             ["audit"] = "Every tool call, resource read and prompt retrieval is audited under the in-site execution identity mcp:lan with the action, target and result. Change-tool audit rows also record the external caller (apikey:<name>#<id> or anonymous:<address>) in Source, the business number (requestId, result id such as areaId/commandId, or previewId) in CommandId, and a Details JSON with externalCaller, callerKind, callerName, callerKeyId, callerAddress, executionIdentity, authorization, businessId, requestId, previewId, result and tool. Audit rows are grouped into small batches and committed before the response is returned unless the configured Mcp:AuditFlushTimeoutMs expires; an audit failure or timeout never changes a tool result and is counted in scada://metrics."
         },
         resultMetadata = new Dictionary<string, string>

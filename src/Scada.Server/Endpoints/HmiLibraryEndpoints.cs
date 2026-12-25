@@ -9,6 +9,7 @@ using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Auth;
+using Scada.Server.Infrastructure.Paging;
 using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
@@ -24,14 +25,20 @@ public static partial class HmiLibraryEndpoints
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public const int MaxSvgLength = 200_000;
+    // 引用统计与模板解析的辅助扫描上限，避免列表/校验随画面文档数量线性放大内存。
+    private const int MaxUsageScan = 5000;
 
     public static void MapHmiLibraryEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/hmi/library").RequireAuthorization();
-        group.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapGet("", async (int? take, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
+            var size = PageLimits.Resolve(await http.GetAccessAsync(), take);
             await using var db = await factory.CreateDbContextAsync(ct);
-            var items = await db.HmiLibrary.AsNoTracking().OrderBy(x => x.Category).ThenBy(x => x.Name).ToListAsync(ct);
+            var page = await PagedQuery.ExecuteAsync(http,
+                db.HmiLibrary.AsNoTracking().OrderBy(x => x.Category).ThenBy(x => x.Name).ThenBy(x => x.Id),
+                size, ct);
+            var items = page.Items;
             // 一次扫描画面与模板，给列表补上“被谁引用”及分类，避免每行各扫一遍。
             var usage = await UsageMapAsync(db, items, ct);
             var checksums = await PublishedChecksumsAsync(db, items, ct);
@@ -204,7 +211,7 @@ public static partial class HmiLibraryEndpoints
     {
         x.Id, x.ItemId, x.Version, x.Name, x.Category, x.Kind, x.Svg, x.Width, x.Height, x.Checksum, x.ChangeNote,
         x.CreatedTs, x.CreatedBy, x.PublishedTs, x.PublishedBy,
-        document = x.DocumentJson is null ? null : JsonSerializer.Deserialize<ScreenDocument>(x.DocumentJson, Json),
+        document = ParseDocument(x.DocumentJson),
         placeholders = JsonSerializer.Deserialize<List<string>>(x.PlaceholdersJson, Json) ?? []
     };
 
@@ -242,6 +249,7 @@ public static partial class HmiLibraryEndpoints
     {
         row.Key = r.Key; row.Name = r.Name.Trim(); row.Category = (r.Category ?? "").Trim(); row.Kind = r.Kind; row.Width = r.Width; row.Height = r.Height;
         row.Svg = r.Kind == "symbol" ? r.Svg : null;
+        if (r.Kind == "template" && r.Document is not null) ScreenDocumentCodec.Migrate(r.Document);
         row.DocumentJson = r.Kind == "template" ? JsonSerializer.Serialize(r.Document, Json) : null;
         row.PlaceholdersJson = JsonSerializer.Serialize(r.Kind == "template" ? r.Placeholders ?? [] : [], Json);
         row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
@@ -292,7 +300,7 @@ public static partial class HmiLibraryEndpoints
         x.Id, x.Key, x.Name, x.Category, x.Kind, x.Svg, x.Width, x.Height, x.Revision, x.LatestVersion, x.PublishedVersion,
         hasUnpublishedChanges,
         x.UpdatedTs, x.UpdatedBy,
-        document = x.DocumentJson is null ? null : JsonSerializer.Deserialize<ScreenDocument>(x.DocumentJson, Json),
+        document = ParseDocument(x.DocumentJson),
         placeholders = JsonSerializer.Deserialize<List<string>>(x.PlaceholdersJson, Json) ?? [],
         usedBy = usage?.UsedBy ?? [],
         usage = usage is null ? null : new { usage.DraftScreens, usage.PinnedReferences, usage.RepublishScreens, usage.TemplateUsers }
@@ -302,10 +310,10 @@ public static partial class HmiLibraryEndpoints
     private static async Task<Dictionary<int, HmiLibraryUsageView>> UsageMapAsync(ConfigDbContext db, IReadOnlyList<HmiLibraryItem> items, CancellationToken ct)
     {
         var screens = await db.ProcessScreens.AsNoTracking()
-            .Select(x => new { x.Name, x.DraftJson, x.PublishedJson }).ToListAsync(ct);
+            .Select(x => new { x.Name, x.DraftJson, x.PublishedJson }).Take(MaxUsageScan).ToListAsync(ct);
         var parsedScreens = screens.Select(screen => new { screen.Name, Draft = TryParse(screen.DraftJson), Published = TryParse(screen.PublishedJson) }).ToList();
         var templates = await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template")
-            .Select(x => new { x.Id, x.Key, x.Name, x.DocumentJson }).ToListAsync(ct);
+            .Select(x => new { x.Id, x.Key, x.Name, x.DocumentJson }).Take(MaxUsageScan).ToListAsync(ct);
         var templateSymbols = new Dictionary<string, HashSet<string>>();
         foreach (var template in templates)
             foreach (var node in TryParse(template.DocumentJson)?.Nodes ?? [])
@@ -386,20 +394,23 @@ public static partial class HmiLibraryEndpoints
     private static bool HasUnpublishedChanges(HmiLibraryItem item, IReadOnlyDictionary<(int ItemId, int Version), string> checksums) =>
         item.PublishedVersion > 0 && checksums.TryGetValue((item.Id, item.PublishedVersion), out var checksum) && checksum != Checksum(item);
     private static ScreenDocument? TryParse(string? json)
+        => ParseDocument(json);
+
+    private static ScreenDocument? ParseDocument(string? json)
     {
         if (json is null) return null;
-        try { return JsonSerializer.Deserialize<ScreenDocument>(json, Json); } catch (JsonException) { return null; }
+        return ScreenDocumentCodec.TryParse(json, false, out var document, out _, out _) ? document : null;
     }
 
     public static async Task<Func<string, int?, HmiTemplateDefinition?>> LookupAsync(ConfigDbContext db, CancellationToken ct)
     {
         var templates = await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct);
-        var versions = await db.HmiLibraryVersions.AsNoTracking().ToListAsync(ct);
+        var versions = await db.HmiLibraryVersions.AsNoTracking().Take(MaxUsageScan * 4).ToListAsync(ct);
         var byKeyVersion = new Dictionary<(string Key, int Version), HmiTemplateDefinition>();
         var latest = new Dictionary<string, HmiTemplateDefinition>(StringComparer.Ordinal);
         static HmiTemplateDefinition Define(string key, int version, double width, double height, string? documentJson, string? placeholdersJson)
         {
-            var doc = JsonSerializer.Deserialize<ScreenDocument>(documentJson ?? "{}", Json) ?? new ScreenDocument();
+            var doc = ParseDocument(documentJson) ?? new ScreenDocument();
             return new HmiTemplateDefinition(key, version, width, height, doc.Nodes ?? [],
                 JsonSerializer.Deserialize<List<string>>(placeholdersJson ?? "[]", Json) ?? []);
         }

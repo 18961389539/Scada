@@ -62,7 +62,9 @@ public sealed record CommandTrackingStatus(
     bool ManualCheckRequired,
     string? ManualCheckMessage,
     string? ErrorCode = null,
-    string? CorrelationId = null);
+    string? CorrelationId = null,
+    string? ResultCode = null,
+    long? ExecutedAt = null);
 
 public sealed record CommandTraceCommand(
     Guid Id,
@@ -77,7 +79,9 @@ public sealed record CommandTraceCommand(
     string? ErrorCode,
     string? CorrelationId,
     long CreatedTs,
-    long? CompletedTs);
+    long? CompletedTs,
+    string? ResultCode = null,
+    long? ExecutedAt = null);
 
 public sealed record CommandTraceApproval(
     Guid Id,

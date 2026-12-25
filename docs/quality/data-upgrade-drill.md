@@ -31,6 +31,7 @@
 ### 版本选择
 
 - 跨版本升级矩阵覆盖**最早仍受支持版本（earliest）**、**中间旧版本（older）**与**上一正式版本（previous）**三套旧结构脱敏库，各自执行迁移演练、预迁移备份校验与完整备份恢复演练。
+- P1-17 完整迁移矩阵（`MigrationMatrixTests`）动态读取三库迁移链，覆盖空库、初始版本、上一版本、跨多版本、中断续升、失败回滚后重试、重复执行、4 实例并发启动与 2 万行大数据量下的读可用性；启动窗口由配置库旁 `.migration.lock` 跨进程锁串行化，等待超时 120 秒。每次应用的单条迁移耗时写入 `upgrade-journal.json` 的 `migrationTimings`、`DatabaseMetrics("migration.apply")` 与 `MigrationTelemetry`，`/metrics` 暴露 `scada_migration_run_*` 与 `scada_migration_step_duration_ms`。详见 [P1-17 验收记录](p1-17-migration-matrix-acceptance-2026-12-26.md)。
 - `tools/migration-baseline/compatibility.json` 记录当前三库最后一条迁移与正式发布检查点；`check_compatibility.py` 校验迁移未删除/改名，并在正式检查点不足 2 个时明确提示 N-2/N-1 尚未达成。CI 与 Release `prepare` 均执行该校验。
 - 截至 2026-12-20 尚无对外正式交付版本：自动化演练以**基线迁移**（`20261213121031_InitialCreate` / `20261213121035_InitialRuntime`，最早仍受支持）、**基线后第 6 个迁移检查点**（older）与**评审日前最后一个迁移检查点**（2026-12-20 之前最后一条迁移，视为上一正式版本）三套旧结构脱敏库作为输入。首次正式交付后，把这三个检查点替换为对应交付版本的脱敏库并记录校验和。
 

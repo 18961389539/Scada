@@ -256,6 +256,45 @@ public class CollectorCommandTests
     }
 
     [Fact]
+    public async Task FinalValidationCallbackRunsAtExecutionAndDeniedCommandNeverWrites()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync();
+        var result = await rig.Engine.WriteIdentifiedAsync(1, rig.Tag, 20,
+            new CollectorCommandContext(Guid.NewGuid(), 1, "op", FinalValidation: _ =>
+                ValueTask.FromResult(ControlGuardDecision.Deny(ControlResultCodes.PermissionRevoked, "权限已撤销"))),
+            CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.Equal(GatewayCommandOutcome.NotSent, result.Outcome);
+        Assert.Equal(ControlResultCodes.PermissionRevoked, result.ErrorCode);
+        Assert.Contains("权限已撤销", result.Message);
+        Assert.Empty(rig.Driver.Writes);
+        Assert.Equal(1, rig.Engine.GetDiagnostics(1)!.Metrics.CommandsRejected);
+    }
+
+    [Fact]
+    public async Task ExplicitCommandExpiryIsCheckedWhenDequeuedEvenIfEnqueueSawOnline()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync();
+        rig.Driver.BlockReads = true;
+        await rig.Driver.ReadBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var pending = rig.Engine.WriteIdentifiedAsync(1, rig.Tag, 20,
+            new CollectorCommandContext(Guid.NewGuid(), 1, "op", ExpireAt: ScadaTime.NowMs() + 80),
+            CancellationToken.None);
+        await Task.Delay(150);
+        rig.Driver.BlockReads = false;
+        rig.Driver.ResumeReads.TrySetResult();
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(result.Success);
+        Assert.Equal(GatewayCommandOutcome.NotSent, result.Outcome);
+        Assert.Equal(ControlResultCodes.CommandExpired, result.ErrorCode);
+        await rig.Driver.NextPoll.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(rig.Driver.Writes);
+        Assert.Equal(1, rig.Engine.GetDiagnostics(1)!.Metrics.CommandsExpired);
+    }
+
+    [Fact]
     public async Task PriorityReleaseCommandExecutesBeforeQueuedNormalControlWrites()
     {
         await using var rig = new Rig();

@@ -33,16 +33,20 @@ public static class ObjectTemplateEndpoints
             if (row is null) return Results.NotFound();
             var versions = await db.ObjectTemplateVersions.AsNoTracking().Where(x => x.TemplateId == id).OrderByDescending(x => x.Version)
                 .Select(x => new { x.Version, x.CreatedTs, x.CreatedBy }).ToListAsync(ct);
-            return Results.Ok(new { row.Id, row.Name, row.Revision, row.LatestVersion, Document = ObjectTemplateJson.Read<ObjectTemplateDocument>(row.DraftJson), Versions = versions });
+            return Results.Ok(new { row.Id, row.Name, row.Revision, row.LatestVersion, Document = ObjectTemplateCodec.Parse(row.DraftJson), Versions = versions });
         });
         templates.MapGet("/{id:int}/versions/{version:int}", async (int id, int version, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var row = await db.ObjectTemplateVersions.AsNoTracking().FirstOrDefaultAsync(x => x.TemplateId == id && x.Version == version, ct);
-            return row is null ? Results.NotFound() : Results.Ok(new { row.Version, Document = ObjectTemplateJson.Read<ObjectTemplateDocument>(row.DocumentJson) });
+            return row is null ? Results.NotFound() : Results.Ok(new { row.Version, Document = ObjectTemplateCodec.Parse(row.DocumentJson) });
         });
-        templates.MapPost("/validate", (ObjectTemplateDocument document) => Results.Ok(new { errors = ObjectTemplateValidator.Validate(document) })).MarkReadOnlyQuery();
+        templates.MapPost("/validate", (ObjectTemplateDocument document) =>
+        {
+            var migration = ObjectTemplateCodec.Migrate(document);
+            return Results.Ok(new { errors = ObjectTemplateValidator.Validate(document), schemaVersion = document.SchemaVersion, migration });
+        }).MarkReadOnlyQuery();
         templates.MapPost("", async (ObjectTemplateSaveRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ObjectTemplateCommandService commands, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -145,7 +149,10 @@ public static class ObjectTemplateEndpoints
     private static async Task<IResult> Run(Func<Task<object>> action)
     {
         try { return Results.Ok(await action()); }
-        catch (TemplateOperationException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, extra: [("details", ex.Details)]); }
+        catch (TemplateOperationException ex)
+        {
+            return ApiProblem.FromStatus(ex.Status, ex.Message, extra: [("details", ex.Details)]);
+        }
         catch (DbUpdateException) { return Collision(); }
     }
 }

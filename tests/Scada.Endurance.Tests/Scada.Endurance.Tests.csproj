@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\Scada.Engine\Scada.Engine.csproj" />
     <ProjectReference Include="..\..\src\Scada.Collector\Scada.Collector.csproj" />
     <ProjectReference Include="..\..\src\Scada.Gateway\Scada.Gateway.csproj" />
+    <ProjectReference Include="..\..\src\Scada.Server\Scada.Server.csproj" />
   </ItemGroup>
 
   <ItemGroup>

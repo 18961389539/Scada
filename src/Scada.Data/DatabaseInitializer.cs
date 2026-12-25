@@ -38,6 +38,17 @@ public static partial class DatabaseInitializer
             cancellationToken);
 
         PrepareDirectories(ctx);
+        // 多实例同时启动：跨进程锁覆盖恢复上次中断、生成计划/备份、迁移、种子初始化的完整窗口。
+        // 后到实例等待前一个实例完成后再检查，看到无待迁移后只做幂等种子，不会并发改写迁移状态。
+        await using var migrationLock = await DatabaseMigrationLock.AcquireAsync(
+            ctx.ConfigPath,
+            TimeSpan.FromSeconds(DatabaseUpgradeContract.MigrationLockTimeoutSeconds),
+            cancellationToken);
+        if (migrationLock.WaitedMs >= 250)
+        {
+            ctx.Logger?.LogInformation("等待数据库迁移锁 {WaitedMs} ms 后继续启动（另一实例正在完成初始化）",
+                migrationLock.WaitedMs);
+        }
         DatabaseUpgradeJournal? journal = null;
         try
         {
@@ -64,7 +75,9 @@ public static partial class DatabaseInitializer
                 catch (Exception ex) { ctx.Logger?.LogDebug(ex, "预热授权配额计数失败，配额校验会在下次重算前放行"); }
             }
         }
-        catch (Exception ex) when (journal is not null && journal.Status is UpgradeStatuses.Planned or UpgradeStatuses.Migrating)
+        catch (Exception ex) when (ex is not DatabaseUpgradeProcessInterruptedException
+                                   && journal is not null
+                                   && journal.Status is UpgradeStatuses.Planned or UpgradeStatuses.Migrating)
         {
             if (!await RollbackUpgradeAsync(ctx, journal, ex))
                 throw new InvalidOperationException("数据库升级失败，且升级前副本自动恢复未全部成功，请立即人工处理", ex);
@@ -109,19 +122,20 @@ public static partial class DatabaseInitializer
         }
         BeforeMigrationForTest?.Invoke("runtime");
         var runtimeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-        try
-        {
-            await runtime.Database.MigrateAsync(ctx.Ct);
-            DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, true,
-                System.Diagnostics.Stopwatch.GetElapsedTime(runtimeStarted).TotalMilliseconds);
-        }
-        catch
-        {
-            DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, false,
-                System.Diagnostics.Stopwatch.GetElapsedTime(runtimeStarted).TotalMilliseconds);
-            throw;
-        }
-        await RecordStageAsync(ctx, journal, "runtime-migrated", pending.Count == 0 ? "无需迁移" : $"应用 {pending.Count} 个迁移");
+        var timings = await ApplyPendingMigrationsWithTimingAsync(
+            runtime, "runtime", pending,
+            timing => RecordMigrationTimingAsync(ctx, journal, timing),
+            ctx.Ct);
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(runtimeStarted).TotalSeconds;
+        var total = (await runtime.Database.GetAppliedMigrationsAsync(ctx.Ct)).Count();
+        ctx.Services.GetService<MigrationTelemetry>()?.RecordRun(
+            BuildMigrationRunTiming("runtime", pending.Count, total, elapsed, timings));
+        if (pending.Count > 0)
+            ctx.Logger?.LogInformation("运行库迁移完成：应用 {Count} 个迁移，耗时 {Elapsed:0.0} 秒（当前共 {Total} 个）",
+                pending.Count, elapsed, total);
+        if (pending.Count > 0)
+            await RecordStageAsync(ctx, journal, "runtime-migrated",
+                $"应用 {pending.Count} 个迁移，耗时 {elapsed:0.0} 秒，共 {total} 个");
     }
 
     private static bool IsFilePath(string dataSource) =>
@@ -146,31 +160,29 @@ public static partial class DatabaseInitializer
         // 这个状态带进服务期——之后任何配置库事务的 BEGIN IMMEDIATE 都会连带锁住 runtime.db。
         // 连接关掉即释放挂载，比事后清池安全：清池会影响同进程里其他宿主的在途连接。
         BeforeMigrationForTest?.Invoke("config");
-        await using (var migration = new ConfigDbContext(new DbContextOptionsBuilder<ConfigDbContext>()
-            .UseSqlite(DataServiceCollectionExtensions.ConfigConnectionString(ctx.Settings, pooling: false))
-            .AddInterceptors(new Infrastructure.SqlitePragmaInterceptor(fullDurability: true))
-            .Options))
+        IReadOnlyList<AppliedMigrationTiming> timings = [];
+        if (pending.Count > 0)
         {
-            try
-            {
-                await migration.Database.MigrateAsync(ctx.Ct);
-            }
-            catch
-            {
-                DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, false,
-                    System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-                throw;
-            }
+            await using var migration = new ConfigDbContext(new DbContextOptionsBuilder<ConfigDbContext>()
+                .UseSqlite(DataServiceCollectionExtensions.ConfigConnectionString(ctx.Settings, pooling: false))
+                .AddInterceptors(new Infrastructure.SqlitePragmaInterceptor(fullDurability: true))
+                .Options);
+            timings = await ApplyPendingMigrationsWithTimingAsync(
+                migration, "config", pending,
+                timing => RecordMigrationTimingAsync(ctx, journal, timing),
+                ctx.Ct);
         }
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
-        DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, true, elapsed * 1000);
         var total = (await db.Database.GetAppliedMigrationsAsync(ctx.Ct)).Count();
         // 进程内快照：/metrics 与"squash 基线该不该做"的决策都读它，不必再翻滚动日志。
-        ctx.Services.GetService<MigrationTelemetry>()?.Record(pending.Count, pending.Count, total, elapsed);
+        ctx.Services.GetService<MigrationTelemetry>()?.RecordRun(
+            BuildMigrationRunTiming("config", pending.Count, total, elapsed, timings));
         if (pending.Count > 0)
             ctx.Logger?.LogInformation("配置库迁移完成：应用 {Count} 个迁移，耗时 {Elapsed:0.0} 秒（当前共 {Total} 个）",
                 pending.Count, elapsed, total);
-        await RecordStageAsync(ctx, journal, "config-migrated", pending.Count == 0 ? "无需迁移" : $"应用 {pending.Count} 个迁移，耗时 {elapsed:0.0} 秒，共 {total} 个");
+        if (pending.Count > 0)
+            await RecordStageAsync(ctx, journal, "config-migrated",
+                $"应用 {pending.Count} 个迁移，耗时 {elapsed:0.0} 秒，共 {total} 个");
     }
 
     private static async Task SeedFactoryCalendarAsync(InitContext ctx, ConfigDbContext db)

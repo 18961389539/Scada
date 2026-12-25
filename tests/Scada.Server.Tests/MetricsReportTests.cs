@@ -51,7 +51,13 @@ public sealed class MetricsReportTests
             var watch = new SystemWatch(Options.Create(settings), bus, spool, NullLogger<SystemWatch>.Instance);
             var backups = new BackupService(Options.Create(settings), NullLogger<BackupService>.Instance, spool);
             var scheduler = new BackupScheduler(backups, Options.Create(settings), NullLogger<BackupScheduler>.Instance);
-            var report = new MetricsReport(ha, new EmptyCollector(), spool, bus, watch, scheduler, backups, [], configDb: configFactory);
+            var migrationTelemetry = new MigrationTelemetry();
+            var migrationAt = DateTimeOffset.UtcNow;
+            migrationTelemetry.RecordRun(new MigrationRunTiming(
+                "config", 1, 1, 34, 0.12,
+                [new MigrationStepTiming("20261213121031_InitialCreate", 120, migrationAt)], migrationAt));
+            var report = new MetricsReport(ha, new EmptyCollector(), spool, bus, watch, scheduler, backups, [],
+                configDb: configFactory, migrations: migrationTelemetry);
 
             CollectorMetrics.Polled(ProtocolType.ModbusTcp, 12.5, 0);
             DatabaseMetrics.Record(DatabaseMetrics.HistoryWrite, true, 4.0);
@@ -65,8 +71,15 @@ public sealed class MetricsReportTests
             foreach (var expected in new[]
             {
                 "scada_collector_latency_p50_ms", "scada_collector_latency_p95_ms", "scada_collector_latency_p99_ms",
+                "scada_devices_connected", "scada_devices_offline", "scada_driver_queue_length",
+                "scada_collector_read_failure_ratio", "scada_collector_write_duration_avg_ms",
+                "scada_control_requests_total", "scada_control_success_rate", "scada_control_avg_response_ms",
+                "scada_history_write_rate_per_second", "scada_alarm_ack_delay_seconds_avg",
+                "scada_signalr_websocket_messages_out_per_second", "scada_process_cpu_usage_ratio",
+                "scada_threadpool_threads", "scada_db_connection_pool_max_connections",
                 "scada_gateway_pending_batches", "scada_gateway_pending_bytes",
                 "scada_history_write_failures_total", "scada_alarm_queue_rejected_total", "scada_db_operations_total",
+                "scada_migration_run_duration_seconds", "scada_migration_step_duration_ms",
             })
                 Assert.Contains(expected, text);
             Assert.DoesNotContain("tag_name=", text, StringComparison.OrdinalIgnoreCase);

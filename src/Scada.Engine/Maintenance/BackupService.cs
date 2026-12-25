@@ -18,20 +18,38 @@ public sealed record BackupManifest(
     int Devices, int Tags, int AlarmRules, int HistoryFiles,
     IReadOnlyList<BackupFile> Files,
     // 追加在末尾并带默认值：旧包的 manifest.json 没有这些字段，反序列化时必须仍能读出设备/测点数量。
-    bool Encrypted = false, string? Encryption = null, string? ReportsNote = null);
+    bool Encrypted = false, string? Encryption = null, string? ReportsNote = null,
+    // P1-16：包格式、系统/迁移版本、内容计数与证书引用。全部追加且带默认值，兼容旧包。
+    int FormatVersion = 0, string? ProductVersion = null, BackupSystemVersion? SystemVersion = null,
+    BackupDatabaseVersions? DatabaseVersions = null, BackupContentCounts? Counts = null,
+    IReadOnlyList<BackupContentDescriptor>? Contents = null, IReadOnlyList<string>? CertificateReferences = null);
 public sealed record BackupSummary(string FileName, string Path, long Bytes, DateTimeOffset CreatedAt, bool Encrypted = false);
-public sealed record BackupVerification(bool Valid, IReadOnlyList<string> Problems, BackupManifest? Manifest);
+public sealed record BackupVerification(bool Valid, IReadOnlyList<string> Problems, BackupManifest? Manifest,
+    BackupCompatibilityCheck? Compatibility = null, BackupRestorePlan? Plan = null);
 public sealed record RestoreReport(string TargetRoot, int Files, int Devices, int Tags, int AlarmRules,
     // 追加在末尾并带默认值：还原耗时（毫秒）、恢复到的数据时间点（UTC 毫秒）、目标机仍需补齐的部署配置。
-    long DurationMs = 0, long? DataThroughTs = null, IReadOnlyList<string>? DeploymentRemaining = null);
+    long DurationMs = 0, long? DataThroughTs = null, IReadOnlyList<string>? DeploymentRemaining = null,
+    // P1-16 闭环恢复结果：步骤、兼容性结论、自动健康检查、迁移数量、回滚与报告路径。
+    bool Ok = true, string Status = BackupRestoreStatuses.Succeeded, string? Error = null,
+    string? PlanId = null, BackupCompatibilityCheck? Compatibility = null, RestoreHealthCheck? Health = null,
+    IReadOnlyList<RestoreStep>? Steps = null, bool RolledBack = false, string? RollbackBackupPath = null,
+    string? LogPath = null, int ConfigMigrationsApplied = 0, int RuntimeMigrationsApplied = 0,
+    int HistoryMigrationsApplied = 0, IReadOnlyList<string>? Warnings = null);
 public sealed record BackupDrill(string FileName, bool Ok, IReadOnlyList<string> Problems, long DurationMs, int Devices, int Tags, int HistoryFiles, DateTimeOffset Ts,
     // 恢复演练的抽查结果（历史趋势、签批报告、完整 SN 链路、画面/权限）、数据时间点与仍需补齐的部署配置。
     BackupSpotChecks? SpotChecks = null, long? DataThroughTs = null, IReadOnlyList<string>? DeploymentRemaining = null);
 
-// 完整备份包：配置库 + 运行库 + 历史库 + 历史暂存 + 报表归档 + Data Protection 密钥 + OPC PKI + 清单。
-// 只做"可校验的备份"，恢复由运维在服务停止后按清单解包替换，避免运行中覆盖正在使用的库。
+public static class BackupRestoreStatuses
+{
+    public const string Succeeded = "succeeded";
+    public const string Failed = "failed";
+}
+
+// 完整备份包：配置库 + 运行库 + 历史库 + 历史暂存 + 报表归档 + Data Protection 密钥 + OPC PKI +
+// HMI/配方/脚本/证书引用等可读目录 + manifest/checksums/restore-plan。
+// 运行中不直接覆盖正在使用的库；离线恢复由 BackupTool/恢复闭环在停机窗口执行，失败自动回滚。
 // 配置了 Scada:BackupPassword 时输出加密容器 .zip.enc（见 BackupArchive），否则保持明文 ZIP。
-public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<BackupService> logger, HistorySpool? spool = null, IHistoryBackend? history = null)
+public sealed partial class BackupService(IOptions<ScadaSettings> options, ILogger<BackupService> logger, HistorySpool? spool = null, IHistoryBackend? history = null)
 {
     public const string PlainSuffix = ".zip";
     public const string EncryptedSuffix = ".zip.enc";
@@ -83,11 +101,33 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
             }
             var reportsNote = CopyReports(staging, files);
 
-            var (devices, tags, rules) = copied ? await CountConfigurationAsync(configCopy, cancellationToken) : (0, 0, 0);
+            var counts = copied
+                ? await WriteContentSnapshotsAsync(staging, files, configCopy, cancellationToken)
+                : new BackupContentCounts();
+            IReadOnlyList<BackupCertificateReference> certificateReferences = copied
+                ? await WriteCertificateReferencesAsync(staging, files, configCopy, cancellationToken)
+                : [];
+            counts = counts with { CertificateReferences = certificateReferences.Count };
+
+            var databaseVersions = await CaptureDatabaseVersionsAsync(staging, configCopy, runtimeCopy, cancellationToken);
+            var systemVersion = CurrentSystemVersion();
+            var contents = BuildContentDescriptors(counts, historyFiles);
+            var compatibility = BackupCompatibilityPolicy.Evaluate(
+                BackupCompatibilityPolicy.CurrentFormatVersion,
+                systemVersion.Version,
+                AppVersion(),
+                databaseVersions);
+            var restorePlan = BuildRestorePlan(null, counts, compatibility, targetRoot: null);
+            await WriteJsonPayloadAsync(staging, "restore-plan.json", restorePlan, files, cancellationToken);
+
             var manifest = new BackupManifest(DateTimeOffset.UtcNow, AppVersion(), Path.GetFileName(configSource),
-                devices, tags, rules, historyFiles, files,
-                EncryptionEnabled, EncryptionEnabled ? "PBKDF2-SHA256/310000+AES-256-CBC+HMAC-SHA256" : null, reportsNote);
+                counts.Devices, counts.Tags, counts.AlarmRules, historyFiles, files,
+                EncryptionEnabled, EncryptionEnabled ? "PBKDF2-SHA256/310000+AES-256-CBC+HMAC-SHA256" : null, reportsNote,
+                BackupCompatibilityPolicy.CurrentFormatVersion, systemVersion.Version, systemVersion,
+                databaseVersions, counts, contents,
+                certificateReferences.Select(x => x.Description).ToArray());
             await File.WriteAllTextAsync(Path.Combine(staging, "manifest.json"), JsonSerializer.Serialize(manifest, Json), cancellationToken);
+            await WriteChecksumsAsync(staging, files, cancellationToken);
 
             // 文件名与保留判定统一用 UTC：本地时间在 DST 回拨日会重复一小时，既可能撞名，
             // 也会让"保留 N 天"边界偏移一天。清单里的 CreatedAt 本来就是 UTC。
@@ -136,7 +176,10 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
             .ToList();
     }
 
-    public async Task<BackupVerification> VerifyAsync(string fileName, CancellationToken cancellationToken)
+    public Task<BackupVerification> VerifyAsync(string fileName, CancellationToken cancellationToken) =>
+        VerifyCoreAsync(fileName, null, cancellationToken);
+
+    private async Task<BackupVerification> VerifyCoreAsync(string fileName, Action<string>? onStage, CancellationToken cancellationToken)
     {
         // 先做文件名与存在性校验（抛 ArgumentException / FileNotFoundException），与 ExtractAsync 内部一致。
         _ = Resolve(fileName);
@@ -145,43 +188,7 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
         {
             Directory.CreateDirectory(extract);
             await ExtractAsync(fileName, extract, cancellationToken);
-            var manifestPath = Path.Combine(extract, "manifest.json");
-            if (!File.Exists(manifestPath)) return new BackupVerification(false, ["缺少 manifest.json"], null);
-
-            var manifest = JsonSerializer.Deserialize<BackupManifest>(await File.ReadAllTextAsync(manifestPath, cancellationToken), Json);
-            if (manifest is null) return new BackupVerification(false, ["manifest.json 无法解析"], null);
-
-            var problems = new List<string>();
-            // manifest 里的路径不可信：../ 或绝对路径会让 Path.Combine 指向宿主任意文件，
-            // 随后 Hash(full) 会把它读进内存（zip 自身的遍历防护管不到清单内容）。
-            var root = Path.GetFullPath(extract) + Path.DirectorySeparatorChar;
-            foreach (var file in manifest.Files)
-            {
-                if (string.IsNullOrWhiteSpace(file.Path)) { problems.Add("清单包含空路径"); continue; }
-                var full = Path.GetFullPath(Path.Combine(extract, file.Path.Replace('/', Path.DirectorySeparatorChar)));
-                if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) { problems.Add($"清单路径越界：{file.Path}"); continue; }
-                if (!File.Exists(full)) { problems.Add($"缺少文件：{file.Path}"); continue; }
-                var info = new FileInfo(full);
-                if (info.Length != file.Bytes) { problems.Add($"大小不符：{file.Path}（清单 {file.Bytes}，实际 {info.Length}）"); continue; }
-                if (!string.Equals(Hash(full), file.Sha256, StringComparison.OrdinalIgnoreCase)) problems.Add($"哈希不符：{file.Path}");
-            }
-
-            var configCopy = Path.Combine(extract, "config.db");
-            if (File.Exists(configCopy))
-            {
-                var (devices, tags, rules) = await CountConfigurationAsync(configCopy, cancellationToken);
-                if (devices != manifest.Devices) problems.Add($"配置库设备数不符：清单 {manifest.Devices}，实际 {devices}");
-                if (tags != manifest.Tags) problems.Add($"配置库测点数不符：清单 {manifest.Tags}，实际 {tags}");
-                if (rules != manifest.AlarmRules) problems.Add($"配置库报警规则数不符：清单 {manifest.AlarmRules}，实际 {rules}");
-            }
-            else if (manifest.Files.Any(x => x.Path == "config.db"))
-            {
-                problems.Add("缺少 config.db");
-            }
-
-            VerifyReportArchive(extract, manifest, problems);
-
-            return new BackupVerification(problems.Count == 0, problems, manifest);
+            return await ValidateExtractedPackageAsync(extract, onStage, cancellationToken);
         }
         catch (BackupArchiveException ex)
         {
@@ -261,64 +268,8 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
 
     // 还原到空目录，供演练或在停机窗口内替换现场数据。先校验整包，校验不过一律拒绝。
     // 不通过 HTTP 暴露：运行中覆盖正在使用的库会同时破坏写入与缓存。
-    public async Task<RestoreReport> RestoreAsync(string fileName, string targetRoot, CancellationToken cancellationToken)
-    {
-        var started = Environment.TickCount64;
-        var verification = await VerifyAsync(fileName, cancellationToken);
-        if (!verification.Valid) throw new InvalidOperationException($"备份校验未通过，拒绝还原：{string.Join("；", verification.Problems)}");
-
-        var target = Path.GetFullPath(targetRoot);
-        if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
-        {
-            throw new InvalidOperationException($"目标目录非空，拒绝覆盖：{target}");
-        }
-
-        var extract = Path.Combine(Path.GetTempPath(), "scada-restore-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            Directory.CreateDirectory(extract);
-            await ExtractAsync(fileName, extract, cancellationToken);
-            var config = Path.Combine(extract, "config.db");
-            if (!File.Exists(config)) throw new InvalidOperationException("备份中缺少 config.db");
-
-            Directory.CreateDirectory(target);
-            File.Copy(config, Path.Combine(target, "scada.db"), true);
-            var runtime = Path.Combine(extract, "runtime.db");
-            if (File.Exists(runtime)) File.Copy(runtime, Path.Combine(target, "runtime.db"), true);
-            CopyTree(Path.Combine(extract, "history"), Path.Combine(target, "history"));
-            // Older packages flattened the spool into history/. Move it to the runtime path.
-            var legacySpool = Path.Combine(target, "history", "history-spool.ndjson");
-            if (File.Exists(legacySpool))
-            {
-                var spoolTarget = Path.Combine(target, "history", "_spool", "history-spool.ndjson");
-                Directory.CreateDirectory(Path.GetDirectoryName(spoolTarget)!);
-                File.Move(legacySpool, spoolTarget);
-            }
-            CopyTree(Path.Combine(extract, "keys"), Path.Combine(target, "keys"));
-            CopyTree(Path.Combine(extract, "opc-pki"), Path.Combine(target, "opc-pki"));
-            var packedReports = Directory.Exists(Path.Combine(extract, "reports"));
-            CopyTree(Path.Combine(extract, "reports"), Path.Combine(target, "reports"));
-            var reportProblems = new List<string>();
-            var runtimeTarget = Path.Combine(target, "runtime.db");
-            if (File.Exists(runtimeTarget) && (packedReports || Directory.Exists(Path.Combine(target, "reports"))))
-                RewriteReportRuns(runtimeTarget, Path.Combine(target, "reports"), reportProblems);
-            // 旧包没有报表归档时不因缺失文件拒绝整包还原；新包则必须哈希一致，且不会把缺失标成已清理。
-            if (packedReports && reportProblems.Count > 0)
-                throw new InvalidOperationException("报表归档校验未通过，拒绝还原：" + string.Join("；", reportProblems));
-
-            var (devices, tags, rules) = await CountConfigurationAsync(Path.Combine(target, "scada.db"), cancellationToken);
-            var files = Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).Count();
-            logger.LogWarning("已从备份 {File} 还原到 {Target}，共 {Files} 个文件", fileName, target, files);
-            // 空白机恢复的验收记录：耗时、恢复到的数据时间点、仍需补齐的部署配置（站点文件/口令/驱动包/网关身份/许可等）。
-            var dataThroughTs = BackupSpotCheckRunner.FindLatestDataTs(target);
-            var checklist = RecoveryChecklistBuilder.Build(_settings);
-            return new RestoreReport(target, files, devices, tags, rules, Environment.TickCount64 - started, dataThroughTs, checklist.RemainingDeployment);
-        }
-        finally
-        {
-            try { if (Directory.Exists(extract)) Directory.Delete(extract, true); } catch { }
-        }
-    }
+    public Task<RestoreReport> RestoreAsync(string fileName, string targetRoot, CancellationToken cancellationToken) =>
+        RestoreCoreAsync(fileName, targetRoot, allowNonEmpty: false, options: null, progress: null, throwOnFailure: true, cancellationToken);
 
     private static void CopyTree(string source, string target)
     {
@@ -398,6 +349,18 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
                 if (manifest.Files.Any(x => x.Path.StartsWith("keys/", StringComparison.Ordinal)) && !Directory.Exists(Path.Combine(target, "keys")))
                     problems.Add("缺少 Data Protection 密钥，设备口令与通知密钥将无法解密");
 
+                // PostgreSQL 历史逻辑备份：解包后离线复核整包 SHA-256、各表 COPY BINARY 载荷哈希与行数。
+                var pgHistoryDir = Path.Combine(target, "history");
+                if (Directory.Exists(pgHistoryDir))
+                {
+                    foreach (var pgBackup in Directory.EnumerateFiles(pgHistoryDir, "*" + PostgresHistoryBackupService.BackupSuffix))
+                    {
+                        var pgVerify = await PostgresHistoryBackupService.VerifyFileAsync(pgBackup, cancellationToken);
+                        if (pgVerify.Ok) historyFiles++;
+                        else problems.AddRange(pgVerify.Problems.Select(p => $"PostgreSQL 历史备份 {Path.GetFileName(pgBackup)} 校验失败：{p}"));
+                    }
+                }
+
                 // 样本核验：一张历史趋势、一份签批报告、一条完整 SN 链路，以及画面/权限计数；无样本时跳过不算失败。
                 var spot = await BackupSpotCheckRunner.RunAsync(target, cancellationToken);
                 spotChecks = spot.Checks;
@@ -436,7 +399,9 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
 
     private async Task<int> CopyHistoryAsync(string staging, List<BackupFile> files, CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(_settings.HistoryRoot)) return 0;
+        var historyRootExists = Directory.Exists(_settings.HistoryRoot);
+        // PostgreSQL 后端的历史数据不在 HistoryRoot 文件中：即使目录不存在也要把逻辑备份包写入暂存目录。
+        if (!historyRootExists && history is not PostgresHistoryBackend) return 0;
         var target = Path.Combine(staging, "history");
         Directory.CreateDirectory(target);
         // Capture pending batches before the databases. A concurrent replay may then appear
@@ -452,12 +417,13 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
         {
             packed = [];
             var fallback = new List<string>();
-            foreach (var source in Directory.EnumerateFiles(_settings.HistoryRoot, "*.db"))
-            {
-                var copy = Path.Combine(target, Path.GetFileName(source));
-                if (!CopyDatabase(source, copy)) continue;
-                fallback.Add(copy);
-            }
+            if (historyRootExists)
+                foreach (var source in Directory.EnumerateFiles(_settings.HistoryRoot, "*.db"))
+                {
+                    var copy = Path.Combine(target, Path.GetFileName(source));
+                    if (!CopyDatabase(source, copy)) continue;
+                    fallback.Add(copy);
+                }
             packed = fallback;
         }
         var loss = Path.Combine(_settings.HistoryRoot, HistoryLossLog.FileName);
@@ -590,6 +556,18 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
         using var to = new SqliteConnection($"Data Source={target};Pooling=False");
         from.Open(); to.Open();
         from.BackupDatabase(to);
+        // 备份文件统一落成单文件（checkpoint 后切回 DELETE 日志模式），避免打包时把瞬时 -wal/-shm 带进 ZIP。
+        // 应用打开恢复后的库仍会由 SqlitePragmaInterceptor 自动切回 WAL。
+        using (var checkpoint = to.CreateCommand())
+        {
+            checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+            checkpoint.ExecuteScalar();
+        }
+        using (var mode = to.CreateCommand())
+        {
+            mode.CommandText = "PRAGMA journal_mode=DELETE";
+            mode.ExecuteScalar();
+        }
         return true;
     }
 

@@ -10,10 +10,16 @@ public sealed record DriverRegistration(
     bool IsPlugin,
     string? AssemblyPath,
     bool OverridesBuiltIn,
-    DriverCapabilities? Capabilities = null);
+    DriverCapabilities? Capabilities = null,
+    string? PluginId = null,
+    int SdkVersion = 0,
+    int ProtocolVersion = 0,
+    string? MinimumRuntimeVersion = null,
+    string? Sha256 = null,
+    bool SignatureVerified = false);
 
 /// <summary>插件程序集加载失败的原因。加载失败不影响其余驱动与主程序启动。</summary>
-public sealed record DriverPluginLoadFailure(string AssemblyPath, string Reason);
+public sealed record DriverPluginLoadFailure(string AssemblyPath, string Reason, string? Code = null);
 
 public sealed record DriverPluginCatalogSnapshot(
     long CapturedTs,

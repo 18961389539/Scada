@@ -56,7 +56,7 @@ public static class GatewayHttp
         {
             var bytes = await ReadBoundedAsync(response, 4096, ct); using var json = JsonDocument.Parse(bytes);
             if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("code", out var property) && property.ValueKind == JsonValueKind.String)
-            { var value = property.GetString(); if (value?.Length <= 64 && value.All(x => char.IsAsciiLetterOrDigit(x) || x == '_')) code = value; }
+            { var value = property.GetString(); if (value?.Length <= 64 && value.All(x => char.IsAsciiLetterOrDigit(x) || x is '_' or '.' or '-')) code = value; }
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or OperationCanceledException) { }
         return new(response.StatusCode, code);

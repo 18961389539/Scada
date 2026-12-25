@@ -209,6 +209,7 @@ export interface TagsPaths {
                     ids?: string;
                     deviceIds?: string;
                     quality?: string;
+                    background?: boolean;
                 };
                 header?: never;
                 path?: never;

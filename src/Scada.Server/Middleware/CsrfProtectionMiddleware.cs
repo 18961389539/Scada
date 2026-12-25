@@ -59,7 +59,12 @@ public sealed class CsrfProtectionMiddleware(
             || !OriginAllowed(http))
         {
             logger.LogWarning("CSRF 校验拒绝：{Method} {Path}", http.Request.Method, http.Request.Path);
-            await ApiProblem.FromStatus(403, "CSRF 校验失败，请刷新页面后重试").ExecuteAsync(http);
+            await ApiProblem.Create(
+                StatusCodes.Status403Forbidden,
+                ApiErrorCodes.CsrfInvalid,
+                "CSRF 校验失败，请刷新页面后重试",
+                Scada.Core.Models.ScadaErrorCategory.Business,
+                retryable: false).ExecuteAsync(http);
             return;
         }
 

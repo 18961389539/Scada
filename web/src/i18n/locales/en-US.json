@@ -2873,6 +2873,7 @@
     "kw": {
       "alarmAnalytics": "KPI flood analytics eemua isa",
       "alarms": "alarm ack acknowledge",
+      "about": "about version build commit",
       "annunciators": "annunciator tower horn light",
       "assets": "asset ledger maintenance work order spare part",
       "calcJobs": "calc job totalizer runtime hours",
@@ -2920,6 +2921,7 @@
     "search": "Search pages"
   },
   "navMenu": {
+    "about": "About",
     "annunciator": "Annunciator",
     "assets": "Device assets",
     "externalApi": "External API",
@@ -3618,6 +3620,26 @@
     "expiring": "Expires in 30 days"
   },
   "opsView": {
+    "historyBackend": {
+      "title": "History Backend & Backup Status",
+      "experimentalTag": "Experimental",
+      "supported": "Supported",
+      "unsupported": "Unsupported",
+      "summary": "Partitions {0} · Archives {1}",
+      "createBackup": "Back up history now",
+      "restoreDrill": "Restore drill",
+      "lastBackup": "Last successful backup",
+      "neverBackedUp": "No successful backup yet",
+      "backupAge": "Backup age",
+      "hours": "{0} hours",
+      "replication": "Read-only replication probe (role · standbys)",
+      "drill": "Last restore drill",
+      "loadFailed": "Failed to load history backend status",
+      "backupCreated": "History backup completed: {0} ({1} rows)",
+      "backupFailed": "History backup failed; check maintenance exceptions or service logs",
+      "drillOk": "Restore drill passed ({0} ms)",
+      "drillFailed": "Restore drill failed: {0}"
+    },
     "maintenanceCenter": {
       "title": "Database Capacity Forecast & Maintenance Center",
       "lastSampled": "Last forecast {0}",
@@ -9122,5 +9144,19 @@
     "filterTier": "Tier filter",
     "allTiers": "All tiers",
     "query": "Query invocations"
+  },
+  "about": {
+    "title": "About SCADA",
+    "subtitle": "Build information and database schema versions loaded by the running server.",
+    "refresh": "Refresh",
+    "product": "Product",
+    "version": "Version",
+    "commit": "Commit",
+    "buildTime": "Build time",
+    "schemaVersion": "Database schema versions",
+    "schemaVersionValue": "Config {0} · Runtime {1} · History {2}",
+    "fieldHint": "During field acceptance, verify the commit, build time, and database schema versions; the full migration report is included with the installation package.",
+    "openHealthCenter": "Open health center",
+    "loadFailed": "Could not load build information. Please retry."
   }
 }

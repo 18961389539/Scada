@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "contexts": {
     "Config": {
-      "count": 31,
+      "count": 34,
       "first": "20261213121031_InitialCreate",
-      "last": "20261224090910_AddProjectPublishState",
+      "last": "20261225160550_AddUserMfaAndPasswordHistory",
       "migrations": [
         {
           "id": "20261213121031_InitialCreate",
@@ -222,17 +222,38 @@
           "sha256": "36cf5d8683faf33718283436aa9e3bdcf4f29603fcdd6b6cd8a3f9e78243751a",
           "designerFile": "src/Scada.Data/Migrations/Config/20261224090910_AddProjectPublishState.Designer.cs",
           "designerSha256": "fbf34823438f981be6d70c0f93fa32bbcb20a95b8b4ecc8be1da4a41da55b165"
+        },
+        {
+          "id": "20261225154806_AddAuthorizationModelVersion",
+          "file": "src/Scada.Data/Migrations/Config/20261225154806_AddAuthorizationModelVersion.cs",
+          "sha256": "cd6432db0329bb0b7cec144a2ee62d61b9a2562e25984b3f1eafe4006613ef5a",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261225154806_AddAuthorizationModelVersion.Designer.cs",
+          "designerSha256": "9a670d9be87ee2c4ffda9d51f6f6441fd25868a69fcd9acbfc6e2fd66896fa09"
+        },
+        {
+          "id": "20261225160017_AddExternalApiKeySecretRotation",
+          "file": "src/Scada.Data/Migrations/Config/20261225160017_AddExternalApiKeySecretRotation.cs",
+          "sha256": "273e626c1aa30ef506e7fa6a9cd9f64465ac85934a7bff7191036199d06504f2",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261225160017_AddExternalApiKeySecretRotation.Designer.cs",
+          "designerSha256": "4000135e47822742fbe16dceca8b145a3d7939951f3c03661c1e14e97cdaed2b"
+        },
+        {
+          "id": "20261225160550_AddUserMfaAndPasswordHistory",
+          "file": "src/Scada.Data/Migrations/Config/20261225160550_AddUserMfaAndPasswordHistory.cs",
+          "sha256": "4e03b9461ea6d085482f7ec949c767e26f8a4bd5006e5919f4f2d59886c2ef8b",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261225160550_AddUserMfaAndPasswordHistory.Designer.cs",
+          "designerSha256": "02ce2e447e2ae53e0421fbc87148b030a0803e90a516950c90aa948b646661f0"
         }
       ],
       "modelSnapshot": {
         "file": "src/Scada.Data/Migrations/Config/ConfigDbContextModelSnapshot.cs",
-        "sha256": "2dd6b180aa5c6fee167d59255662052d1d14014bd1096d246d95f382e20cca1e"
+        "sha256": "d85bc4df5883ed0dc4b5335c4e9249e82513d06c15de603677b0312920650acd"
       }
     },
     "Runtime": {
-      "count": 31,
+      "count": 34,
       "first": "20261213121035_InitialRuntime",
-      "last": "20261225145004_AddConsistencyChecks",
+      "last": "20261225175516_AddControlCommandFinalValidation",
       "migrations": [
         {
           "id": "20261213121035_InitialRuntime",
@@ -450,11 +471,32 @@
           "sha256": "3726937e98499db3340e3976da0495b96f71951498fb34294e39d6721aafb036",
           "designerFile": "src/Scada.Data/Migrations/Runtime/20261225145004_AddConsistencyChecks.Designer.cs",
           "designerSha256": "8378160e8155436669fd98d54d61310ab62335ff33b954a63451fa3dfacc39bc"
+        },
+        {
+          "id": "20261225160540_AddLoginRiskAndMfa",
+          "file": "src/Scada.Data/Migrations/Runtime/20261225160540_AddLoginRiskAndMfa.cs",
+          "sha256": "55d6e7a72e3c527d7e95c348bdaf79701236d738322431322c5635b3d7637977",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261225160540_AddLoginRiskAndMfa.Designer.cs",
+          "designerSha256": "cc92e3ebb560d5c2e40d04fac7d92ce823f0c7e613786e50df459841f312bdb4"
+        },
+        {
+          "id": "20261225170655_AddAlarmUnifiedState",
+          "file": "src/Scada.Data/Migrations/Runtime/20261225170655_AddAlarmUnifiedState.cs",
+          "sha256": "22f7bf8708f4ec9edf13f4cf8d891a99893142d65dcdde3e4c8a24c2e0ebb9fa",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261225170655_AddAlarmUnifiedState.Designer.cs",
+          "designerSha256": "dca6010f0bb5aaab6913792218684dc4caa53ad3abfba6c7a2523887e2f0a93e"
+        },
+        {
+          "id": "20261225175516_AddControlCommandFinalValidation",
+          "file": "src/Scada.Data/Migrations/Runtime/20261225175516_AddControlCommandFinalValidation.cs",
+          "sha256": "0d363e378562d716dd62ab0c8443663c390c24fcad727ddb652ccc7d6bf1a176",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261225175516_AddControlCommandFinalValidation.Designer.cs",
+          "designerSha256": "248647a879940571b1004ec7f050d5a229ace795a28ad83d3c987dea7cfa0591"
         }
       ],
       "modelSnapshot": {
         "file": "src/Scada.Data/Migrations/Runtime/RuntimeDbContextModelSnapshot.cs",
-        "sha256": "e7fd76c16a579967704f5e5dc51181167108402b5c7e03165d585ffc867b194c"
+        "sha256": "89e4dc70aa6571693e68c71b80db6e4f45f3fc07e2607c419708eaa337a66922"
       }
     },
     "History": {

@@ -20,6 +20,7 @@ using Scada.Core.Security;
 using Scada.Server.Auth;
 using Scada.Server.External;
 using Scada.Server.Mcp;
+using Scada.Server.Middleware;
 
 namespace Scada.Server.Startup;
 
@@ -117,12 +118,18 @@ internal static class ScadaResilience
                     ? Math.Ceiling(retry.TotalSeconds)
                     : 60;
                 context.HttpContext.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
-                // MCP 客户端会把 429 的 JSON 体当作错误信息展示，恢复它原有的英文文案；
-                // 内部 /api 的 429 保持真空响应，避免本地化中间件为一条限流提示做无谓翻译。
-                return context.HttpContext.Request.Path.StartsWithSegments(McpEndpoints.Path)
-                    ? new ValueTask(context.HttpContext.Response.WriteAsJsonAsync(
-                        new { message = "MCP request rate limit exceeded." }, ct))
-                    : ValueTask.CompletedTask;
+                // 429 同样使用统一错误体：retryable=true、details.retryAfterSeconds 供客户端退避。
+                var mcp = context.HttpContext.Request.Path.StartsWithSegments(McpEndpoints.Path);
+                var message = mcp ? "MCP request rate limit exceeded." : "请求过于频繁，请稍后重试";
+                var result = Scada.Server.Endpoints.ApiProblem.Create(
+                    StatusCodes.Status429TooManyRequests,
+                    Scada.Server.Endpoints.ApiErrorCodes.RateLimited,
+                    message,
+                    Scada.Core.Models.ScadaErrorCategory.Communication,
+                    traceId: RequestTrace.TraceId ?? RequestTrace.Resolve(context.HttpContext),
+                    details: new Dictionary<string, object?> { ["retryAfterSeconds"] = seconds },
+                    retryable: true);
+                return new ValueTask(result.ExecuteAsync(context.HttpContext));
             };
 
             if (perUser == 0 && perAnonymous == 0)

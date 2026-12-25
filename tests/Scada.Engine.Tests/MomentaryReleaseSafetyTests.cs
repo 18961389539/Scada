@@ -920,6 +920,8 @@ public sealed class MomentaryReleaseSafetyTests
             var runtime = TestRuntime.Factory(Path.Combine(root, "runtime.db"));
             await using var db = factory.CreateDbContext();
             await db.Database.MigrateAsync();
+            db.Users.Add(new User { Id = 1, UserName = "op", Role = UserRole.Operator, Enabled = true });
+            await db.SaveChangesAsync();
             var device = new Device { Name = "PLC", Enabled = true, AreaId = Area.DefaultId };
             db.Devices.Add(device);
             await db.SaveChangesAsync();
@@ -1105,6 +1107,8 @@ public sealed class MomentaryReleaseSafetyTests
             await using (var db = factory.CreateDbContext())
             {
                 await db.Database.MigrateAsync();
+                db.Users.Add(new User { Id = 1, UserName = "op", Role = UserRole.Operator, Enabled = true });
+                await db.SaveChangesAsync();
                 for (var d = 1; d <= devices; d++)
                     deviceList.Add(new Device { Name = $"PLC-{d}", Enabled = true, AreaId = Area.DefaultId });
                 db.Devices.AddRange(deviceList);

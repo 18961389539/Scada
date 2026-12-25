@@ -78,7 +78,7 @@ export default {
     activeFilters: 'Active filters',
     moreStates: 'More states',
     flags: 'Flags',
-    appMeta: 'SCADA v1.0 · .NET 10 / Vue 3'
+    appMeta: 'SCADA · .NET 10 / Vue 3'
   },
   overviewUx: {
     tagsFailed: 'Could not load the tag catalog',
@@ -321,9 +321,18 @@ export default {
     note: 'Rollback note', noteHint: 'Required: 1–500 characters after trimming; currently {0}.', noteRequired: 'Enter a nonblank rollback note.', noteTooLong: 'The rollback note must not exceed 500 characters.',
     acknowledge: 'I confirm switching runtime and creating a new publication record without changing the draft.', confirmRollback: 'Confirm runtime rollback',
     diffTitle: 'Differences from the current draft', diffNone: 'No differences from the current draft', diffSummary: '{0} element(s) differ', diffMore: '{0} more element(s)…',
+    diffKindsSummary: 'Added {0} · Removed {1} · Modified {2}', diffKind_added: 'Added', diffKind_removed: 'Removed', diffKind_modified: 'Modified',
     diffAdded: 'Only in the draft', diffRemoved: 'Only in this version', diffGeometry: 'Position/size', diffText: 'Text/font size', diffStyle: 'Colors', diffData: 'Data bindings', diffAction: 'Action', diffStructure: 'Type/structure',
     diffActionSummary: 'Control actions changed on {0} shape(s); review them first.', diffActionTag: 'Control action changed',
     rollbackSuccess: 'Runtime rolled back; draft unchanged', kind_publish: 'Publish', kind_rollback: 'Rollback', kind_import: 'Import', kind_migration: 'Migration'
+  },
+  screenDocumentMigration: {
+    schemaVersionStep: 'v0→v1: fill schemaVersion=1',
+    canvasAndNodeDefaultsStep: 'v0→v1: fill canvas and node defaults'
+  },
+  exportJob: {
+    failed: 'Export job failed',
+    timeout: 'Export job timed out. Narrow the filter range and try again.'
   },
   hmiTemplateEditing: {
     description: 'Built-in symbols use an in-house ISA-101 style. User symbols must be static SVG, sanitized on import and checked by the server. Templates bind instance tags through placeholders; commands still use the control pipeline. Publishing freezes the templates and symbols used by a screen. Library changes affect runtime only after that screen is republished. The library is included in project packages and configuration snapshots.',
@@ -737,6 +746,7 @@ export default {
     lotReverseHint: 'Enter a raw-material lot number to find every affected product that consumed it; results are scoped to visible areas.',
     overviewEmpty: 'No production records found for SN {0}', overviewFailed: 'Could not load the unit lifecycle',
     exportPdf: 'Export PDF', exportXlsx: 'Export Excel', exportFailed: 'Could not export the quality report', reportGenerated: 'Quality report generated; downloading',
+    exportReportTitle: 'Export unit traceability report', exportReportHint: 'Choose a format to export the full lifecycle report for SN {0}.', export: 'Export',
     bindMaterialLot: 'Bind material lot', bindLotHint: 'Record a raw-material lot consumed by this product so it can be found by lot reverse lookup.',
     bindSaved: 'Material lot bound', bindFailed: 'Could not bind the material lot', bindRequired: 'Enter a lot number and SN',
     materialLot: 'Raw-material lot', materialCode: 'Material code', materialName: 'Material name', supplier: 'Supplier', quantity: 'Quantity', unitName: 'Production unit',
@@ -788,7 +798,44 @@ export default {
     timeout: 'Request timed out. The service may be busy; try again later.',
     status: ' (HTTP {0})',
     withTrace: ' (trace ID: {0})',
-    revisionConflict: 'This configuration was changed by someone else. Reopen it and merge your edits.'
+    revisionConflict: 'This configuration was changed by someone else. Reopen it and merge your edits.',
+    codes: {
+      badRequest: 'Invalid request parameters',
+      invalidArgument: 'Invalid request parameters',
+      validationFailed: 'Request validation failed',
+      unauthorized: 'Sign in first or your credentials have expired',
+      invalidCredentials: 'Incorrect user name or password',
+      forbidden: 'The current account is not allowed to perform this operation',
+      csrfInvalid: 'Page security validation expired. Refresh and try again.',
+      mustChangePassword: 'Change your password first',
+      licenseBlocked: 'The license is locked. Activate or renew it.',
+      licenseQuotaExceeded: 'The license quota has been reached',
+      notFound: 'The requested resource does not exist',
+      routeNotFound: 'Endpoint not found',
+      conflict: 'The operation conflicts with the current state. Refresh and try again.',
+      configRevisionConflict: 'This configuration was changed by someone else. Reopen it and merge your edits.',
+      versionConflict: 'The version changed. Refresh and try again.',
+      concurrencyConflict: 'The data was modified by another user. Refresh and try again.',
+      idempotencyKeyConflict: 'The repeated request has different content',
+      databaseUnavailable: 'The data service is temporarily unavailable; try again later.',
+      databaseTimeout: 'The data service timed out; try again later.',
+      deviceTimeout: 'The device timed out. Verify the field state first.',
+      externalDeviceTimeout: 'The external device timed out. Verify the field state first.',
+      requestTimeout: 'The request timed out; try again later.',
+      rateLimited: 'Too many requests; try again later.',
+      serviceUnavailable: 'The service is temporarily unavailable; try again later.',
+      internalError: 'Internal server error; try again later.',
+      platformNotSupported: 'The current platform does not support this capability',
+      standbyReadOnly: 'This node is the standby and is read-only',
+      controlInterlockFailed: 'The equipment does not meet the control conditions (interlock failed)',
+      controlFeedbackTimeout: 'The command was written but feedback timed out; the result is unknown. Verify the field state first.',
+      controlOutcomeUnknown: 'The control result is unknown. Verify the field state first; do not resend automatically.',
+      controlDeviceLocal: 'The equipment is in local control mode and cannot be controlled remotely',
+      controlLockoutNoOperate: 'The point has a no-operate lockout',
+      controlLockoutMaintenance: 'The equipment has a maintenance lockout',
+      controlConfirmRequired: 'This operation requires confirmation first',
+      exportRowLimitExceeded: 'The export row count exceeds the limit; narrow the query range'
+    }
   },
   shortcuts: {
     title: 'Keyboard shortcuts',
@@ -1466,6 +1513,9 @@ export default {
       'image-resource-missing': 'Image resource does not exist',
       'font-color-abnormal': 'Font or color setting is abnormal',
       'device-panel-reference-invalid': 'Device panel reference is invalid',
+      'component-incompatible': 'Element field is incompatible with its component type',
+      'component-cycle': 'Component template contains a circular reference',
+      'screen-navigation-cycle': 'Screen navigation contains a circular reference',
       'unit-mismatch': 'Unit mismatch',
       'hidden-action': 'Hidden control with action',
       'restricted-navigation': 'Permission-restricted navigation',

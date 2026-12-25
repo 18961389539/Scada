@@ -78,6 +78,7 @@ public static class UserEndpoints
             db.Users.Add(user);
             Audit.Enqueue(db, http, $"创建用户：{user.UserName}", "User", null, null, Snapshot(user), lateTargetId: () => user.Id);
             await db.SaveChangesAsync(cancellationToken);
+            await AuthorizationModelVersionStore.MarkChangeAsync(db, http.User.GetUserName(), ct: cancellationToken);
             access.Invalidate();
             return Results.Created($"/api/users/{user.Id}", new
             {
@@ -141,6 +142,7 @@ public static class UserEndpoints
             Audit.Enqueue(db, http, $"修改用户：{user.UserName}", "User", user.Id, before, Snapshot(user));
             await db.SaveChangesAsync(cancellationToken);
 
+            await AuthorizationModelVersionStore.MarkChangeAsync(db, http.User.GetUserName(), ct: cancellationToken);
             access.Invalidate();
             // 角色变化或停用后，已建立的实时连接必须立即断开，否则旧权限会继续生效到客户端重连为止。
             if (previousRole != user.Role || (previousEnabled && !user.Enabled))
@@ -233,6 +235,7 @@ public static class UserEndpoints
             db.Users.Remove(user);
             Audit.Enqueue(db, http, $"删除用户：{user.UserName}", "User", user.Id, Snapshot(user), null);
             await db.SaveChangesAsync(cancellationToken);
+            await AuthorizationModelVersionStore.MarkChangeAsync(db, http.User.GetUserName(), ct: cancellationToken);
             access.Invalidate();
             sessions.RevokeUser(id);
             tokenCache.Invalidate(id);

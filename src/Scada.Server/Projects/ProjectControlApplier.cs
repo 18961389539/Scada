@@ -54,7 +54,7 @@ internal sealed class ProjectControlApplier(ProjectApplyContext context) : Proje
             var stepAreas = new List<int>(); foreach (var step in steps.Where(x => x.TagId is not null)) stepAreas.AddRange(await TagAreasAsync(step.TagId!.Value, ct));
             Need(Permission.Configure, entry, [incoming.AreaId, .. stepAreas, .. existing is null ? Array.Empty<int>() : [existing.AreaId]]);
             var stepTags = await Db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-            if (Scada.Server.Endpoints.ControlEndpoints.ValidateSteps(steps, stepTags) is string stepError) { Error(entry, stepError); continue; }
+            if (Scada.Server.Control.Validators.ControlRules.ValidateSteps(steps, stepTags) is string stepError) { Error(entry, stepError); continue; }
             if (existing?.Id is int sequenceExistingId && await Runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == sequenceExistingId && x.Status == ControlRunStatus.Running, ct)) { Error(entry, "顺控正在运行，不能修改"); continue; }
             incoming.StepsJson = JsonSerializer.Serialize(steps, Scada.Engine.Control.ControlWorkflowService.Json); incoming.UpdatedTs = Now; incoming.UpdatedBy = UserName;
             if (existing is null) { incoming.Revision = 1; Db.ControlSequences.Add(incoming); }
@@ -82,7 +82,7 @@ internal sealed class ProjectControlApplier(ProjectApplyContext context) : Proje
             if (incoming.StagingApplyTagId is int applyTagId) paramAreas.AddRange(await TagAreasAsync(applyTagId, ct));
             Need(Permission.Configure, entry, [incoming.AreaId, .. paramAreas, .. existing is null ? Array.Empty<int>() : [existing.AreaId]]);
             var tagMap = await Db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-            if (Scada.Server.Endpoints.RecipeEndpoints.ValidateParameters(parameters, tagMap, incoming.StagingApplyTagId) is string perror) { Error(entry, perror); continue; }
+            if (Scada.Server.Recipes.Validators.RecipeRules.ValidateParameters(parameters, tagMap, incoming.StagingApplyTagId) is string perror) { Error(entry, perror); continue; }
             var bad = false;
             foreach (var item in items)
             {

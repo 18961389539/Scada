@@ -80,7 +80,20 @@ public sealed class AuditingAuthorizationResultHandler : IAuthorizationMiddlewar
         }
 
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
-        await context.Response.WriteAsJsonAsync(new { message = reason });
+        var requirement = policy.Requirements.OfType<PermissionRequirement>().FirstOrDefault();
+        var details = new Dictionary<string, object?>();
+        if (requirement is not null)
+        {
+            details["permission"] = requirement.Permission.ToString();
+            details["global"] = requirement.Global;
+        }
+        await ApiProblem.Create(
+            StatusCodes.Status403Forbidden,
+            ApiErrorCodes.Forbidden,
+            reason,
+            ScadaErrorCategory.Business,
+            details: details,
+            retryable: false).ExecuteAsync(context);
     }
 
     private static string Reason(AuthorizationPolicy policy)
@@ -237,6 +250,17 @@ public static class Audit
             catch (Exception ex) { AuditFailures.Report(http.RequestServices, "authorization-result", ex); }
         }
 
-        return ApiProblem.FromStatus(403, reason);
+        return ApiProblem.Create(
+            StatusCodes.Status403Forbidden,
+            ApiErrorCodes.Forbidden,
+            reason,
+            ScadaErrorCategory.Business,
+            details: new Dictionary<string, object?>
+            {
+                ["action"] = action,
+                ["targetType"] = targetType,
+                ["targetId"] = targetId?.ToString()
+            },
+            retryable: false);
     }
 }

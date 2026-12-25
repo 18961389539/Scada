@@ -156,6 +156,16 @@ public static class ScadaSettingsValidation
         Int(nameof(settings.RealtimeHeartbeatMs), settings.RealtimeHeartbeatMs, 0, 60_000, "常值点校准心跳须在 0～60000ms 之间（0 关闭）");
         Int(nameof(settings.RealtimeMaxSubscribeBatchSize), settings.RealtimeMaxSubscribeBatchSize, 1, 100_000, "实时单批订阅测点数须在 1～100000 之间");
         Int(nameof(settings.RealtimeMaxSnapshotBatchSize), settings.RealtimeMaxSnapshotBatchSize, 1, 100_000, "实时单批快照测点数须在 1～100000 之间");
+        Int(nameof(settings.RealtimeMaxSubscriptionsPerClient), settings.RealtimeMaxSubscriptionsPerClient, 1, 1_000_000, "实时单客户端订阅总量上限须在 1～1000000 之间");
+        Int(nameof(settings.RealtimeClientRateLimitPerSecond), settings.RealtimeClientRateLimitPerSecond, 1, 100_000, "实时客户端速率限制每秒令牌数须在 1～100000 之间");
+        Int(nameof(settings.RealtimeClientRateLimitBurst), settings.RealtimeClientRateLimitBurst, 1, 1_000_000, "实时客户端速率限制突发容量须在 1～1000000 之间");
+        Int(nameof(settings.RealtimeEventBufferCapacity), settings.RealtimeEventBufferCapacity, 1, 1_000_000, "实时补发事件缓冲容量须在 1～1000000 之间");
+        Int(nameof(settings.RealtimeResumeWindowMs), settings.RealtimeResumeWindowMs, 1_000, 3_600_000, "实时断线恢复窗口须在 1000～3600000ms 之间");
+        Int(nameof(settings.RealtimeSubscriptionIdleTimeoutMs), settings.RealtimeSubscriptionIdleTimeoutMs, 1_000, 86_400_000, "实时订阅空闲回收时长须在 1000～86400000ms 之间");
+        Int(nameof(settings.RealtimeSlowClientSendTimeoutMs), settings.RealtimeSlowClientSendTimeoutMs, 100, 600_000, "实时慢客户端发送超时须在 100～600000ms 之间");
+        Int(nameof(settings.RealtimeOutboundMaxPendingValues), settings.RealtimeOutboundMaxPendingValues, 1, 1_000_000, "实时每连接待发合并值上限须在 1～1000000 之间");
+        Int(nameof(settings.RealtimeOutboundBatchSize), settings.RealtimeOutboundBatchSize, 1, 10_000, "实时单次出站批次大小须在 1～10000 之间");
+        Int(nameof(settings.RealtimeSubscriptionSweepIntervalMs), settings.RealtimeSubscriptionSweepIntervalMs, 100, 600_000, "实时订阅回收巡检间隔须在 100～600000ms 之间");
         Int(nameof(settings.CommandTimeoutMs), settings.CommandTimeoutMs, 1, 600_000, "命令超时须在 1～600000ms 之间");
         Int(nameof(settings.ControlFeedbackPollMs), settings.ControlFeedbackPollMs, 1, 60_000, "控制反馈轮询间隔须在 1～60000ms 之间");
         Int(nameof(settings.ConfigRefreshSeconds), settings.ConfigRefreshSeconds, 1, 3600, "配置刷新周期须在 1～3600 秒之间");

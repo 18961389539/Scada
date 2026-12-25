@@ -33,6 +33,7 @@ public class RuntimeDbContext : DbContext
     public DbSet<GatewayInboxBatch> GatewayInbox => Set<GatewayInboxBatch>();
     public DbSet<LocalControlCommand> LocalControlCommands => Set<LocalControlCommand>();
     public DbSet<GatewayControlCommand> GatewayCommands => Set<GatewayControlCommand>();
+    public DbSet<ControlCommand> ControlCommands => Set<ControlCommand>();
     public DbSet<McpIdempotencyRecord> McpIdempotencyRecords => Set<McpIdempotencyRecord>();
     public DbSet<OeeLineSample> OeeLineSamples => Set<OeeLineSample>();
     public DbSet<OeeRollup> OeeRollups => Set<OeeRollup>();
@@ -95,6 +96,8 @@ public class RuntimeDbContext : DbContext
     public DbSet<AuthRealtimeConnection> AuthRealtimeConnections => Set<AuthRealtimeConnection>();
     public DbSet<AuthSessionRevocationEvent> AuthSessionRevocationEvents => Set<AuthSessionRevocationEvent>();
     public DbSet<ConsistencyCheckRecord> ConsistencyChecks => Set<ConsistencyCheckRecord>();
+    public DbSet<LoginRiskRecord> LoginRiskRecords => Set<LoginRiskRecord>();
+    public DbSet<AuthMfaTicket> AuthMfaTickets => Set<AuthMfaTicket>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -175,6 +178,31 @@ public class RuntimeDbContext : DbContext
             entity.Property(x => x.CloseNote).HasMaxLength(500);
             entity.HasIndex(x => x.Status);
             entity.HasIndex(x => new { x.SourceType, x.SourceId });
+        });
+        // P0-10 控制命令统一模型内联配置，保持 IEntityTypeConfiguration 发现计数不变。
+        modelBuilder.Entity<ControlCommand>(entity =>
+        {
+            entity.ToTable("ControlCommand");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.IdempotencyScope).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.UserName).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.PayloadType).HasMaxLength(16).IsRequired();
+            entity.Property(x => x.RequestedText).HasMaxLength(4000);
+            entity.Property(x => x.ExpectedDeviceState).HasMaxLength(120);
+            entity.Property(x => x.InterlockSnapshot).HasMaxLength(8000);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+            entity.Property(x => x.ResultCode).HasMaxLength(64);
+            entity.Property(x => x.ResultMessage).HasMaxLength(1000);
+            entity.Property(x => x.ResultJson).HasMaxLength(4000);
+            entity.Property(x => x.CorrelationId).HasMaxLength(100);
+            entity.Property(x => x.ExecutionSlot).HasMaxLength(32);
+            entity.HasIndex(x => new { x.IdempotencyScope, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => x.ExecutionSlot).IsUnique();
+            entity.HasIndex(x => new { x.DeviceId, x.Status });
+            entity.HasIndex(x => new { x.TagId, x.Status });
+            entity.HasIndex(x => x.RequestedAt);
+            entity.HasIndex(x => x.CorrelationId);
         });
         // 配方下发核对记录同样内联配置，保持配置发现计数不变。
         modelBuilder.Entity<RecipeDownloadVerification>(entity =>
@@ -342,6 +370,31 @@ public class RuntimeDbContext : DbContext
             entity.Property(x => x.CorrelationId).HasMaxLength(64).IsRequired().HasDefaultValue("");
             entity.HasIndex(x => new { x.CheckKind, x.Scope }).IsUnique();
             entity.HasIndex(x => x.DetectedTs);
+        });
+        // 登录风险与 MFA 票据：内联配置，保持模型配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
+        modelBuilder.Entity<LoginRiskRecord>(entity =>
+        {
+            entity.ToTable("LoginRiskRecords");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Scope).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.AccountKey).IsRequired().HasMaxLength(200).HasDefaultValue("");
+            entity.Property(x => x.ClientIp).IsRequired().HasMaxLength(64).HasDefaultValue("");
+            entity.Property(x => x.DeviceFingerprint).IsRequired().HasMaxLength(200).HasDefaultValue("");
+            entity.Property(x => x.LastFailureReason).IsRequired().HasMaxLength(200).HasDefaultValue("");
+            entity.Property(x => x.LastUserAgent).IsRequired().HasMaxLength(300).HasDefaultValue("");
+            entity.HasIndex(x => new { x.Scope, x.AccountKey, x.ClientIp }).IsUnique();
+            entity.HasIndex(x => x.LockedUntilTs);
+            entity.HasIndex(x => x.LastFailureTs);
+        });
+        modelBuilder.Entity<AuthMfaTicket>(entity =>
+        {
+            entity.ToTable("AuthMfaTickets");
+            entity.HasKey(x => x.TicketHash);
+            entity.Property(x => x.TicketHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Stage).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.ClientIp).IsRequired().HasMaxLength(64).HasDefaultValue("");
+            entity.HasIndex(x => x.UserId);
+            entity.HasIndex(x => x.ExpiresTs);
         });
     }
 }

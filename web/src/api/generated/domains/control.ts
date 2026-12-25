@@ -243,6 +243,7 @@ export interface ControlPaths {
                 query?: {
                     all?: boolean;
                     before?: number | string;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -336,7 +337,9 @@ export interface ControlPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -408,7 +411,9 @@ export interface ControlPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -441,7 +446,9 @@ export interface ControlPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -534,6 +541,7 @@ export interface ControlPaths {
             parameters: {
                 query?: {
                     status?: string;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -648,6 +656,7 @@ export interface ControlPaths {
                 query?: {
                     sequenceId?: number | string;
                     before?: number | string;
+                    take?: number | string;
                 };
                 header?: never;
                 path?: never;
@@ -792,7 +801,9 @@ export interface ControlPaths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    take?: number | string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;

@@ -8,6 +8,11 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Server.Auth;
+using Scada.Server.Control;
+using Scada.Server.Control.Policies;
+using Scada.Server.Recipes.Mappers;
+using Scada.Server.Recipes.Policies;
+using Scada.Server.Recipes.Validators;
 
 namespace Scada.Server.Endpoints;
 
@@ -139,7 +144,7 @@ public static class ProductionBatchEndpoints
                 var (template, recipe, version, sequence, denied) = await LoadAndAuthorizeAsync(http, db, request.RecipeId, request.Version, request.SequenceId, ct);
                 if (denied is not null) return await Audit.ForbidAsync(http, $"预检查批次 {recipe.Name}", denied, "Recipe", recipe.Id);
                 var (unit, unitError) = await ProcessUnitRules.RequireAsync(db, request.UnitId, template.AreaId, template.UnitId, sequence?.UnitId, ct);
-                var check = await recipes.CheckAsync(template, recipe, version, ControlEndpoints.Actor(http), ct);
+                var check = await recipes.CheckAsync(template, recipe, version, ControlHttp.Actor(http), ct);
                 var refusals = check.Refusals.ToList();
                 if (unitError is not null) refusals.Add(unitError);
                 else
@@ -151,11 +156,11 @@ public static class ProductionBatchEndpoints
                 var dual = check.DualApproval;
                 if (sequence is not null)
                 {
-                    var preflight = await workflow.CheckStartAsync(sequence, ControlEndpoints.Actor(http), ct);
+                    var preflight = await workflow.CheckStartAsync(sequence, ControlHttp.Actor(http), ct);
                     if (!preflight.Ok) refusals.AddRange(preflight.Refusals);
                     dual = dual || sequence.DualApproval;
                 }
-                var grant = confirmations.Grant(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), RecipeService.Observation(check));
+                    var grant = confirmations.Grant(ControlHttp.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), RecipeService.Observation(check));
                 return Results.Ok(new
                 {
                     recipeId = recipe.Id, version = version.Version, sequenceId = sequence?.Id, sequenceName = sequence?.Name,
@@ -180,10 +185,10 @@ public static class ProductionBatchEndpoints
                 var (template, recipe, version, sequence, denied) = await LoadAndAuthorizeAsync(http, db, request.RecipeId, request.Version, request.SequenceId, ct);
                 if (denied is not null) return await Audit.ForbidAsync(http, $"开始批次 {number}", denied, "Recipe", recipe.Id);
                 if (!request.Confirmed) return EndpointHelpers.BadRequest("开始批次前须确认");
-                var consumed = confirmations.Consume(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), request.Challenge);
+                var consumed = confirmations.Consume(ControlHttp.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), request.Challenge);
                 if (!consumed.Ok)
                     return EndpointHelpers.BadRequest("开始批次前须先调用检查接口并在确认框中确认");
-                var batch = await batches.StartAsync(number, recipe.Id, version.Version, sequence?.Id, request.UnitId, ControlEndpoints.Actor(http), ct, consumed.Observation);
+                var batch = await batches.StartAsync(number, recipe.Id, version.Version, sequence?.Id, request.UnitId, ControlHttp.Actor(http), ct, consumed.Observation);
                 return Results.Ok(ListView(batch));
             }
             catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, code: ex.Code); }
@@ -196,7 +201,7 @@ public static class ProductionBatchEndpoints
             if (batch is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Control, batch.AreaId))
                 return await Audit.ForbidAsync(http, $"中止批次 {batch.BatchNumber}", "无该区域的控制权限", "ProductionBatch", id);
-            return await batches.AbortAsync(id, ControlEndpoints.Actor(http), ct) ? Results.Accepted() : ApiProblem.Conflict("批次已结束");
+            return await batches.AbortAsync(id, ControlHttp.Actor(http), ct) ? Results.Accepted() : ApiProblem.Conflict("批次已结束");
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         // 异常复核：只记录复核结论，不把“配方生效但未开工”的批次改成完成，也不自动重试顺控或补采追溯。
@@ -244,7 +249,7 @@ public static class ProductionBatchEndpoints
             };
             runtime.OperationLogs.Add(new OperationLog
             {
-                UserId = ControlEndpoints.Actor(http).UserId, UserName = user, Ts = now,
+                UserId = ControlHttp.Actor(http).UserId, UserName = user, Ts = now,
                 Action = $"复核批次 {batch.BatchNumber}（{ProductionBatchReviewRules.Label(actualKind)}）",
                 Result = $"{resultLabel}：{(string.IsNullOrEmpty(note) ? "未填写说明" : note)}",
                 TargetType = "ProductionBatch", TargetId = id.ToString(CultureInfo.InvariantCulture)
@@ -286,7 +291,7 @@ public static class ProductionBatchEndpoints
                     RecipeService.Parameters(source, template), RecipeService.Values(source));
             }
             var tags = await db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-            if (RecipeEndpoints.ValidateParameters(snapshot.Parameters.ToList(), tags, snapshot.StagingApplyTagId) is string parameterError)
+            if (RecipeRules.ValidateParameters(snapshot.Parameters.ToList(), tags, snapshot.StagingApplyTagId) is string parameterError)
                 return EndpointHelpers.BadRequest("还原失败：" + parameterError);
             if (RecipeService.Validate(snapshot.Parameters, snapshot.Values, tags) is { Count: > 0 } errors)
                 return EndpointHelpers.BadRequest("还原失败：" + string.Join("；", errors.Take(10)));
@@ -355,7 +360,7 @@ public static class ProductionBatchEndpoints
         batch.QuantityNote = note;
         runtime.OperationLogs.Add(new OperationLog
         {
-            UserId = ControlEndpoints.Actor(http).UserId, UserName = user, Ts = now,
+            UserId = ControlHttp.Actor(http).UserId, UserName = user, Ts = now,
             Action = $"核对批次数量 {batch.BatchNumber}",
             Result = $"合格 {request.GoodCount}、报废 {request.ScrapCount}、返工 {request.ReworkCount}、待检 {request.PendingInspectionCount}，合计 {total}" + (string.IsNullOrEmpty(note) ? "" : $"；{note}"),
             TargetType = "ProductionBatch", TargetId = id.ToString(CultureInfo.InvariantCulture)
@@ -368,13 +373,14 @@ public static class ProductionBatchEndpoints
         HttpContext http, ConfigDbContext db, int recipeId, int version, int? sequenceId, CancellationToken ct)
     {
         var (template, recipe, ver) = await RecipeService.LoadAsync(db, recipeId, version, ct, requirePublished: true);
-        var denied = await RecipeEndpoints.CanDownloadAsync(http, template);
+        var access = await http.GetAccessAsync();
+        var denied = RecipeAccessPolicy.DownloadDenial(access, template);
         ControlSequence? sequence = null;
         if (denied is null && sequenceId is int sid)
         {
             sequence = await db.ControlSequences.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sid, ct)
                 ?? throw new ControlWorkflowException("顺控不存在", 404);
-            denied = await ControlEndpoints.CanRunAsync(http, sequence);
+            denied = ControlAccessPolicy.CanRun(access, sequence);
         }
         return (template, recipe, ver, sequence, denied);
     }
@@ -489,7 +495,7 @@ public static class ProductionBatchEndpoints
             reconciledTs = batch.QuantityReconciledTs,
             note = batch.QuantityNote
         },
-        download = download is null ? null : RecipeEndpoints.DownloadView(download),
+        download = download is null ? null : RecipeMapper.DownloadView(download),
         sequenceRun = run is null ? null : new
         {
             run.Id, run.SequenceId, run.SequenceName, run.AreaId, status = run.Status.ToString(),

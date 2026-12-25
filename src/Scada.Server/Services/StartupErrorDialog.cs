@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Reflection;
 
 namespace Scada.Server.Services;
 
@@ -15,6 +16,11 @@ internal static class StartupErrorDialog
     public static void Show(string message, string caption = "SCADA 启动失败")
     {
         if (!OperatingSystem.IsWindows() || !Environment.UserInteractive) return;
+        if (Environment.GetEnvironmentVariable("SCADA_NO_ERROR_DIALOG") == "1") return;
+        // WebApplicationFactory / dotnet test 宿主不是交互式现场进程，弹窗会阻塞自动化失败路径。
+        if ((Environment.ProcessPath ?? "").Contains("testhost", StringComparison.OrdinalIgnoreCase)
+            || (Assembly.GetEntryAssembly()?.GetName().Name ?? "").Contains("testhost", StringComparison.OrdinalIgnoreCase))
+            return;
         if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService()) return;
         try { MessageBoxW(IntPtr.Zero, message, caption, MbIconError | MbSetForeground); }
         catch (Exception) { }

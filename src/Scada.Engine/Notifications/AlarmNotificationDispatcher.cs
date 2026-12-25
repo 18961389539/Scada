@@ -753,13 +753,50 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
                 await cmd.ExecuteNonQueryAsync(ct);
             }
             await tx.CommitAsync(ct);
+            await MarkEscalatedAsync(db, pending.Select(x => x.AlarmId).Distinct().ToList(), ts, ct);
         }
         catch (DbException)
         {
             // 并发扫描撞上唯一约束时回退逐条幂等入队，保证同批其他报警不丢。
             db.ChangeTracker.Clear();
+            var enqueued = new HashSet<int>();
             foreach (var item in pending)
-                await EnqueueAsync(item.AlarmId, item.RouteId, item.ChannelId, "escalate", item.Recipients, ct);
+                if (await EnqueueAsync(item.AlarmId, item.RouteId, item.ChannelId, "escalate", item.Recipients, ct))
+                    enqueued.Add(item.AlarmId);
+            await MarkEscalatedAsync(db, enqueued.ToList(), ts, ct);
+        }
+    }
+
+    // 升级通知实际入队后把报警置为 Escalated 并累加升级次数（确认/恢复后自动退出 Escalated）。
+    private async Task MarkEscalatedAsync(RuntimeDbContext db, IReadOnlyList<int> alarmIds, long ts, CancellationToken ct)
+    {
+        if (alarmIds.Count == 0) return;
+        try
+        {
+            var alarms = await db.AlarmEvents
+                .Where(x => alarmIds.Contains(x.Id) && x.EndTs == null && x.AckTs == null
+                    && !x.Shelved && !x.Suppressed && !x.Chattering)
+                .ToListAsync(ct);
+            var changed = false;
+            foreach (var alarm in alarms)
+            {
+                var first = !alarm.Escalated;
+                alarm.Escalated = true;
+                alarm.EscalatedTs ??= ts;
+                alarm.EscalationCount++;
+                if (first)
+                    db.AlarmActivities.Add(new AlarmActivity
+                    {
+                        AlarmEventId = alarm.Id, Ts = ts, Action = "escalate",
+                        Note = $"未确认超时升级（第 {alarm.EscalationCount} 次）"
+                    });
+                changed = true;
+            }
+            if (changed) await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "记录报警升级状态失败");
         }
     }
 
@@ -1280,6 +1317,7 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     // 报警所属区域：测点按授权模型推导（计算测点可能跨多个区域），设备按设备区域；网关级报警不属于任何区域，只走全区域路由。
     public async Task<IReadOnlyList<int>> AreasOfAsync(AlarmEvent alarm, CancellationToken ct)
     {
+        if (alarm.FloodAreaId is int floodArea) return [floodArea];
         var model = await _access.GetAsync(ct);
         if (alarm.TagId is int tag) return model.AreasOfTag(tag);
         if (alarm.DeviceId is int device) return model.DeviceAreas.TryGetValue(device, out var area) ? [area] : [Area.DefaultId];

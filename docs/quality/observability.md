@@ -66,6 +66,9 @@
 - 数据库关键操作：`scada_db_operations_total{operation,result}`、`scada_db_failures_total`、
   `scada_db_operation_duration_ms_total`、`scada_db_operation_duration_last_ms`
   （迁移、历史写入、网关收件箱、控制审计）。
+- 迁移矩阵耗时：`scada_migrations_applied/total/duration_seconds`（兼容配置库总览）以及
+  `scada_migration_run_pending/applied/total/duration_seconds{database}`、
+  `scada_migration_step_duration_ms{database,migration}`（配置/运行/历史库按单条迁移记录）。
 
 标签约束：指标标签只允许固定协议枚举、固定操作名、`success/failure`、网关/设备编号等
 有界值；禁止使用测点名称（`tag_name`/`tag`）或原始地址作为标签。`OpsTests` 同时校验
@@ -86,3 +89,67 @@
   `GatewayCommandRunnerTests`、`GatewayTelemetryUploaderTests`、`CSharpScriptTests`：
   分别验证 API→Engine、Collector 队列恢复父上下文、API→Gateway 受理/授权/回执、
   持久化 CorrelationId 恢复网关命令链，以及上传与脚本任务 Activity。
+
+## 6. P1-20 统一指标体系与阈值告警
+
+### 6.1 每个请求都有 TraceId
+
+- 管道最外层新增 `TraceIdMiddleware`：优先沿用当前 OTel Activity 的 W3C TraceId；关闭遥测时依次解析
+  `traceparent`、`X-Trace-Id`，否则生成随机 128 位十六进制 TraceId。所有响应（含 `/health/live`、
+  401/403/404/500）都回写 `X-Trace-Id`。
+- `RequestTrace.Resolve` 把同一编号存入 `HttpContext.Items`，`CorrelationMiddleware` 在无显式关联头时沿用该
+  TraceId 作为 `CorrelationId`；统一错误体 `ApiProblem.traceId` 与响应头一致。
+
+### 6.2 统一指标矩阵
+
+Prometheus 文本接口 `/metrics` 与 OTLP Meter（`Scada.Collector`、`Scada.Observability`）保持同源；
+`MetricsReport` 直接读取各域诊断快照，不额外持久化测点名或设备地址。
+
+| 域 | 关键指标（Prometheus 名） | 说明 |
+|---|---|---|
+| 采集 | `scada_devices_connected` / `scada_devices_offline` / `scada_devices_total` | 设备连接与离线总数 |
+| 采集 | `scada_device_reconnects_total`、`scada_device_cycle_ms`、`scada_collector_latency_p50/p95/p99_ms` | 重连、最近周期与读取耗时分位数 |
+| 采集 | `scada_collector_polls_total{protocol}`、`scada_collector_poll_failures_total{protocol}`、`scada_collector_read_failure_ratio{protocol}` | 读取失败率 |
+| 采集 | `scada_collector_write_duration_avg_ms{protocol}`、`scada_collector_write_duration_count{protocol}`、`scada_collector_commands_total{protocol}` / `..._failures_total` | 写入耗时与失败 |
+| 采集 | `scada_driver_queue_length{device_id,device}`、`scada_collector_lost_points_total{device_id}`、`scada_collector_points_lost_total{protocol}` | 驱动队列长度与丢失点数 |
+| 采集 | `scada_data_quality_points{quality}`、`scada_data_quality_points_total` | 实时缓存质量分布 |
+| 历史 | `scada_history_write_rate_per_second`、`scada_history_writer_stored_samples_total`、`scada_history_writer_db_failures_total` | 写入速率与失败数 |
+| 历史 | `scada_history_spool_pending_bytes`、`scada_history_spool_pending_samples`、`scada_history_writer_retry_attempts_total` | 暂存大小与重试 |
+| 历史 | `scada_history_aggregation_lag_ms`、`scada_history_aggregation_last_duration_ms`、`scada_history_aggregation_pending_windows_observed`、`scada_history_aggregation_failures_total` | 聚合延迟/待办/失败 |
+| 历史 | `scada_history_queries_active`、`..._rejected_total`、`..._timed_out_total`、`scada_history_query_duration_avg_ms` / `_max_ms` | 查询并发、拒绝与耗时 |
+| 历史 | `scada_history_gap_windows`、`scada_history_gap_pending`、`scada_history_gap_windows_by_kind{kind}`、`scada_history_lost_samples_total` | 缺口数；诊断包 `history-gaps.json` 保留 TagId/From/To/Kind/Detail |
+| 报警 | `scada_alarms_active{level}`、`scada_alarms_unacknowledged`、`scada_alarm_ack_delay_seconds_avg/max` | 活动报警与确认延迟 |
+| 报警 | `scada_alarm_flood_active_areas`、`scada_alarm_flood_suppressed`、`scada_alarm_flood_raises{area}` | 报警洪水 |
+| 报警 | `scada_alarm_notifications_failed_total`、`scada_alarm_notifications_sent_total`、`scada_notification_outbox_failed`、`scada_gateway_dead_letters`、`scada_audit_dead_letters` | 通知失败与死信 |
+| 报警/升级 | `scada_gateway_upgrades_total`、`scada_gateway_rollbacks_total`、`scada_gateway_upgrades_pending`、`scada_gateway_upgrades_failed` | 网关升级/回退次数 |
+| 控制 | `scada_control_requests_total`、`..._success_total`、`..._failed_total`、`..._rejected_total`、`scada_control_success_rate` | 请求/成功率/拒绝 |
+| 控制 | `scada_control_interlock_failures_total`、`scada_control_device_timeouts_total`、`scada_control_duplicate_commands_total`、`scada_control_avg_response_ms` | 联锁失败、超时、重复命令、平均响应 |
+| 系统 | `scada_process_cpu_usage_ratio`、`scada_process_working_set_bytes`、`scada_process_private_memory_bytes`、`scada_process_managed_memory_bytes`、`scada_process_gc_heap_bytes` | CPU/内存/GC |
+| 系统 | `scada_process_gc_gen0/1/2_total`、`scada_process_gc_pause_seconds_total`、`scada_threadpool_threads`、`scada_threadpool_queue_length`、`scada_threadpool_completed_total` | GC 与线程池 |
+| 系统 | `scada_db_connection_pool_max_connections`、`scada_db_operations_total` | 数据库连接池配置与关键操作 |
+| 系统 | `scada_signalr_connections`、`scada_signalr_websocket_messages_in/out_total`、`..._per_second` | SignalR 连接与消息速率（Hub filter + 实际出站发送） |
+| 系统 | `scada_disk_free_bytes`、`scada_disk_total_bytes`、`scada_disk_free_ratio`、`scada_backup_last_success_timestamp_seconds`、`scada_backup_last_drill_ok`、`scada_certificate_min_days_to_expiry`、`scada_certificates_expiring/expired` | 磁盘、备份、证书 |
+
+### 6.3 可配置阈值告警
+
+- 阈值保存在 `{ConfigDbPath 同目录}/metric-thresholds.json`，支持 `gt/gte/lt/lte/eq/ne`、级别
+  `warning/critical`、启用开关与说明，带修订号乐观锁和校验（指标名须为 `scada_*`、规则最多 100 条）。
+- API（系统权限）：
+  - `GET /api/metrics/thresholds` 查看当前规则与修订；
+  - `PUT /api/metrics/thresholds` 更新（并发修改返回 409 `metric_threshold_revision_conflict`，写审计
+    `TargetType=MetricThreshold`）；
+  - `GET /api/metrics/alerts` 查看最近一次评估结果。
+- `MetricAlertService` 每 15 秒渲染一次 `/metrics` 文本并逐条套用规则，最多保留 500 条命中；命中写入
+  `IHealthContributor`（`/health` 告警 code=`metric_threshold_{ruleId}`）。默认规则覆盖控制失败、
+  联锁拒绝、历史写入/查询异常、报警洪水、网关死信/积压、缓存积压与磁盘低水位，正常空载不误报。
+
+### 6.4 现场诊断包
+
+`POST /api/maintenance/diagnostics` 仍由系统权限导出 ZIP；除原有 `manifest.json`、`health.json`、
+`db-check.json`、`notifications.json`、`alarms.json`、脱敏日志外，新增：
+
+- `metrics.prom`：导出瞬间完整 Prometheus 指标文本；
+- `metric-thresholds.json`：当前阈值配置与修订；
+- `metric-alerts.json`：最近一次阈值评估与命中项；
+- `history-gaps.json`：缺口汇总及逐窗口 `TagId/From/To/Kind/Detail/LostSamples`；
+- 日志读取改为共享读写模式，活动中的 Serilog 日志文件被写句柄占用时不再导致整个诊断包导出失败。

@@ -1,4 +1,5 @@
 import type { CommandSubmissionResult, CommandTrackingStatus, GatewayCommandStatus } from '../api/commandTypes'
+import { isBusinessRejection, isDeviceTimeoutCode, parseApiError, requiresReconciliation } from '../api/apiError'
 
 export type CommandFeedbackState = 'rejected' | 'not-sent' | 'accepted' | 'confirmed' | 'unknown'
 export type WriteFeedbackState = 'not-sent' | 'pending-review' | 'readback-confirmed' | 'unknown'
@@ -10,15 +11,19 @@ export interface CommandSubmissionLike extends CommandSubmissionResult {
 
 export function classifyCommandResult(result: CommandSubmissionLike): CommandFeedbackState {
   if (result.pending) return 'accepted'
+  const api = result.error ?? parseApiError(result)
+  if (requiresReconciliation(api) || isDeviceTimeoutCode(result.errorCode)) return 'unknown'
   if (result.outcome === 'Unknown') return 'unknown'
   if (result.outcome === 'Failed') return 'rejected'
-  if (result.outcome === 'NotSent') return result.refusals?.length ? 'rejected' : 'not-sent'
+  if (result.outcome === 'NotSent') return result.refusals?.length || isBusinessRejection(api) ? 'rejected' : 'not-sent'
   if (result.outcome === 'Confirmed' || result.success) return 'confirmed'
   return 'rejected'
 }
 
 export function classifyCommandError(error: unknown): CommandFeedbackState {
-  return (error as { response?: unknown })?.response ? 'rejected' : 'unknown'
+  if (!(error as { response?: unknown })?.response) return 'unknown'
+  const api = parseApiError(error)
+  return requiresReconciliation(api) || isDeviceTimeoutCode(api?.code) ? 'unknown' : 'rejected'
 }
 
 export function feedbackForCommandResult(result: CommandSubmissionLike, mode: 'write' | 'momentary' = 'write'): CommandFeedbackState | 'pending' | 'ok' {
@@ -57,11 +62,15 @@ export function commandFeedbackKey(state: CommandFeedbackState): string {
 }
 export function writeFeedbackForResult(result: CommandSubmissionLike): WriteFeedbackState {
   if (result.pending) return 'pending-review'
+  const api = result.error ?? parseApiError(result)
+  if (requiresReconciliation(api) || isDeviceTimeoutCode(result.errorCode)) return 'unknown'
   if (result.outcome === 'Confirmed' || result.success) return 'readback-confirmed'
   if (result.outcome === 'Unknown') return 'unknown'
   return 'not-sent'
 }
 
 export function writeFeedbackForError(error: unknown): WriteFeedbackState {
-  return (error as { response?: unknown })?.response ? 'not-sent' : 'unknown'
+  if (!(error as { response?: unknown })?.response) return 'unknown'
+  const api = parseApiError(error)
+  return requiresReconciliation(api) || isDeviceTimeoutCode(api?.code) ? 'unknown' : 'not-sent'
 }

@@ -1,7 +1,7 @@
 # Scada 演进路线图（裁剪版）
 
 > 状态：已开始按路线图落地（M0 完成，R1-1 完成，R1-2 基础已完成；进度见 §0）。
-> 基线：`main` @ `a1d8c3c`（2026-12-19，历史路线图起点）；当前仓库基线见 `docs/quality/landing-plan-2026-12-25.md`（`main@631332e`）。
+> 基线：`main` @ `a1d8c3c`（2026-12-19，历史路线图起点）；当前仓库基线见 `docs/quality/landing-plan-2026-12-25.md`（`main@d8379bd`）。
 > 输入：13 个模块的 P0/P1/P2 改进建议（共 161 条）与优先实施顺序 10 条。
 > 产出：4 个里程碑、29 个任务包、估算 122 人天。
 
@@ -11,6 +11,8 @@
 
 | 任务包 | 状态 | 已落地内容 | 剩余事项 |
 |---|---|---|---|
+| P1-20 建立统一指标体系 | 完成（P1） | 复用现有 OpenTelemetry + `/metrics`，新增 `TraceIdMiddleware` 保证每个请求（含健康检查与错误响应）回写 32 位 `X-Trace-Id` 并与 `CorrelationId`/Problem `traceId` 一致；`MetricsReport` 补齐采集/历史/报警/控制/系统五域：设备连接/离线数、采集读写耗时与失败率、驱动队列、丢失点、质量分布、历史写入速率/失败、spool/重试、聚合延迟、查询并发/拒绝/耗时、缺口数与按类型统计、活动报警/洪水/确认延迟/通知失败/死信/升级次数、控制请求/成功率/拒绝/联锁/超时/重复命令/平均响应、CPU/内存/GC/线程池/数据库连接池配置/SignalR 连接与消息速率/磁盘/备份/证书有效期；控制服务统一埋点 `ScadaMetrics.RecordControl`，Collector 增加写入耗时/丢失点/队列/读取可靠性聚合，SignalR Hub filter 与出站发送计数，历史查询与聚合增加诊断快照；新增文件持久化阈值规则与 `GET/PUT /api/metrics/thresholds`、`GET /api/metrics/alerts`（乐观锁、校验、写审计），`MetricAlertService` 周期评估并把命中写入 `/health` 告警；诊断包新增 `metrics.prom`、`metric-thresholds.json`、`metric-alerts.json`、`history-gaps.json` 且活动日志共享读修复；文档见 `docs/quality/observability.md` §6 | `Scada.Server.Tests` 新增 8/8 通过（指标渲染、阈值评估/存储/API/审计、每请求 TraceId、诊断包内容），相关 `DiagnosticServiceTests`+`OpsTests`+`TelemetryTests` 21/21、`Scada.Collector.Tests` 定向 24/24 通过；真实现场 OTLP 导出与 Prometheus 抓取需接入实际后端，阈值默认值需按现场规模调优；OpenAPI 契约/前端展示未在并发环境重生成 |
+| P1-19 网关版本与缓存治理 | 完成（P1） | 新增 `GatewayLifecycleStates` 九态（Provisioning/Ready/Degraded/Offline/Syncing/UpgradePending/Upgrading/Rollback/Failed）与固定优先级 `GatewayLifecycleStateMachine`，随 `status.json`、心跳、中心 `GatewayAdminInfo.Lifecycle` 及升级操作覆盖对外可见；协议/数据/配置 schema 版本分离，握手不兼容返回 `426 gateway.version_incompatible` / `gateway.data_version_incompatible` 并拒绝连接，数据包/配置版本不匹配使用稳定错误码且不推进序号；证书公开状态随心跳自报，经 `GatewayCertificateReportRegistry` 合入 `CertificateExpiryHealth` 产生临期/过期 `/health` 告警，网关侧 `status.json.certificate` 同步；配置修订生成/下发/应用三段写 `GatewayConfiguration` 审计并提供 `GET /api/gateways/{id}/configuration-audit`；新增发布包存储与远程升级/回退编排端点（上传/列表/升级/回退/操作查询），网关 `GatewayReleaseManager` 校验 SHA-256/大小、安全解压、调用受控升级/回退执行器，升级失败自动回退、阶段落盘防重复执行、断线重连只重报不重跑；新版本首次心跳按目标版本把 Applying 幂等收敛为 Succeeded；新增 `GET /api/gateways/{id}/diagnostics` 聚合恢复/缓存/证书/配置/升级警告；离线缓存、断网补传、同包重发按 `(GatewayId, StreamId, Sequence)` 与历史主键幂等不重复入库；文档见 `docs/gateway-governance.md` | `Scada.Gateway.Tests` 123/123 通过（新增生命周期/自动回退/校验失败/回退钩子及 426 拒绝转 Failed 共 5 项）；`Scada.Server.Tests` 网关相关回归 102/102（含新增 6 项；`GatewayCenterTests`/`GatewayMtlsTests`/`GatewayEngineeringTests`/`GatewayCommandTests`）在隔离干净工作树通过；远程升级默认关闭，生产需目标机安装带权限的升级/回退 helper 并配置 `UpgradeCommandPath`/`RollbackCommandPath`，真实系统服务重启与现场签名包需部署演练；前端契约类型/页面展示未在并发环境重生成与运行 E2E |
 | R0-1 根 README 与架构说明 | 完成 | 新增 `README.md`、`docs/architecture.md` | — |
 | R0-2 性能/容量基线快照 | 部分完成 | 新增 `docs/quality/baseline-2026-12.md`（代码规模、测试声明数、构建耗时、定向测试结果、复现步骤） | 运行时指标（采集吞吐、历史写入、查询 P95、内存、启动耗时）待在有站点数据或压测环境时回填 |
 | R0-3 Core 依赖守护与 UTC 检查 | 完成 | 新增 `tools/ci/check-architecture.mjs`（10 个项目引用白名单 + Core/Data/Engine 禁本地时间）并接入 `ci.yml` 的 `backend-fast`；清理备份时间戳、进程运行时长等非展示用途的本地时间 | 其余展示/日志/协议用途的 `DateTime.Now` 保留 |

@@ -5,6 +5,23 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import ElementPlus from 'unplugin-element-plus/vite'
 
+// 追溯页按页签/弹窗懒加载的业务块：首屏和安装 PWA 时都不需要，
+// 访问对应页签后再由 runtimeCaching 缓存，避免把整页所有面板塞进预缓存。
+const traceabilityLazyChunks = [
+  'TraceabilityLifecyclePanel',
+  'TraceabilityJobDialog',
+  'TraceabilityScanPanel',
+  'TraceabilityManualDialog',
+  'TraceabilityAttemptsPanel',
+  'TraceabilityLotReversePanel',
+  'TraceabilityManualRecordsPanel',
+  'TraceabilityDetailDrawer',
+  'TraceabilityBindLotDialog',
+  'TraceabilityJobConfigPanel',
+  'TraceabilityExportDialog',
+  'TraceabilityVersionDialog'
+]
+
 export default defineConfig(({ mode }) => ({
   // 仅 E2E 测试构建（vite build --mode e2e）允许从 localStorage 注入令牌；
   // 生产构建常量折叠为 false，相关分支会被打包器整段移除。
@@ -24,13 +41,21 @@ export default defineConfig(({ mode }) => ({
         // 这些资源只在少数页面按需加载，却占了预缓存体积的大头：Monaco 编辑器约 3.1 MB，
         // 两种语言的帮助内容约 354 KB（当前语言永远用不到另一份）。安装时全量预取会拖慢首屏，
         // 改为「访问过再缓存」，Shell 与图表库仍保持预缓存以便离线可用。
-        globIgnores: ['**/vendor-monaco*', '**/editor.worker*', '**/zh-*.js', '**/en-*.js'],
+        globIgnores: [
+          '**/vendor-monaco*',
+          '**/editor.worker*',
+          '**/zh-*.js',
+          '**/en-*.js',
+          ...traceabilityLazyChunks.flatMap(name => [`**/${name}-*.js`, `**/${name}-*.css`])
+        ],
         navigateFallback: 'index.html',
         // 实时接口、SignalR 与健康检查必须直连服务端，不能被 SW 接管。
         navigateFallbackDenylist: [/^\/api\//, /^\/hubs\//, /^\/health$/, /^\/metrics$/, /^\/openapi\//],
         runtimeCaching: [
           {
-            urlPattern: /\/assets\/(?:vendor-monaco|editor\.worker|zh|en)-[^/]*\.(?:js|css)$/,
+            urlPattern: new RegExp(
+              `/assets/(?:vendor-monaco|editor\\.worker|zh|en|${traceabilityLazyChunks.join('|')})-[^/]*\\.(?:js|css)$`
+            ),
             handler: 'CacheFirst',
             options: {
               cacheName: 'scada-optional-assets',

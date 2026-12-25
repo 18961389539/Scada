@@ -23,6 +23,10 @@ public sealed class ScadaSettings
     public string? DriverPluginRoot { get; set; }
     public string[] DriverPluginAllowSha256 { get; set; } = [];
     public string[] DriverPluginOverrideProtocols { get; set; } = [];
+    // 驱动插件签名信任根（RSA PEM 公钥）。配置后要求每个加载的 DLL 旁有 <Dll>.sig（RSA-SHA256 PKCS#1 v1.5
+    // 对 DLL 原始字节签名，Base64 文本）；DriverPluginRequireSignature=true 且未配置公钥时一律拒绝加载。
+    public string[] DriverPluginTrustedPublicKeys { get; set; } = [];
+    public bool DriverPluginRequireSignature { get; set; }
     // 空字符串表示与配置库同目录的 runtime.db。报警、命令账本、网关收件箱和 OEE 采样写在这里。
     public string RuntimeDbPath { get; set; } = "";
     public string HistoryRoot { get; set; } = "data/history";
@@ -250,6 +254,26 @@ public sealed class ScadaSettings
     // 实时订阅单次请求规模上限：客户端按批发送 Subscribe/Unsubscribe 与 Snapshot，超限时服务端返回明确错误。
     public int RealtimeMaxSubscribeBatchSize { get; set; } = 500;
     public int RealtimeMaxSnapshotBatchSize { get; set; } = 500;
+    // 实时连接连续性：单客户端订阅总量上限（超出部分不生效并在结果中拒绝）。
+    public int RealtimeMaxSubscriptionsPerClient { get; set; } = 5000;
+    // 每客户端请求令牌桶：每秒补充令牌数；Subscribe/Unsubscribe/Snapshot/Resume 共享，心跳与确认不占用。
+    public int RealtimeClientRateLimitPerSecond { get; set; } = 50;
+    // 每客户端请求令牌桶突发容量，覆盖重连时的大批量快照/订阅请求。
+    public int RealtimeClientRateLimitBurst { get; set; } = 200;
+    // 每逻辑会话事件补发环形缓冲条数上限（超出淘汰最旧事件并标记补发截断）。
+    public int RealtimeEventBufferCapacity { get; set; } = 4096;
+    // 断线后保留停放订阅与补发缓冲的恢复窗口毫秒数，超时由巡检回收。
+    public int RealtimeResumeWindowMs { get; set; } = 120_000;
+    // 长时间未使用订阅回收：连接超过该时长没有任何订阅/快照/确认/心跳请求时，服务端清空其订阅并推进订阅版本。
+    public int RealtimeSubscriptionIdleTimeoutMs { get; set; } = 300_000;
+    // 慢客户端背压：单次发送超时后取消并断开慢连接、清空待发队列，避免消息无限堆积。
+    public int RealtimeSlowClientSendTimeoutMs { get; set; } = 10_000;
+    // 每连接出站队列按测点合并待发值的兜底上限（实际容量取与单客户端订阅上限的较大值）。
+    public int RealtimeOutboundMaxPendingValues { get; set; } = 4096;
+    // 每连接单次出站 values 消息最多携带的测点条数。
+    public int RealtimeOutboundBatchSize { get; set; } = 256;
+    // 实时订阅巡检周期（空闲回收、运行中无权限清理、过期断线会话回收）。
+    public int RealtimeSubscriptionSweepIntervalMs { get; set; } = 5_000;
     public int CommandTimeoutMs { get; set; } = 5000;
     // 测点 Excel 导入的每张工作表最大数据行数，防止超大文件长时间占用内存与配置库写锁。
     public int TagImportMaxRows { get; set; } = 50000;

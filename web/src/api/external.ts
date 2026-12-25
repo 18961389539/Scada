@@ -13,6 +13,9 @@ export type ExternalApiKey = {
   lastUsedTs?: number
   revokedTs?: number
   notes?: string
+  areaRestrictionInvalid?: boolean
+  keyVersion?: number
+  previousKeyExpiresTs?: number | null
 }
 
 export type ExternalEndpointStatus = {
@@ -56,7 +59,16 @@ export type McpStatus = {
 }
 
 export type ExternalStatus = {
-  rest?: { enabled?: boolean; allowJwt?: boolean; cors?: string[]; defaultRateLimitPerMinute?: number }
+  rest?: {
+    enabled?: boolean
+    allowApiKey?: boolean
+    allowJwt?: boolean
+    cors?: string[]
+    defaultRateLimitPerMinute?: number
+    maxRequestBytes?: number
+    maxResponseBytes?: number
+    secretRotationGraceMinutes?: number
+  }
   tcp?: ExternalEndpointStatus
   opcUa?: { enabled?: boolean; running?: boolean; endpoint?: string; endpointUrl?: string; allowWrite?: boolean }
   modbusSlave?: ExternalEndpointStatus
@@ -70,5 +82,7 @@ export const externalApi = {
   createKey: (body: { name: string; scopes: string[]; areaIds?: number[] | null; rateLimitPerMinute?: number; notes?: string }) =>
     http.post<{ key: ExternalApiKey; secret: string }>('/external/keys', body).then(r => r.data),
   revokeKey: (id: number) => http.post<ExternalApiKey>(`/external/keys/${id}/revoke`, {}).then(r => r.data),
-  setEnabled: (id: number, enabled: boolean) => http.put<ExternalApiKey>(`/external/keys/${id}/enabled`, { enabled }).then(r => r.data)
+  setEnabled: (id: number, enabled: boolean) => http.put<ExternalApiKey>(`/external/keys/${id}/enabled`, { enabled }).then(r => r.data),
+  rotateKey: (id: number, gracePeriodMinutes?: number) =>
+    http.post<{ key: ExternalApiKey; secret: string; previousSecretValidUntilTs?: number | null }>(`/external/keys/${id}/rotate`, { gracePeriodMinutes }).then(r => r.data)
 }

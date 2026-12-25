@@ -28,6 +28,47 @@ public static class HaEndpoints
         var group = app.MapGroup("/api/ha").RequireAuthorization(AccessPolicies.GlobalSystem);
         group.MapGet("/status", async (HaCoordinator ha, TakeoverReviewService review, CancellationToken ct) => Results.Ok(await ha.BuildStatusAsync(review, ct))).Produces<HaStatus>();
         group.MapGet("/preflight", (HaPreflightService preflight) => Results.Ok(preflight.Evaluate())).Produces<HaPreflightReport>();
+        // P1-18 故障演练报告归档：查询历史归档，或接收外部真实双机演练生成并已签名的报告。
+        group.MapGet("/fault-drills", (HaFaultDrillArchive archive) => Results.Ok(archive.List()))
+            .Produces<IReadOnlyList<HaFaultDrillArchiveEntry>>().MarkReadOnlyQuery();
+        group.MapGet("/fault-drills/{id}", (string id, HaFaultDrillArchive archive) =>
+        {
+            var report = archive.Get(id);
+            return report is null ? Results.NotFound() : Results.Ok(report);
+        }).Produces<HaFaultDrillReport>().ProducesProblems(StatusCodes.Status404NotFound).MarkReadOnlyQuery();
+        group.MapPost("/fault-drills/archive", async (HaFaultDrillReport report, HttpContext http, HaFaultDrillArchive archive,
+            IDbContextFactory<RuntimeDbContext> runtimeFactory, ILogger<HaFaultDrillArchive> logger, CancellationToken ct) =>
+        {
+            try
+            {
+                var entry = await archive.ArchiveAsync(report, ct);
+                try
+                {
+                    await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+                    runtime.OperationLogs.Add(new Scada.Core.Entities.OperationLog
+                    {
+                        UserId = http.User.GetUserId(),
+                        UserName = http.User.GetUserName(),
+                        Ts = ScadaTime.NowMs(),
+                        Action = "HA 故障演练报告归档",
+                        Result = $"{(entry.Ok ? "通过" : "失败")}；场景 {entry.ScenarioCount} 项；覆盖完整矩阵={entry.CoversFullMatrix}；SHA-256 {entry.Sha256}",
+                        TargetType = "HaFaultDrill",
+                        TargetId = entry.Id
+                    });
+                    await runtime.SaveChangesAsync(ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "写入 HA 故障演练报告归档审计失败：{Id}", entry.Id);
+                }
+                return Results.Ok(entry);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return EndpointHelpers.BadRequest(ex.Message);
+            }
+        }).Produces<HaFaultDrillArchiveEntry>().ProducesProblems(StatusCodes.Status400BadRequest)
+            .MarkConfigurationWrite();
         // 接管核对：授权人员逐条确认结果未知的本机控制命令（单条接口，不提供批量确认，不重发命令）。
         group.MapPost("/takeover-review/commands/{id:guid}/verify", async (Guid id, HaVerifyCommandRequest request, HttpContext http, TakeoverReviewService review,
             IDbContextFactory<RuntimeDbContext> runtimeFactory, IDbContextFactory<ConfigDbContext> configFactory, CancellationToken ct) =>
@@ -214,11 +255,18 @@ public sealed class HaStandbyMiddleware(RequestDelegate next)
                 && !path.StartsWithSegments("/api/auth") && !path.StartsWithSegments("/api/ha");
             if (gateway || write)
             {
-                http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                 http.Response.Headers["X-Scada-Ha-Role"] = "standby";
                 if (ha.PrimaryUrl is { Length: > 0 } primary) http.Response.Headers["X-Scada-Primary"] = primary;
                 http.Response.Headers.RetryAfter = "2";
-                await http.Response.WriteAsJsonAsync(new { message = ha.StandbyMessage + "；备机只读", primaryUrl = ha.PrimaryUrl });
+                await ApiProblem.Create(
+                    StatusCodes.Status503ServiceUnavailable,
+                    ApiErrorCodes.StandbyReadOnly,
+                    ha.StandbyMessage + "；备机只读",
+                    Scada.Core.Models.ScadaErrorCategory.Communication,
+                    details: new Dictionary<string, object?> { ["primaryUrl"] = ha.PrimaryUrl },
+                    retryable: true,
+                    // 兼容已读取顶层 primaryUrl 的主备切换逻辑。
+                    extra: [("primaryUrl", ha.PrimaryUrl)]).ExecuteAsync(http);
                 return;
             }
         }

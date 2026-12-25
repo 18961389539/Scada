@@ -33,7 +33,10 @@ public sealed record HistoryBackendCapabilities(
     bool SupportsIdempotentBatchWrite,
     bool SupportsCompression,
     bool SupportsPartitioning,
-    bool SupportsConcurrentQueries)
+    bool SupportsConcurrentQueries,
+    // P1-5：能力声明只代表“已实现并有自动化/实库验证”。Experimental 表示该后端仍是显式试验开关，
+    // 默认运行路径不依赖它；UI 与文档必须展示该标记，避免交付人员误认为完整生产能力。
+    bool Experimental = false)
 {
     public static readonly HistoryBackendCapabilities Minimal = new(
         "unknown", true, true, true, false, false, false, false, false, false, false, false);

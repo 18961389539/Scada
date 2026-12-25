@@ -42,7 +42,8 @@ internal sealed class PluginLoadContext(string pluginRoot, DriverPluginPolicy po
     private bool IsAllowed(string path)
     {
         var sha256 = DriverPluginPolicy.FileSha256(path);
-        if (policy.AllowsFile(sha256, out var reason)) return true;
+        if (policy.AllowsFile(sha256, out var reason)
+            && policy.AllowsSignature(path, out _, out reason)) return true;
         log.LogWarning("拒绝加载插件依赖 {File}：{Reason}", Path.GetFileName(path), reason);
         return false;
     }

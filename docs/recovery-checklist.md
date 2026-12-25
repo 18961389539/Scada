@@ -1,6 +1,6 @@
 # 站点恢复清单与空白机验收
 
-完整备份（`config.db` + `runtime.db` + 历史库 + 历史暂存 + 报表归档 + `keys/` + OPC PKI + `manifest.json`）只覆盖厂级组态与运行数据。
+完整备份（`config.db` + `runtime.db` + 历史库 + 历史暂存 + 报表归档 + HMI/配方/脚本/配置/模板可读快照 + `certificates/` + `keys/` + OPC PKI + `manifest.json` + `checksums.sha256` + `restore-plan.json`）覆盖厂级组态与运行数据；包结构、兼容策略与回滚闭环见 [`backup-recovery.md`](backup-recovery.md)。
 部署平面（站点文件、JWT 密钥、备份口令、驱动插件包、网关本地身份、许可）不在包内，详见 [`configuration-planes.md`](configuration-planes.md)。
 **完整备份可用不等于已在新主机验证过全部外部依赖**：每个站点维护一份恢复清单，备份后自动抽查，并在无现场连接的空白测试机上完成一次恢复验收后再决定是否具备切换条件。
 
@@ -92,5 +92,5 @@
 - 备份后抽查与数据时间点：`src/Scada.Engine/Maintenance/BackupSpotChecks.cs`
 - 签名验证与审批清单共用实现：`src/Scada.Engine/Maintenance/ReportSignatureVerifier.cs`、`src/Scada.Core/Security/ReportApprovalManifest.cs`
 - 恢复演练/还原报告：`src/Scada.Engine/Maintenance/BackupService.cs`
-- 离线工具：`tools/Scada.BackupTool/Program.cs`（`verify` / `drill` / `restore` / `reencrypt`）
+- 离线工具：`tools/Scada.BackupTool/Program.cs`（`verify` / `plan` / `drill` / `restore`（`--replace` 原地替换并回滚）/ `reencrypt`）
 - 容量预测临时空间：`docs/history-capacity.md` 的“容量与告警”一节与 `SystemWatch.MeasureHistory` / `HistorySizingPlan.Warnings`

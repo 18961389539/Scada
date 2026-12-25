@@ -26,7 +26,8 @@ public sealed class McpAnalysisTools(
     AlarmAnalyticsService alarmAnalytics,
     ICollectorDiagnostics diagnostics,
     McpQueryBudget queryBudget,
-    IDeviceAcquisitionPaths? paths = null)
+    IDeviceAcquisitionPaths? paths = null,
+    IHttpContextAccessor? httpAccessor = null)
 {
     private readonly IDeviceAcquisitionPaths _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance;
     [McpServerTool(Name = "analyze_alarms", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
@@ -43,7 +44,7 @@ public sealed class McpAnalysisTools(
                 throw new McpToolException(McpErrorCodes.NotFound, "Area does not exist.");
             if (deviceId is not null && (deviceId <= 0 || !await db.Devices.AnyAsync(x => x.Id == deviceId, ct)))
                 throw new McpToolException(McpErrorCodes.NotFound, "Device does not exist.");
-            var access = new AccessContext(null, [new AccessGrant(Permission.View, null)], await accessModels.GetAsync(ct));
+            var access = await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct);
             var areaFilter = AlarmAnalyticsEndpoints.Include(access, areaId, null, null, null);
             var deviceTags = deviceId is null ? [] : await db.Tags.Where(x => x.DeviceId == deviceId).Select(x => x.Id).ToArrayAsync(ct);
             var tags = deviceTags.ToHashSet();
@@ -76,6 +77,7 @@ public sealed class McpAnalysisTools(
         return await queryBudget.RunAsync(async ct =>
         {
             await factory.RequireTagsAsync(ids, ct);
+            McpAccess.RequireTags(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct), ids);
             var raw = await history.QueryRawExactAsync(ids, from, to, ct);
             var byId = raw.ToDictionary(x => x.TagId);
             var series = ids.Select(id => byId.GetValueOrDefault(id) ?? new HistorySeries { TagId = id }).ToArray();
@@ -120,6 +122,7 @@ public sealed class McpAnalysisTools(
         return await queryBudget.RunAsync(async ct =>
         {
             await factory.RequireTagsAsync(ids, ct);
+            McpAccess.RequireTags(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, ct), ids);
             var points = await historyStore.QueryAggregatePointsAsync(ids, from, to, resolution, ct);
             var byTag = points.GroupBy(x => x.TagId).ToDictionary(g => g.Key, g => g.ToArray());
             var series = ids.Where(byTag.ContainsKey).Select(id => new McpAggregateSeries(id,
@@ -137,6 +140,7 @@ public sealed class McpAnalysisTools(
         if (page is < 1 or > 100)
             throw new McpToolException(McpErrorCodes.InvalidArgument, "page must be between 1 and 100.");
         ValidatePage(0, limit);
+        McpAccess.RequireDevice(await McpAccess.ResolveAsync(httpAccessor?.HttpContext, Permission.View, cancellationToken), deviceId);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == deviceId, cancellationToken);
         if (device is null) throw new McpToolException(McpErrorCodes.NotFound, "Device does not exist.");

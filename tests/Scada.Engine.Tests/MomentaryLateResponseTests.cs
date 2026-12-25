@@ -558,6 +558,8 @@ public sealed class MomentaryLateResponseTests
             await using (var db = configFactory.CreateDbContext())
             {
                 await db.Database.MigrateAsync();
+                db.Users.Add(new User { Id = 1, UserName = "op", Role = UserRole.Operator, Enabled = true });
+                await db.SaveChangesAsync();
                 for (var d = 1; d <= devices; d++)
                     deviceList.Add(new Device { Name = $"PLC-{d}", Enabled = true, AreaId = Area.DefaultId });
                 db.Devices.AddRange(deviceList);

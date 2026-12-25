@@ -36,7 +36,7 @@ export function useEditDialog(options: EditDialogOptions) {
 
   watch(options.visible, visible => {
     baseline.value = visible ? options.snapshot() : ''
-  }, { flush: 'sync' })
+  }, { flush: 'sync', immediate: true })
 
   async function canLeave(): Promise<boolean> {
     if (!options.visible.value) return true

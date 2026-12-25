@@ -6,6 +6,9 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Data.RuntimeCleanup;
 using Scada.Server.Auth;
+using Scada.Server.Infrastructure.Authorization;
+using Scada.Server.Infrastructure.Paging;
+using Scada.Server.Infrastructure.Query;
 using Scada.Server.Services;
 using Scada.Engine.Alarms;
 using Scada.Core.Configuration;
@@ -47,25 +50,10 @@ public static class AlarmRuleEndpoints
             if (tagId is int id) query = query.Where(x => x.TagId == id);
 
             var access = await http.GetAccessAsync();
-            // take 省略时保持原行为：一次返回可见规则的完整列表。
-            if (take is not int requestedTake)
-            {
-                var rules = await query.OrderBy(x => x.TagId).ThenBy(x => x.Type).ToListAsync(cancellationToken);
-                return Results.Ok(rules.Where(x => access.CanTag(Permission.View, x.TagId)).ToList());
-            }
-
-            if (!access.HasGlobal(Permission.View))
-            {
-                // 模型里没有的测点只有全局查看权可见；这里只收进 CanTag 为真的已知测点。
-                var allowed = access.Model.TagAreas.Keys.Where(tag => access.CanTag(Permission.View, tag)).ToArray();
-                if (allowed.Length == 0)
-                {
-                    http.Response.Headers["X-Total-Count"] = "0";
-                    return Results.Ok(Array.Empty<AlarmRule>());
-                }
-
-                query = query.Where(x => allowed.Contains(x.TagId));
-            }
+            // 默认按角色上限分页，权限条件直接下推 SQL。
+            var pageSize = PageLimits.Resolve(access, take);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            query = TagVisibility.WhereTagVisible(query, access, x => x.TagId, Permission.View);
 
             if (!string.IsNullOrWhiteSpace(search))
             {
@@ -95,11 +83,15 @@ public static class AlarmRuleEndpoints
 
             var total = await query.CountAsync(cancellationToken);
             http.Response.Headers["X-Total-Count"] = total.ToString();
-            var pageSize = Math.Clamp(requestedTake, 1, 500);
+            var skipCount = Math.Max(0, skip ?? 0);
             var page = await OrderRules(query, db, sort, order)
-                .Skip(Math.Max(0, skip ?? 0))
-                .Take(pageSize)
+                .Skip(skipCount)
+                .Take(pageSize + 1)
                 .ToListAsync(cancellationToken);
+            var hasMore = page.Count > pageSize;
+            if (hasMore) page.RemoveAt(page.Count - 1);
+            sw.Stop();
+            PageGovernance.Apply(http, pageSize, page, hasMore, queryTimeMs: sw.Elapsed.TotalMilliseconds);
             return Results.Ok(page);
         }).Produces<List<AlarmRule>>(StatusCodes.Status200OK);
 
@@ -273,33 +265,65 @@ public static class AlarmRuleEndpoints
         }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
         // 导出：只导出当前用户有配置权限的测点规则；xlsx（默认）或 csv，导出动作记审计。
-        group.MapGet("/export", async (string? format, int? tagId, HttpContext http, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
-            AlarmRuleExcelService excel, CancellationToken cancellationToken) =>
+        group.MapGet("/export", async (string? format, int? tagId, bool? background, HttpContext http,
+            IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            AlarmRuleExcelService excel, ExportJobService jobs, CancellationToken cancellationToken) =>
         {
             var access = await http.GetAccessAsync();
-            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-            var query = db.AlarmRules.AsNoTracking().AsQueryable();
-            if (tagId is int id) query = query.Where(x => x.TagId == id);
-            var rules = (await query.OrderBy(x => x.TagId).ThenBy(x => x.Type).ThenBy(x => x.Id).ToListAsync(cancellationToken))
-                .Where(x => access.CanTag(Permission.Configure, x.TagId)).ToList();
-            var tagIds = rules.Select(x => x.TagId).Distinct().ToList();
-            var tagNames = await db.Tags.AsNoTracking().Where(x => tagIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
             var csv = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
             if (!csv && !string.Equals(format ?? "xlsx", "xlsx", StringComparison.OrdinalIgnoreCase)) return EndpointHelpers.BadRequest("格式须为 xlsx 或 csv");
-            var bytes = csv ? excel.ExportCsv(rules, tagNames) : excel.ExportXlsx(rules, tagNames);
-            runtime.OperationLogs.Add(new OperationLog
+            IQueryable<AlarmRule> QueryFor(ConfigDbContext db)
             {
-                UserId = http.User.GetUserId(), UserName = http.User.GetUserName(), Ts = ScadaTime.NowMs(),
-                Action = "导出报警规则", Result = "成功", TargetType = "AlarmRule",
-                Details = System.Text.Json.JsonSerializer.Serialize(new { format = csv ? "csv" : "xlsx", tagId, count = rules.Count })
-            });
-            await runtime.SaveChangesAsync(cancellationToken);
+                var q = db.AlarmRules.AsNoTracking().AsQueryable();
+                if (tagId is int id) q = q.Where(x => x.TagId == id);
+                return TagVisibility.WhereTagVisible(q, access, x => x.TagId, Permission.Configure);
+            }
+            var maxRows = jobs.MaxExportRows;
+            int? estimated;
+            if (background == true) estimated = null;
+            else
+            {
+                await using var countDb = await contextFactory.CreateDbContextAsync(cancellationToken);
+                estimated = await QueryFor(countDb).CountAsync(cancellationToken);
+            }
             var name = $"alarm-rules-{DateTime.Now:yyyyMMddHHmmss}.{(csv ? "csv" : "xlsx")}";
-            return csv
-                ? Results.File(bytes, "text/csv;charset=utf-8", name)
-                : Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
+            var contentType = csv ? "text/csv;charset=utf-8" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            var actorId = http.User.GetUserId();
+            var actorName = http.User.GetUserName();
+
+            async Task<byte[]> BuildAsync(ExportJobContext ctx, CancellationToken token)
+            {
+                await using var exportDb = await contextFactory.CreateDbContextAsync(token);
+                await using var exportRuntime = await runtimeFactory.CreateDbContextAsync(token);
+                var query = QueryFor(exportDb);
+                var rules = new List<AlarmRule>();
+                var chunk = jobs.ChunkSize;
+                for (var offset = 0; offset < maxRows; offset += chunk)
+                {
+                    var rows = await query.OrderBy(x => x.TagId).ThenBy(x => x.Type).ThenBy(x => x.Id)
+                        .Skip(offset).Take(chunk).ToListAsync(token);
+                    if (rows.Count == 0) break;
+                    rules.AddRange(rows);
+                    ctx.Report(rules.Count, estimated);
+                    if (rows.Count < chunk || rules.Count >= maxRows) break;
+                    await Task.Delay(5, token);
+                }
+                if (rules.Count > maxRows) rules.RemoveRange(maxRows, rules.Count - maxRows);
+                var tagIds = rules.Select(x => x.TagId).Distinct().ToArray();
+                var tagNames = tagIds.Length == 0 ? new Dictionary<int, string>()
+                    : await exportDb.Tags.AsNoTracking().Where(x => tagIds.Contains(x.Id))
+                        .ToDictionaryAsync(x => x.Id, x => x.Name, token);
+                var bytes = await Task.Run(() => csv ? excel.ExportCsv(rules, tagNames) : excel.ExportXlsx(rules, tagNames), token);
+                exportRuntime.OperationLogs.Add(new OperationLog
+                {
+                    UserId = actorId, UserName = actorName, Ts = ScadaTime.NowMs(),
+                    Action = "导出报警规则", Result = "成功", TargetType = "AlarmRule",
+                    Details = System.Text.Json.JsonSerializer.Serialize(new { format = csv ? "csv" : "xlsx", tagId, count = rules.Count })
+                });
+                await exportRuntime.SaveChangesAsync(token);
+                return bytes;
+            }
+            return await jobs.DispatchAsync(http, "alarm-rules", name, contentType, estimated, BuildAsync, background, cancellationToken);
         }).RequireAuthorization(AccessPolicies.Configure);
 
         group.MapPost("/import/preview", async (IFormFile file, HttpContext http, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,

@@ -189,6 +189,55 @@ const sbom = {
   dependencies
 }
 
+const created = new Date().toISOString()
+const spdxSlug = value => String(value).replace(/[^A-Za-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'component'
+const spdxIdByRef = new Map()
+const spdxPackages = sortedComponents.map((component, index) => {
+  const isApp = component['bom-ref'] === appRef
+  const id = isApp ? 'SPDXRef-Package-App' : `SPDXRef-Package-${String(index).padStart(4, '0')}-${spdxSlug(component.name)}`
+  spdxIdByRef.set(component['bom-ref'], id)
+  return {
+    SPDXID: id,
+    name: component.name,
+    versionInfo: component.version || '',
+    downloadLocation: 'NOASSERTION',
+    filesAnalyzed: false,
+    licenseConcluded: 'NOASSERTION',
+    licenseDeclared: 'NOASSERTION',
+    copyrightText: 'NOASSERTION',
+    ...(isApp ? { primaryPackagePurpose: 'APPLICATION', comment: `scada:commit=${commit}; scada:build=${build}${runtime ? `; scada:runtime=${runtime}` : ''}` } : {}),
+    ...(component.purl ? {
+      externalRefs: [{ referenceCategory: 'PACKAGE-MANAGER', referenceType: 'purl', referenceLocator: component.purl }]
+    } : {})
+  }
+})
+const spdxRelationships = [
+  { spdxElementId: 'SPDXRef-DOCUMENT', relationshipType: 'DESCRIBES', relatedSpdxElement: 'SPDXRef-Package-App' }
+]
+for (const edge of dependencies) {
+  const from = spdxIdByRef.get(edge.ref)
+  if (!from) continue
+  for (const target of edge.dependsOn) {
+    const to = spdxIdByRef.get(target)
+    if (to) spdxRelationships.push({ spdxElementId: from, relationshipType: 'DEPENDS_ON', relatedSpdxElement: to })
+  }
+}
+const spdx = {
+  spdxVersion: 'SPDX-2.3',
+  dataLicense: 'CC0-1.0',
+  SPDXID: 'SPDXRef-DOCUMENT',
+  name: `${product}@${version}`,
+  documentNamespace: `https://scada.invalid/spdx/${encodeURIComponent(product)}/${encodeURIComponent(version)}/${encodeURIComponent(commit)}`,
+  creationInfo: {
+    created,
+    creators: ['Tool: tools/release/generate-sbom.mjs-1.0', 'Organization: SCADA']
+  },
+  documentDescribes: ['SPDXRef-Package-App'],
+  packages: spdxPackages,
+  relationships: spdxRelationships
+}
+
 writeFileSync(join(root, 'dependencies.json'), JSON.stringify(dependencyInventory, null, 2) + '\n')
 writeFileSync(join(root, 'sbom.cdx.json'), JSON.stringify(sbom, null, 2) + '\n')
-console.log(`SBOM: ${dependencyInventory.count} dependencies from ${dependencyInventory.sources.length} sources -> ${join(root, 'sbom.cdx.json')}`)
+writeFileSync(join(root, 'sbom.spdx.json'), JSON.stringify(spdx, null, 2) + '\n')
+console.log(`SBOM: ${dependencyInventory.count} dependencies from ${dependencyInventory.sources.length} sources -> ${join(root, 'sbom.cdx.json')} + ${join(root, 'sbom.spdx.json')}`)

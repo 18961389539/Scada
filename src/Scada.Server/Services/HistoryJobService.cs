@@ -400,15 +400,23 @@ public sealed class HistoryJobService : BackgroundService
 
     private async Task<(HistoryRangeResponse Result, long Rows, long Bytes)> ExecuteAsync(HistoryJobSpec spec, CancellationToken ct)
     {
+        HistoryResolution? requestedResolution = null;
+        if (!string.IsNullOrWhiteSpace(spec.Resolution))
+        {
+            if (!Enum.TryParse<HistoryResolution>(spec.Resolution, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                throw new HistoryQueryException("history_query_invalid_resolution", "resolution 仅支持 Raw / FiveMinute / Hour");
+            requestedResolution = parsed;
+        }
         HistoryQueryResult result;
-        if (string.Equals(spec.Resolution, nameof(HistoryResolution.Raw), StringComparison.OrdinalIgnoreCase))
+        if (requestedResolution == HistoryResolution.Raw)
         {
             var rawLimit = spec.Exact == true ? Math.Max(1, _query.QueryMaxReadPoints) : 0;
             result = await _query.QueryRawExactResultAsync(spec.TagIds, spec.From, spec.To, ct, rawLimit).ConfigureAwait(false);
         }
         else
         {
-            result = await _query.QueryAsync(spec.TagIds, spec.From, spec.To, ct, spec.MaxPoints ?? 0, spec.PixelWidth ?? 0).ConfigureAwait(false);
+            // P1-6：显式指定 FiveMinute/Hour 时严格按该聚合级别查询；null 时由服务按跨度自动选择。
+            result = await _query.QueryAsync(spec.TagIds, spec.From, spec.To, ct, spec.MaxPoints ?? 0, spec.PixelWidth ?? 0, requestedResolution).ConfigureAwait(false);
         }
 
         var response = new HistoryRangeResponse(result.Resolution.ToString(), result.Downsampled, result.PointLimit,

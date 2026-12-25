@@ -856,22 +856,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Document, Plus, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { errorMessage } from '../api/http'
 import { can } from '../access/policies'
 import { useAuthStore } from '../stores/auth'
-import { downloadBlob, formatTime } from '../utils'
+import { downloadBlob } from '../utils'
 import { tr } from '../i18n'
 import {
   COMMISSIONING_CATEGORIES,
   COMMISSIONING_IMPORT_KINDS,
   commissioningApi,
   type CommissioningAcceptancePhase,
-  type CommissioningBottleneckView,
-  type CommissioningCategoryKey,
   type CommissioningExportFormat,
   type CommissioningImportKind,
   type CommissioningImportRequest,
@@ -887,21 +885,39 @@ import {
   type CommissioningTaskRecord,
   type CommissioningTemplateColumn
 } from '../api/commissioning'
-
-type TagType = 'success' | 'warning' | 'danger' | 'info' | 'primary'
-type IssueMode = 'rectify' | 'verify' | 'close'
-
-interface CategoryRow {
-  key: CommissioningCategoryKey
-  total: number
-  passed: number
-  failed: number
-  warning: number
-  unverified: number
-  pending: number
-  blocked: number
-  waived: number
-}
+import {
+  catDesc,
+  catLabel,
+  entriesOf,
+  fmtMs,
+  fmtPct,
+  importKindLabel,
+  issueStatusTag,
+  issueStatusText,
+  manualResultText,
+  mappingText,
+  n,
+  optNum,
+  phaseLabel,
+  phaseTag,
+  reportResultTag,
+  reportResultText,
+  sessionStatusTag,
+  sessionStatusText,
+  severityTag,
+  severityText,
+  taskStatusTag,
+  taskStatusText,
+  ts,
+  valText,
+  verificationTag,
+  verificationText,
+  verifyResultTag,
+  verifyResultText
+} from './commissioning/commissioning.mapper'
+import type { IssueMode } from './commissioning/commissioning.types'
+import { useCommissioningLists } from './commissioning/useCommissioningLists'
+import { useCommissioningRealtime } from './commissioning/useCommissioningRealtime'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -925,12 +941,29 @@ const verificationStates = ['verified', 'unverified', 'manually-confirmed', 'unm
 const issueStatuses = ['open', 'rectified', 'verified', 'reopened', 'closed']
 const pageSize = 50
 
-const summary = computed<CommissioningSessionSummary | null>(() => detail.value?.summary ?? null)
-const tasks = computed<CommissioningTaskRecord[]>(() => detail.value?.tasks ?? [])
-const points = computed<CommissioningPointRecord[]>(() => detail.value?.points ?? [])
-const issues = computed<CommissioningIssueRecord[]>(() => detail.value?.issues ?? [])
-const bottleneck = computed<CommissioningBottleneckView | null>(() => detail.value?.bottleneck ?? null)
-const acceptanceView = computed(() => detail.value?.acceptance ?? null)
+const {
+  summary,
+  bottleneck,
+  acceptanceView,
+  categoryRows,
+  taskCategory,
+  taskStatus,
+  filteredTasks,
+  taskPage,
+  pagedTasks,
+  pointFilter,
+  pointKeyword,
+  pointPage,
+  filteredPoints,
+  pagedPoints,
+  issueStatusFilter,
+  issueCategoryFilter,
+  issueSeverityFilter,
+  filteredIssues,
+  issuePage,
+  pagedIssues,
+  resetFilters
+} = useCommissioningLists(detail, categories, pageSize)
 
 const sessionMeta = computed(() => {
   const s = summary.value
@@ -938,75 +971,17 @@ const sessionMeta = computed(() => {
   return tr('commissioning.sessionMeta', [s.createdBy ?? '-', ts(s.createdTs), ts(s.lastEvaluatedTs), s.configVersion ?? '-'])
 })
 
-// ----- overview -----
-const categoryRows = computed<CategoryRow[]>(() => categories.map(key => {
-  const row: CategoryRow = { key, total: 0, passed: 0, failed: 0, warning: 0, unverified: 0, pending: 0, blocked: 0, waived: 0 }
-  for (const item of tasks.value) {
-    if (item.category !== key) continue
-    row.total++
-    switch (item.status) {
-      case 'passed': row.passed++; break
-      case 'failed': row.failed++; break
-      case 'warning': row.warning++; break
-      case 'unverified': row.unverified++; break
-      case 'pending': row.pending++; break
-      case 'blocked': row.blocked++; break
-      case 'waived': row.waived++; break
-      default: break
-    }
-  }
-  return row
-}))
-
-// ----- tasks -----
-const taskCategory = ref('all')
-const taskStatus = ref('all')
-const filteredTasks = computed(() => tasks.value.filter(t =>
-  (taskCategory.value === 'all' || t.category === taskCategory.value) &&
-  (taskStatus.value === 'all' || t.status === taskStatus.value)))
-const taskPage = ref(1)
-const pagedTasks = computed(() => filteredTasks.value.slice((taskPage.value - 1) * pageSize, taskPage.value * pageSize))
-watch([taskCategory, taskStatus], () => { taskPage.value = 1 })
-
 const confirmVisible = ref(false)
 const confirmTarget = ref<CommissioningTaskRecord | null>(null)
 const confirmError = ref('')
 const confirmForm = reactive<{ result: CommissioningTaskConfirmResult; note: string }>({ result: 'pass', note: '' })
 
-// ----- points -----
-const pointFilter = ref('all')
-const pointKeyword = ref('')
-const pointPage = ref(1)
 const fileInput = ref<HTMLInputElement | null>(null)
-
-const filteredPoints = computed(() => {
-  const kw = pointKeyword.value.trim().toLowerCase()
-  return points.value.filter(p => {
-    if (pointFilter.value !== 'all' && p.verification !== pointFilter.value) return false
-    if (!kw) return true
-    return [p.code, p.name, p.key, p.device, p.station, p.address, p.tagName]
-      .some(v => (v ?? '').toLowerCase().includes(kw))
-  })
-})
-const pagedPoints = computed(() => filteredPoints.value.slice((pointPage.value - 1) * pageSize, pointPage.value * pageSize))
-watch([pointFilter, pointKeyword], () => { pointPage.value = 1 })
 
 const remapVisible = ref(false)
 const remapTarget = ref<CommissioningPointRecord | null>(null)
 const remapTagId = ref<number | undefined>(undefined)
 const remapError = ref('')
-
-// ----- issues -----
-const issueStatusFilter = ref('all')
-const issueCategoryFilter = ref('all')
-const issueSeverityFilter = ref('all')
-const filteredIssues = computed(() => issues.value.filter(i =>
-  (issueStatusFilter.value === 'all' || i.status === issueStatusFilter.value) &&
-  (issueCategoryFilter.value === 'all' || i.category === issueCategoryFilter.value) &&
-  (issueSeverityFilter.value === 'all' || i.severity === issueSeverityFilter.value)))
-const issuePage = ref(1)
-const pagedIssues = computed(() => filteredIssues.value.slice((issuePage.value - 1) * pageSize, issuePage.value * pageSize))
-watch([issueStatusFilter, issueCategoryFilter, issueSeverityFilter], () => { issuePage.value = 1 })
 
 const issueVisible = ref(false)
 const issueTarget = ref<CommissioningIssueRecord | null>(null)
@@ -1050,155 +1025,11 @@ const createVisible = ref(false)
 const createError = ref('')
 const createForm = reactive({ name: '', note: '' })
 
-// ----- polling -----
-let pollTimer: number | undefined
-
-function syncPolling(): void {
-  const active = detail.value?.summary?.status === 'monitoring'
-  if (active && pollTimer === undefined) {
-    pollTimer = window.setInterval(() => { if (!busy.value && !loading.value) void loadDetail(true) }, 3000)
-  } else if (!active && pollTimer !== undefined) {
-    window.clearInterval(pollTimer)
-    pollTimer = undefined
-  }
-}
-watch(() => detail.value?.summary?.status, () => { syncPolling() })
-onBeforeUnmount(() => { if (pollTimer !== undefined) window.clearInterval(pollTimer) })
-
-// ----- formatting & labels -----
-function optNum(v: number | string | null | undefined): number | null {
-  if (v == null || v === '') return null
-  const x = Number(v)
-  return Number.isNaN(x) ? null : x
-}
-function n(v: number | string | null | undefined): number {
-  return optNum(v) ?? 0
-}
-function ts(v: number | string | null | undefined): string {
-  const x = optNum(v)
-  return x == null ? '-' : formatTime(x)
-}
-function valText(v: number | string | null | undefined): string {
-  if (v == null || v === '') return '-'
-  const x = Number(v)
-  if (Number.isNaN(x)) return String(v)
-  return Number.isInteger(x) ? String(x) : String(Number(x.toFixed(4)))
-}
-function fmtMs(v: number | string | null | undefined): string {
-  const x = optNum(v)
-  return x == null ? '-' : `${Math.round(x).toLocaleString()} ms`
-}
-function fmtPct(v: number | string | null | undefined): string {
-  const x = optNum(v)
-  return x == null ? '-' : `${(x * 100).toFixed(1)}%`
-}
-function entriesOf(obj: Record<string, number | string> | null | undefined): [string, string][] {
-  if (!obj) return []
-  return Object.entries(obj).map(([k, val]) => [k, typeof val === 'number' ? String(Number(val.toFixed(3))) : String(val)])
-}
-function camel(s: string): string {
-  return s.replace(/-(\w)/g, (_, c: string) => c.toUpperCase())
-}
-
-function catLabel(key?: string): string {
-  return key ? tr(`commissioning.cat.${key}`) : '-'
-}
-function catDesc(key?: string): string {
-  return key ? tr(`commissioning.catDesc.${key}`) : ''
-}
-function sessionStatusText(status?: string): string {
-  return status ? tr(`commissioning.sessionStatus.${camel(status)}`) : '-'
-}
-function taskStatusText(status?: string): string {
-  return status ? tr(`commissioning.taskStatus.${camel(status)}`) : '-'
-}
-function verificationText(status?: string): string {
-  return status ? tr(`commissioning.pointVerification.${camel(status)}`) : '-'
-}
-function mappingText(status?: string): string {
-  if (status === 'unmapped') return tr('commissioning.points.mappingUnmapped')
-  if (status === 'mapped') return tr('commissioning.points.mappingMapped')
-  return '-'
-}
-function issueStatusText(status?: string): string {
-  return status ? tr(`commissioning.issueStatus.${camel(status)}`) : '-'
-}
-function reportResultText(result?: string): string {
-  return result ? tr(`commissioning.reportResult.${camel(result)}`) : '-'
-}
-function severityText(severity?: string): string {
-  if (severity === 'error') return tr('commissioning.severity.error')
-  if (severity === 'warning') return tr('commissioning.severity.warning')
-  return tr('commissioning.severity.info')
-}
-function manualResultText(result?: string): string {
-  return result ? tr(`commissioning.manualResult.${camel(result)}`) : '-'
-}
-function verifyResultText(result?: string): string {
-  return result ? tr(`commissioning.verifyResult.${camel(result)}`) : '-'
-}
-function importKindLabel(kind?: string): string {
-  return kind ? tr(`commissioning.importKind.${kind}`) : '-'
-}
-function phaseLabel(phase?: string | null): string {
-  if (phase === 'fat') return tr('commissioning.acceptance.phaseFat')
-  if (phase === 'sat') return tr('commissioning.acceptance.phaseSat')
-  return '-'
-}
-
-function sessionStatusTag(status?: string): TagType {
-  if (status === 'monitoring') return 'success'
-  if (status === 'stopped') return 'warning'
-  return 'info'
-}
-function taskStatusTag(status?: string): TagType {
-  switch (status) {
-    case 'passed': return 'success'
-    case 'failed':
-    case 'blocked': return 'danger'
-    case 'warning': return 'warning'
-    default: return 'info'
-  }
-}
-function verificationTag(status?: string): TagType {
-  switch (status) {
-    case 'verified': return 'success'
-    case 'manually-confirmed': return 'primary'
-    case 'unverified': return 'warning'
-    case 'unmapped': return 'danger'
-    default: return 'info'
-  }
-}
-function issueStatusTag(status?: string): TagType {
-  switch (status) {
-    case 'open':
-    case 'reopened': return 'danger'
-    case 'rectified': return 'warning'
-    case 'verified': return 'success'
-    default: return 'info'
-  }
-}
-function reportResultTag(result?: string): TagType {
-  switch (result) {
-    case 'pass': return 'success'
-    case 'warning': return 'warning'
-    case 'fail': return 'danger'
-    default: return 'info'
-  }
-}
-function severityTag(severity?: string): TagType {
-  if (severity === 'error') return 'danger'
-  if (severity === 'warning') return 'warning'
-  return 'info'
-}
-function verifyResultTag(result?: string): TagType {
-  if (result === 'passed') return 'success'
-  if (result === 'failed') return 'danger'
-  return 'info'
-}
-function phaseTag(phase?: string | null): TagType {
-  return phase === 'sat' ? 'success' : 'warning'
-}
+useCommissioningRealtime({
+  active: () => detail.value?.summary?.status === 'monitoring',
+  canPoll: () => !busy.value && !loading.value,
+  poll: () => loadDetail(true)
+})
 
 // ----- loading -----
 async function loadDetail(quiet = false): Promise<void> {
@@ -1258,14 +1089,7 @@ async function refreshAll(): Promise<void> {
 
 async function onSessionChange(): Promise<void> {
   actionError.value = ''
-  taskCategory.value = 'all'
-  taskStatus.value = 'all'
-  pointFilter.value = 'all'
-  pointKeyword.value = ''
-  pointPage.value = 1
-  issueStatusFilter.value = 'all'
-  issueCategoryFilter.value = 'all'
-  issueSeverityFilter.value = 'all'
+  resetFilters()
   preview.value = null
   importResult.value = null
   selectedFile.value = null

@@ -437,12 +437,13 @@ import { Download } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
 import { oeeApi, type LossKindKey, type LossKindSlice, type LossReport, type LossTraceEvent, type OeeCounterEventRow, type OeeDataGap, type OeeReport, type OeeUnmappedCode, type ProductionLine, type ProductionProduct, type ProductionShift } from '../api/oee'
 import { areaApi } from '../api'
+import { downloadExport } from '../api/exports'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
 import { createQuerySync, queryNumber, queryRange, replaceQuery } from '../composables/routeQuery'
 import { t } from '../i18n'
 import { chartPalette, onThemeChanged } from '../theme'
-import { downloadBlob, formatTime } from '../utils'
+import { formatTime } from '../utils'
 import { can } from '../access/policies'
 import ShiftTimeZoneBar from '../components/ShiftTimeZoneBar.vue'
 
@@ -758,16 +759,7 @@ async function exportAs(format: 'xlsx' | 'pdf') {
   exporting.value = true
   actionError.value = ''
   try {
-    const r = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-    if (!r.ok) {
-      const body = await r.text().catch(() => '')
-      let detail = body
-      try { detail = (JSON.parse(body) as { message?: string }).message ?? body } catch { /* 非 JSON 就按原文 */ }
-      if (!disposed) actionError.value = detail.slice(0, 200) || t('oee.loadFailed')
-      return
-    }
-    const blob = await r.blob()
-    if (!disposed) downloadBlob(blob, `oee.${format}`)
+    await downloadExport(url, `oee.${format}`, token)
   } catch (error) {
     if (!disposed) actionError.value = errorMessage(error, t('oee.loadFailed'))
   } finally { if (!disposed) exporting.value = false }

@@ -40,6 +40,7 @@ public static class RuntimeCleanupCatalog
         Retain<KioskMonitorSession>("看板监控会话按过期时间自行清理，不随配置删除。"),
         Retain<LocalControlCommand>("本机控制命令留痕，接管核对仍要读取。"),
         Retain<GatewayControlCommand>("网关控制命令留痕。"),
+        Retain<ControlCommand>("统一控制命令模型与最终执行校验结果留痕，供幂等重放、审计与事故复盘。"),
         Retain<McpIdempotencyRecord>("MCP 幂等记录。"),
         Must<OeeLineSample>("ProductionLine", "删除产线时清掉样本。", "OeeEndpoints.DeleteLine"),
         Must<OeeRollup>("ProductionLine", "删除产线时清掉预聚合。", "OeeEndpoints.DeleteLine"),
@@ -99,6 +100,8 @@ public static class RuntimeCleanupCatalog
         Retain<AuthRevokedSession>("跨节点撤销的 Access Token jti：必须跨配置删除与重启保留，按过期时间清理。"),
         Retain<AuthRealtimeConnection>("SignalR 实时连接的节点标识与心跳：由心跳工作器按在线状态维护。"),
         Retain<AuthSessionRevocationEvent>("节点间撤销事件：由撤销事件 worker 按 1 小时窗口清理，不随配置删除清理。"),
+        Retain<AuthMfaTicket>("MFA 一次性票据按使用/过期失效，保留短窗口供防重放核对。"),
+        Retain<LoginRiskRecord>("登录风险统计窗口用于识别暴力尝试与异常登录，按自身过期窗口清理。"),
         Retain<ConsistencyCheckRecord>("跨库一致性对账与修复留痕：不随配置删除清理，支持事后追溯。")
     ];
 

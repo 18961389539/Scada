@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scada.local/schemas/screen-document.schema.json",
+  "title": "SCADA HMI Screen Document",
+  "description": "当前 HMI 画面配置 v1。历史无版本号配置由 ScreenDocumentCodec 自动迁移到该结构；语义、测点、权限与性能检查由服务端发布门禁执行。",
+  "type": "object",
+  "required": ["schemaVersion", "width", "height", "background", "nodes"],
+  "additionalProperties": true,
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "width": { "type": "number", "minimum": 16, "maximum": 7680 },
+    "height": { "type": "number", "minimum": 16, "maximum": 4320 },
+    "background": { "$ref": "#/$defs/color" },
+    "nodes": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": { "$ref": "#/$defs/node" }
+    },
+    "sourceVersions": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "symbolAssets": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "maxLength": 2000000 }
+    },
+    "styleClasses": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/styleClass" }
+    },
+    "allowExternalImages": { "type": ["boolean", "null"] },
+    "variables": {
+      "type": ["object", "null"],
+      "additionalProperties": { "type": "string", "maxLength": 500 }
+    }
+  },
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "port": {
+      "type": "object",
+      "required": ["nodeId", "port"],
+      "properties": {
+        "nodeId": { "type": "string", "minLength": 1, "maxLength": 162 },
+        "port": { "enum": ["left", "right", "top", "bottom"] }
+      }
+    },
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 100 },
+        "y": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["value", "label", "color"],
+      "properties": {
+        "value": { "type": "number" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "color": { "$ref": "#/$defs/color" }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["none", "navigate", "popup", "command", "sequence", "recipe", "script"] },
+        "screenId": { "type": ["integer", "null"], "minimum": 1 },
+        "tagId": { "type": ["integer", "null"], "minimum": 1 },
+        "value": { "type": "number" },
+        "sequenceId": { "type": ["integer", "null"], "minimum": 1 },
+        "recipeId": { "type": ["integer", "null"], "minimum": 1 },
+        "jobId": { "type": ["integer", "null"], "minimum": 1 },
+        "bind": { "type": ["string", "null"], "maxLength": 64 }
+      }
+    },
+    "animation": {
+      "type": "object",
+      "required": ["type", "source"],
+      "properties": {
+        "type": { "enum": ["rotate", "level", "flow"] },
+        "source": { "enum": ["value", "state"] },
+        "tagId": { "type": ["integer", "null"], "minimum": 1 },
+        "from": { "type": "number" },
+        "to": { "type": "number" },
+        "outFrom": { "type": "number" },
+        "outTo": { "type": "number" }
+      }
+    },
+    "panelCommand": {
+      "type": "object",
+      "required": ["key", "label", "value"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "tagId": { "type": ["integer", "null"], "minimum": 1 },
+        "bind": { "type": ["string", "null"], "maxLength": 64 },
+        "value": { "type": "number" }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "required": ["key"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" },
+        "tagId": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "gaugeBand": {
+      "type": "object",
+      "required": ["from", "to", "color"],
+      "properties": {
+        "from": { "type": "number" },
+        "to": { "type": "number" },
+        "color": { "$ref": "#/$defs/color" }
+      }
+    },
+    "targetLine": {
+      "type": "object",
+      "required": ["value", "color"],
+      "properties": {
+        "value": { "type": "number" },
+        "color": { "$ref": "#/$defs/color" },
+        "label": { "type": ["string", "null"], "maxLength": 40 }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "type", "x", "y", "width", "height", "text", "color", "activeColor", "unit", "decimals", "min", "max", "activeThreshold", "tagId", "action"],
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(?!.*--.*--)[a-zA-Z0-9_](?:[a-zA-Z0-9_-]*[a-zA-Z0-9_])?(?:--[a-zA-Z0-9_](?:[a-zA-Z0-9_-]*[a-zA-Z0-9_])?)?$",
+          "maxLength": 162
+        },
+        "type": {
+          "enum": [
+            "text", "value", "pump", "valve", "tank", "pipe", "rectangle", "ellipse", "button", "gauge",
+            "motor", "fan", "symbol", "template", "led", "progress", "kpi", "clock", "image", "marquee",
+            "dial", "chart-bar", "chart-pie", "chart-line", "chart-bar-horizontal", "chart-bar-stack",
+            "chart-area", "chart-radar", "chart-funnel", "chart-gauge", "alarm-banner", "alarm-stats",
+            "alarm-list", "table", "history-table", "oee-kpi", "switch", "slider", "spinner", "input",
+            "polyline", "equipment-panel", "reset", "jog", "pulse", "silence", "selector", "knob", "recipe"
+          ]
+        },
+        "x": { "type": "number", "minimum": 0, "maximum": 7680 },
+        "y": { "type": "number", "minimum": 0, "maximum": 4320 },
+        "width": { "type": "number", "minimum": 16, "maximum": 7680 },
+        "height": { "type": "number", "minimum": 16, "maximum": 4320 },
+        "rotation": { "type": "number", "minimum": -360, "maximum": 360 },
+        "text": { "type": "string", "maxLength": 700000 },
+        "color": { "$ref": "#/$defs/color" },
+        "activeColor": { "$ref": "#/$defs/color" },
+        "unit": { "type": "string", "maxLength": 32 },
+        "decimals": { "type": "integer", "minimum": 0, "maximum": 6 },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "activeThreshold": { "type": "number" },
+        "tagId": { "type": ["integer", "null"], "minimum": 1 },
+        "alarmTagId": { "type": ["integer", "null"], "minimum": 1 },
+        "action": { "$ref": "#/$defs/action" },
+        "symbol": { "type": ["string", "null"], "pattern": "^(isa|user):[a-z0-9][a-z0-9_-]{0,63}$" },
+        "templateKey": { "type": ["string", "null"], "maxLength": 64 },
+        "templateVersion": { "type": ["integer", "null"], "minimum": 0 },
+        "styleClass": { "type": ["string", "null"], "maxLength": 64 },
+        "hideOn": { "type": ["array", "null"], "items": { "enum": ["desktop", "tablet", "mobile"] } },
+        "bindings": { "type": ["array", "null"], "maxItems": 100, "items": { "$ref": "#/$defs/binding" } },
+        "params": { "type": ["object", "null"], "maxProperties": 32, "additionalProperties": { "type": "string", "maxLength": 200 } },
+        "texts": { "type": ["object", "null"], "maxProperties": 10, "additionalProperties": { "type": "string", "maxLength": 500 } },
+        "fontSize": { "type": ["number", "null"], "minimum": 8, "maximum": 96 },
+        "align": { "type": ["string", "null"], "enum": ["left", "center", "right", null] },
+        "wrap": { "type": ["boolean", "null"] },
+        "autoFit": { "type": ["boolean", "null"] },
+        "bold": { "type": ["boolean", "null"] },
+        "opacity": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "borderWidth": { "type": ["number", "null"], "minimum": 0, "maximum": 10 },
+        "radius": { "type": ["number", "null"], "minimum": 0, "maximum": 200 },
+        "groupId": { "type": ["string", "null"], "pattern": "^[a-zA-Z0-9_-]{1,80}$" },
+        "locked": { "type": ["boolean", "null"] },
+        "hidden": { "type": ["boolean", "null"] },
+        "anchorX": { "type": ["number", "null"], "enum": [0, 0.5, 1, null] },
+        "anchorY": { "type": ["number", "null"], "enum": [0, 0.5, 1, null] },
+        "scaleRule": { "type": ["string", "null"], "enum": ["stretch", "proportional", "fixed", null] },
+        "bind": { "type": ["string", "null"], "maxLength": 64 },
+        "alarmBind": { "type": ["string", "null"], "maxLength": 64 },
+        "tagBinds": {
+          "type": ["array", "null"],
+          "maxItems": 12,
+          "items": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" }
+        },
+        "animationBind": { "type": ["string", "null"], "maxLength": 64 },
+        "tags": { "type": ["array", "null"], "maxItems": 12, "items": { "type": "integer", "minimum": 0 } },
+        "windowSec": { "type": ["number", "null"], "minimum": 10, "maximum": 86400 },
+        "lineId": { "type": ["integer", "null"], "minimum": 1 },
+        "animation": { "oneOf": [{ "$ref": "#/$defs/animation" }, { "type": "null" }] },
+        "points": { "type": ["array", "null"], "minItems": 2, "maxItems": 64, "items": { "$ref": "#/$defs/point" } },
+        "states": { "type": ["array", "null"], "maxItems": 16, "items": { "$ref": "#/$defs/state" } },
+        "source": { "oneOf": [{ "$ref": "#/$defs/port" }, { "type": "null" }] },
+        "target": { "oneOf": [{ "$ref": "#/$defs/port" }, { "type": "null" }] },
+        "commands": { "type": ["array", "null"], "maxItems": 8, "items": { "$ref": "#/$defs/panelCommand" } },
+        "releaseValue": { "type": ["number", "null"] },
+        "pulseMs": { "type": ["integer", "null"], "minimum": 100, "maximum": 5000 },
+        "maxHoldMs": { "type": ["integer", "null"], "minimum": 500, "maximum": 30000 },
+        "resetMode": { "enum": ["alarms", "tag", null] },
+        "silenceMinutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 120 },
+        "recipeTemplateId": { "type": ["integer", "null"], "minimum": 1 },
+        "gaugeBands": { "type": ["array", "null"], "maxItems": 6, "items": { "$ref": "#/$defs/gaugeBand" } },
+        "setpoint": { "type": ["number", "null"] },
+        "tableColumns": { "type": ["array", "null"], "maxItems": 5, "items": { "type": "string" } },
+        "chartOptions": {
+          "type": ["object", "null"],
+          "properties": {
+            "legend": { "type": ["boolean", "null"] },
+            "grid": { "type": ["boolean", "null"] },
+            "dataLabels": { "type": ["boolean", "null"] },
+            "yUnit": { "type": ["string", "null"], "maxLength": 32 },
+            "targetLines": { "type": ["array", "null"], "maxItems": 4, "items": { "$ref": "#/$defs/targetLine" } }
+          }
+        }
+      }
+    },
+    "styleClass": {
+      "type": "object",
+      "properties": {
+        "color": { "type": ["string", "null"] },
+        "activeColor": { "type": ["string", "null"] },
+        "fontSize": { "type": ["number", "null"], "minimum": 8, "maximum": 96 },
+        "borderWidth": { "type": ["number", "null"], "minimum": 0, "maximum": 10 },
+        "radius": { "type": ["number", "null"], "minimum": 0, "maximum": 200 }
+      }
+    }
+  }
+}

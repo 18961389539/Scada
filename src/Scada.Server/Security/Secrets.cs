@@ -131,10 +131,22 @@ public sealed class WindowsCertificateSecretProvider : ISecretProvider
         {
             using var store = new X509Store(StoreName.My, _location);
             store.Open(OpenFlags.OpenExistingOnly | OpenFlags.ReadOnly);
-            var found = store.Certificates.Find(X509FindType.FindByThumbprint, normalized, validOnly: false);
-            if (found.Count == 0)
+            // X509FindType.FindByThumbprint 比较的是证书的 SHA-1 指纹，而配置按安全策略只接受
+            // 64 位 SHA-256。按证书原始 DER 的 SHA-256 逐张匹配，避免把 SHA-256 传给 SHA-1 查找器永远找不到。
+            X509Certificate2? match = null;
+            foreach (var candidate in store.Certificates)
+            {
+                if (match is null && string.Equals(
+                        Convert.ToHexString(SHA256.HashData(candidate.RawData)), normalized, StringComparison.Ordinal))
+                {
+                    match = candidate;
+                    continue;
+                }
+                candidate.Dispose();
+            }
+            if (match is null)
                 return new SecretResolution(name, null, SecretSource.External, locationLabel, "证书存储中未找到指定指纹的证书");
-            using var certificate = found[0];
+            using var certificate = match;
             return new SecretResolution(name, ExportMaterial(certificate), SecretSource.External, locationLabel);
         }
         catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)

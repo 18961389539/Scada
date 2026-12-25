@@ -33,6 +33,17 @@ public sealed class GatewayAgentOptions
     public int BackfillUploadIntervalMs { get; set; } = 250;
     public long BackfillBytesPerSecond { get; set; } = 1024L * 1024;
     public int BackfillThresholdMs { get; set; } = 15000;
+    // ── 远程升级/回退 ───────────────────────────────────────────────────────
+    /// <summary>显式允许中心下发远程升级/回退操作；默认关闭，启用时必须配置升级与回退外部执行器及验签校验。</summary>
+    public bool RemoteUpgradeEnabled { get; set; }
+    /// <summary>远程发布包暂存与安全解压目录；为空时取 DataRoot/releases。</summary>
+    public string RemoteReleaseRoot { get; set; } = "";
+    /// <summary>升级执行器绝对路径（通常为带权限的部署脚本/受控 helper），由操作员在目标机安装。</summary>
+    public string UpgradeCommandPath { get; set; } = "";
+    /// <summary>回退执行器绝对路径；升级执行失败时网关自动调用并上报 RolledBack。</summary>
+    public string RollbackCommandPath { get; set; } = "";
+    /// <summary>网关允许下载的单个远程发布包最大字节数，默认 512 MiB。</summary>
+    public long MaxRemoteReleaseBytes { get; set; } = 512L * 1024 * 1024;
     public int RetryDelayMs { get; set; } = 1000;
     public long MaxPendingBytes { get; set; } = 256L * 1024 * 1024;
     // 容量预警：队列占用比例达到阈值、磁盘扣掉预留后不足或剩余可离线时长低于阈值时上报 Warning/Full。
@@ -78,8 +89,23 @@ public sealed class GatewayAgentOptions
         if (string.IsNullOrWhiteSpace(DataRoot) || MaxPendingBytes < 1024 || HttpTimeoutMs is < 100 or > 60000 || HeartbeatIntervalMs is < 500 or > 10000
             || ConfigurationPollMs is < 500 or > 60000 || TelemetryUploadIntervalMs is < 10 or > 60000 || RetryDelayMs is < 100 or > 30000 || CommandTimeoutMs is < 100 or > 120000
             || BackfillUploadIntervalMs is < 10 or > 60000 || BackfillBytesPerSecond is < 0 or > (1L << 40) || BackfillThresholdMs is < 1000 or > 86_400_000
-            || double.IsNaN(CapacityWarnRatio) || CapacityWarnRatio is <= 0 or > 1 || DiskReserveBytes < 0 || OfflineWarnSeconds is < 1 or > 86_400)
+            || double.IsNaN(CapacityWarnRatio) || CapacityWarnRatio is <= 0 or > 1 || DiskReserveBytes < 0 || OfflineWarnSeconds is < 1 or > 86_400
+            || MaxRemoteReleaseBytes is < 1024 * 1024 or > 2L * 1024 * 1024 * 1024)
             throw new ArgumentException("网关目录、容量或时间参数无效");
         DataRoot = Path.GetFullPath(DataRoot, AppContext.BaseDirectory);
+        if (RemoteUpgradeEnabled)
+        {
+            if (string.IsNullOrWhiteSpace(UpgradeCommandPath) || !Path.IsPathFullyQualified(UpgradeCommandPath))
+                throw new ArgumentException("启用 RemoteUpgradeEnabled 必须配置绝对路径的 UpgradeCommandPath");
+            if (string.IsNullOrWhiteSpace(RollbackCommandPath) || !Path.IsPathFullyQualified(RollbackCommandPath))
+                throw new ArgumentException("启用 RemoteUpgradeEnabled 必须配置绝对路径的 RollbackCommandPath，以保证升级失败自动回退");
+        }
+        if (!string.IsNullOrWhiteSpace(UpgradeCommandPath) && !Path.IsPathFullyQualified(UpgradeCommandPath))
+            throw new ArgumentException("UpgradeCommandPath 须使用绝对路径");
+        if (!string.IsNullOrWhiteSpace(RollbackCommandPath) && !Path.IsPathFullyQualified(RollbackCommandPath))
+            throw new ArgumentException("RollbackCommandPath 须使用绝对路径");
+        if (!string.IsNullOrWhiteSpace(RemoteReleaseRoot) && !Path.IsPathFullyQualified(RemoteReleaseRoot))
+            throw new ArgumentException("RemoteReleaseRoot 须使用绝对路径");
+        RemoteReleaseRoot = string.IsNullOrWhiteSpace(RemoteReleaseRoot) ? Path.Combine(DataRoot, "releases") : Path.GetFullPath(RemoteReleaseRoot);
     }
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Scada.Server.Middleware;
 using Serilog.Core;
 using Serilog.Events;
 
@@ -23,7 +24,8 @@ public sealed class ActivityLogEnricher : ILogEventEnricher
         // Serilog 的 outputTemplate 遇到不存在的属性会渲染出 "{TraceId}" 字面量，
         // 与其让日志里出现模板残片，不如统一成 "-"，列宽也稳定。
         var activity = Activity.Current;
-        var traceId = activity is { TraceId: var trace } && trace != default ? trace.ToHexString() : "-";
+        var traceId = RequestTrace.TraceId
+            ?? (activity is { TraceId: var trace } && trace != default ? trace.ToHexString() : "-");
         var spanId = activity is { SpanId: var span } && span != default ? span.ToHexString() : "-";
         logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("TraceId", traceId));
         logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("SpanId", spanId));

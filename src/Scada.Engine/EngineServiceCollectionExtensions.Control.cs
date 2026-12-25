@@ -1,8 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using Scada.Core.Interfaces;
 using Scada.Engine.Control;
 using Scada.Core.Acquisition;
 using Scada.Engine.Acquisition;
 using Scada.Engine.Traceability;
+using Scada.Data;
 
 namespace Scada.Engine;
 
@@ -16,6 +19,17 @@ public static partial class EngineServiceCollectionExtensions
         services.AddSingleton<ControlAuditOutbox>();
         services.AddSingleton<ControlAuditService>();
         services.AddSingleton<ControlAuditRecoveryService>();
+        services.AddSingleton<ControlCommandStore>();
+        services.AddSingleton(sp => new ControlExecutionGuard(
+            sp.GetRequiredService<IConfigSnapshot>(),
+            sp.GetRequiredService<IRealtimeCache>(),
+            sp.GetRequiredService<IDbContextFactory<ConfigDbContext>>(),
+            sp.GetRequiredService<IDbContextFactory<RuntimeDbContext>>(),
+            sp.GetRequiredService<ControlConditionValidator>(),
+            sp.GetService<INodeRole>(),
+            // 延迟解析采集器，避免 ControlCommandService→协调器→LocalCommandLedger→守卫 的构造环。
+            () => sp.GetService<ICollectorControl>()?.GetStatuses() ?? [],
+            sp.GetService<TimeProvider>()));
         services.AddSingleton<ControlCommandService>();
         services.AddSingleton<MomentaryControlService>();
         services.AddSingleton<RecipeService>();

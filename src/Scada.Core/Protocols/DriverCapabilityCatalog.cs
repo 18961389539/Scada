@@ -125,4 +125,8 @@ public static class DriverCapabilityCatalog
 
     public static DriverCapabilities For(ProtocolType protocol) =>
         Declared.TryGetValue(protocol, out var capabilities) ? capabilities : DriverCapabilities.Default;
+
+    /// <summary>校验一份驱动能力声明是否满足 SDK 约束；插件加载前与统一一致性测试共用。</summary>
+    public static IReadOnlyList<DriverSdkViolation> Validate(DriverCapabilities capabilities) =>
+        DriverSdkValidation.ValidateCapabilities(capabilities);
 }

@@ -85,7 +85,7 @@ public class CalculatedValueBroadcastTests
         await service.StopAsync(default);
     }
 
-    private static async Task<IReadOnlyList<TagValue>> ReadValuesAsync(Client client, Func<IReadOnlyList<TagValue>, bool> predicate)
+    private static async Task<IReadOnlyList<RealtimeValueEvent>> ReadValuesAsync(Client client, Func<IReadOnlyList<RealtimeValueEvent>, bool> predicate)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (await client.All.Reader.WaitToReadAsync(timeout.Token))
@@ -105,13 +105,13 @@ public class CalculatedValueBroadcastTests
     }
     private sealed class Client : IClientProxy
     {
-        public TaskCompletionSource<IReadOnlyList<TagValue>> Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Channel<IReadOnlyList<TagValue>> All { get; } = Channel.CreateUnbounded<IReadOnlyList<TagValue>>();
+        public TaskCompletionSource<IReadOnlyList<RealtimeValueEvent>> Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Channel<IReadOnlyList<RealtimeValueEvent>> All { get; } = Channel.CreateUnbounded<IReadOnlyList<RealtimeValueEvent>>();
         public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
         {
             if (method == "values")
             {
-                var values = (IReadOnlyList<TagValue>)args[0]!;
+                var values = (IReadOnlyList<RealtimeValueEvent>)args[0]!;
                 Received.TrySetResult(values);
                 All.Writer.TryWrite(values);
             }

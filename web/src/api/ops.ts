@@ -169,6 +169,35 @@ export interface HistoryArchiveRestoreResult {
   archiveId: string; ok: boolean; targetDirectory: string; restoredFile: string; restoredFiles: string[]
   restoredSamples: number; restoredBytes: number; sha256: string; problems: string[]
 }
+export interface HistoryBackendCapabilities {
+  providerId: string; supportsRaw: boolean; supportsFiveMinuteAggregates: boolean; supportsHourAggregates: boolean
+  supportsRetentionPreview: boolean; supportsArchive: boolean; supportsBackupPacking: boolean; supportsReplication: boolean
+  supportsIdempotentBatchWrite: boolean; supportsCompression: boolean; supportsPartitioning: boolean; supportsConcurrentQueries: boolean
+  experimental: boolean
+}
+export interface HistoryBackendCapabilityView { key: string; name: string; supported: boolean; experimental: boolean; detail: string }
+export interface PostgresReplicationStatusView {
+  isInRecovery: boolean; role: string; connectedStandbys: number; syncState: string | null
+  replicationLagBytes: number | null; plan: string; notes: string[]
+}
+export interface PostgresBackupFileView { fileName: string; bytes: number; sha256: string; createdAt: string; totalRows: number; verified: boolean; problem: string | null }
+export interface PostgresBackupStatusView {
+  lastSuccessfulBackupAt: string | null; lastBackupFileName: string | null; lastBackupSha256: string | null
+  lastBackupBytes: number | null; lastBackupTotalRows: number | null; lastBackupVerifiedAt: string | null; lastBackupVerifyOk: boolean | null
+  lastRestoreDrillAt: string | null; lastRestoreDrillOk: boolean | null; lastRestoreDrillDatabase: string | null
+  lastRestoreDrillDurationMs: number | null; lastRestoreDrillError: string | null; lastBackupAgeHours: number | null
+  backupOverdue: boolean; backupExpired: boolean; backupFileCount: number; totalBackupBytes: number
+  backups: PostgresBackupFileView[]; warnings: string[]
+}
+export interface HistoryBackendStatusView {
+  generatedAt: string; providerId: string; displayName: string; experimental: boolean; supportLevel: string; notice: string
+  capabilities: HistoryBackendCapabilities; capabilityItems: HistoryBackendCapabilityView[]; storageLayout: string
+  partitionStrategy: string | null; partitionCount: number; partitions: string[]; archiveRoot: string; archiveCount: number
+  archiveBytes: number; archiveOriginalBytes: number; archiveCompressionRatio: number | null; lastArchiveAt: string | null
+  backup: PostgresBackupStatusView | null; replication: PostgresReplicationStatusView; warnings: string[]
+}
+export interface PostgresBackupResult { backupId: string; fileName: string; sha256: string; bytes: number; createdAt: string; totalRows: number }
+export interface PostgresRestoreDrillResult { backupFileName: string; ok: boolean; temporaryDatabase: string; durationMs: number; problems: string[] }
 export interface HistoryTierUsage { tier: string; name: string; bytes: number; files: number; location: string; retention: string; description: string }
 export interface HistoryRetentionRule { id: string; tier: string; name: string; settingName: string; configuredValue: number; unit: string; enabled: boolean; cutoff: string | null; description: string }
 export interface HistoryRetentionPolicySnapshot {
@@ -222,6 +251,10 @@ export const opsApi = {
   verifyArchive: async (archiveId: string) => (await http.post<HistoryArchiveVerification>(`/maintenance/history/archives/${encodeURIComponent(archiveId)}/verify`, null, { timeout: 600000 })).data,
   restoreArchive: async (archiveId: string, payload: { targetDirectory?: string | null; overwrite?: boolean } = {}) => (await http.post<HistoryArchiveRestoreResult>(`/maintenance/history/archives/${encodeURIComponent(archiveId)}/restore`, payload, { timeout: 600000 })).data,
   pruneArchives: async () => (await http.post<{ removed: number; freedBytes: number; removedArchives: string[] }>('/maintenance/history/archives/prune', null)).data,
+  historyBackendStatus: async () => (await http.get<HistoryBackendStatusView>('/maintenance/history/backend')).data,
+  createPgHistoryBackup: async () => (await http.post<PostgresBackupResult>('/maintenance/history/backups', null, { timeout: 600000 })).data,
+  verifyPgHistoryBackup: async (fileName: string) => (await http.post<{ ok: boolean; problems: string[] }>(`/maintenance/history/backups/${encodeURIComponent(fileName)}/verify`, null, { timeout: 600000 })).data,
+  drillPgHistoryBackup: async (fileName: string) => (await http.post<PostgresRestoreDrillResult>(`/maintenance/history/backups/${encodeURIComponent(fileName)}/restore-drill`, null, { timeout: 600000 })).data,
   integrityCheck: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/integrity-check', null, { timeout: 600000 })).data,
   runMaintenance: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/center/run', null, { timeout: 600000 })).data,
   maintenanceExceptions: async (limit = 50) => (await http.get<MaintenanceExceptionRecord[]>(`/maintenance/exceptions?limit=${limit}`)).data,

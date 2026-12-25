@@ -340,7 +340,8 @@ public sealed class HistoryOutageResilienceTests
             await WaitUntilAsync(() => writer.Diagnostics().Stored >= 1 || writer.Diagnostics().DrainBudgetStops >= 1);
             await WaitUntilAsync(() => writer.Diagnostics().DrainBudgetStops >= 1, timeoutMs: 5_000);
             Assert.True(writer.Diagnostics().DrainBudgetStops >= 1);
-            await WaitUntilAsync(() => writer.Diagnostics().Stored == 10, timeoutMs: 10_000);
+            // Stored 在批次写库回调内先递增，分段删除/暂存计数清零稍后完成；等待两者都收口后再断言，避免调度抖动。
+            await WaitUntilAsync(() => writer.Diagnostics().Stored == 10 && spool.PendingBytes == 0, timeoutMs: 10_000);
             Assert.Equal(Enumerable.Range(1, 10), store.Written.Where(x => x.TagId == 1).Select(x => (int)x.Value).Take(10));
             Assert.Equal(0, spool.PendingBytes);
         }

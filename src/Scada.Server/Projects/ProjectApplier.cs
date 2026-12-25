@@ -119,7 +119,11 @@ public sealed class ProjectApplier : ProjectSection
             var finalTags = await Db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
             foreach (var screen in await Db.ProcessScreens.AsNoTracking().Where(x => x.PublishedJson != null).ToListAsync(ct))
             {
-                var document = JsonSerializer.Deserialize<ScreenDocument>(screen.PublishedJson!, ScreenJson)!;
+                if (!ScreenDocumentCodec.TryParse(screen.PublishedJson!, false, out var document, out _, out var parseError))
+                {
+                    Errors.Add($"画面 {screen.PublishedName ?? screen.Name} 发布内容无效：{parseError}");
+                    continue;
+                }
                 foreach (var issue in ScreenValidator.Validate(document, finalTags, finalPublishedScreens, publishedDocument: true, expandedDocument: true))
                     Errors.Add($"画面 {screen.PublishedName ?? screen.Name} 发布，节点 {issue.NodeId}：{issue.Message}");
             }

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
-using Microsoft.AspNetCore.Mvc;
+using Scada.Core.Models;
 using Scada.Engine.History;
+using Scada.Server.Endpoints;
 
 namespace Scada.Server.Middleware;
 
@@ -15,16 +16,22 @@ public sealed class HistoryQueryExceptionHandler(ILogger<HistoryQueryExceptionHa
             "history_query_timeout" => StatusCodes.Status504GatewayTimeout,
             _ => StatusCodes.Status422UnprocessableEntity
         };
-        logger.LogWarning("History query rejected: {Code}", query.Code);
-        httpContext.Response.StatusCode = status;
+        var traceId = RequestTrace.TraceId ?? RequestTrace.Resolve(httpContext);
+        logger.LogWarning("History query rejected: {Code} {Method} {Path}, traceId={TraceId}",
+            query.Code, httpContext.Request.Method, httpContext.Request.Path, traceId);
         if (status == StatusCodes.Status503ServiceUnavailable) httpContext.Response.Headers.RetryAfter = "5";
-        await httpContext.Response.WriteAsJsonAsync(new ProblemDetails
-        {
-            Status = status,
-            Title = query.Message,
-            Instance = httpContext.Request.Path,
-            Extensions = { ["code"] = query.Code, ["message"] = query.Message }
-        }, options: (System.Text.Json.JsonSerializerOptions?)null, contentType: "application/problem+json", cancellationToken: cancellationToken);
+        var category = status is StatusCodes.Status503ServiceUnavailable or StatusCodes.Status504GatewayTimeout
+            ? ScadaErrorCategory.Communication
+            : ScadaErrorCategory.Business;
+        var result = ApiProblem.Create(
+            status,
+            query.Code,
+            query.Message,
+            category,
+            traceId: traceId,
+            details: new Dictionary<string, object?> { ["scope"] = "history_query" },
+            retryable: category == ScadaErrorCategory.Communication);
+        await result.ExecuteAsync(httpContext);
         return true;
     }
 }

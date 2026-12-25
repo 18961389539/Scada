@@ -4,4 +4,9 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\build-info.json" LogicalName="Scada.Core.build-info.json" WithCulture="false" />
+    <EmbeddedResource Include="Schemas\screen-document.schema.json" LogicalName="Scada.Core.screen-document.schema.json" WithCulture="false" />
+  </ItemGroup>
+
 </Project>

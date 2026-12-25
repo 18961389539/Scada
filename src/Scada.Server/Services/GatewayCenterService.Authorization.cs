@@ -30,7 +30,7 @@ public sealed partial class GatewayCenterService
         gateway.SessionId = null; gateway.InstanceId = null; gateway.ActiveStreamId = null; gateway.LeaseUntilTs = 0; gateway.AppliedRevision = null;
         AuditChange(db, 0, "gateway", $"完成网关密钥轮换（第二阶段）：#{gateway.Id} {gateway.Name} 新密钥首次通过认证，旧密钥作废");
         await db.SaveChangesAsync(ct);
-        Remember(gateway); ForgetHostHealth(gateway.Id);
+        Remember(gateway); ForgetSessionState(gateway.Id);
         return gateway;
     }
     private async Task<AcquisitionGateway> SessionAsync(ConfigDbContext db, GatewayCaller caller, Guid sessionId, CancellationToken ct)

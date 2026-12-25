@@ -1,0 +1,82 @@
+.traceability-page { min-width: 0; }
+.trace-heading, .trace-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.trace-heading h2 { margin: 0; font-size: 20px; }
+.trace-field-heading h3 { font-size: 15px; }
+.trace-filters { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.trace-filters > .el-input { width: 260px; }
+.trace-filters > .el-select { width: 200px; }
+.trace-filters .el-date-editor { max-width: 100%; width: 360px; flex-grow: 0; }
+.trace-result-context { margin: 0 0 12px; color: var(--scada-text-secondary); overflow-wrap: anywhere; }
+.trace-error-context { margin: 4px 0 0; }
+.trace-actions { display: flex; gap: 8px; margin-bottom: 10px; }
+.trace-page-hint { margin: 0 0 10px; }
+.trace-status-card { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 14px; display: grid; gap: 12px; }
+.trace-status-card.is-ready { border-color: var(--el-color-primary); }
+.trace-status-card.is-warning { border-color: var(--el-color-warning); }
+.trace-status-card.is-danger { border-color: var(--el-color-danger); }
+.trace-status-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.trace-status-title { font-size: 16px; font-weight: 600; }
+.trace-status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.trace-status-grid > div { display: flex; flex-direction: column; gap: 2px; }
+.trace-manual-row { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr) minmax(0, 0.6fr) 40px; }
+.trace-history-loading { min-height: 160px; }
+.trace-history-batch { margin-bottom: 16px; }
+.trace-history-timeline { padding-top: 8px; }
+.trace-history-event { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trace-history-older { margin-top: 12px; }
+.trace-diagnosis-facts { margin: 6px 0 0; padding-left: 0; list-style: none; display: grid; gap: 6px; }
+.trace-diagnosis-facts li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trace-occurrence { margin-left: 6px; }
+.trace-sn-link { padding: 0; }
+.trace-scan { display: grid; gap: 16px; max-width: 640px; padding: 8px 0; }
+.trace-scan-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.trace-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.trace-form-grid > * { min-width: 0; }
+.trace-form-grid .el-input-number { width: 100%; }
+.trace-source-options { display: flex; flex-wrap: wrap; row-gap: 8px; }
+.trace-field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 8px; margin: 10px 0; }
+.trace-values { width: calc(100% - 48px); margin: 8px 24px; }
+.trace-overview { display: grid; gap: 18px; }
+.trace-overview-hero { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 14px; display: grid; gap: 12px; }
+.trace-overview-hero-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.trace-overview-hero-head h3 { margin: 2px 0 0; font-size: 18px; overflow-wrap: anywhere; }
+.trace-overview-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.trace-overview-section { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.trace-overview-section h4 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+.trace-station-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.trace-station-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; }
+.trace-lifecycle-stations, .trace-vision-list { display: grid; gap: 12px; }
+.trace-lifecycle-station { border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
+.trace-lifecycle-station-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.trace-lifecycle-station-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trace-lifecycle-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.trace-lifecycle-params { min-width: 0; }
+.trace-curve-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.trace-curve-card { border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 10px; display: grid; gap: 6px; min-width: 0; }
+.trace-curve-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trace-curve-head strong { overflow-wrap: anywhere; }
+.trace-curve-svg { width: 100%; height: 60px; color: var(--el-color-primary); display: block; }
+.trace-curve-single { padding: 20px 0; text-align: center; }
+.trace-curve-stats { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--scada-text-secondary); align-items: center; }
+.trace-operator-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.trace-operator-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; }
+.trace-overview-extra { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 0 12px; }
+.trace-lot-info { margin-bottom: 12px; }
+.trace-history-actions { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.traceability-page .el-select,
+.el-dialog .trace-form-grid .el-select,
+.el-dialog .trace-field-row .el-select,
+.trace-scan .el-select { width: 100%; }
+.traceability-page .el-pagination { margin-top: 16px; max-width: 100%; overflow-x: auto; }
+.traceability-page .el-alert { margin-bottom: 12px; }
+.trace-version-snapshot { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .trace-filters > .el-input, .trace-filters > .el-select, .trace-filters .el-date-editor { width: 100%; }
+  .trace-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .trace-status-grid { grid-template-columns: minmax(0, 1fr); }
+  .trace-field-row, .trace-manual-row { grid-template-columns: minmax(0, 1fr) 40px; }
+  .trace-field-row > .el-input { grid-column: 1 / -1; }
+  .trace-scan .el-descriptions__content { overflow-wrap: anywhere; }
+  .trace-overview-hero .el-descriptions__body, .trace-lot-info .el-descriptions__body { overflow-x: auto; }
+  .trace-manual-row > .el-input:first-child { grid-column: 1 / -1; }
+}

@@ -19,7 +19,7 @@ const required = (option('require') ?? defaultRequired).split(',').map(value => 
 const hash = data => createHash('sha256').update(data).digest('hex')
 const files = {}
 // 元数据文件在签名/校验和生成之前不可能自哈希；它们由后续签名步骤生成并单独校验。
-const METADATA = new Set(['release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt'])
+const METADATA = new Set(['release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt', 'checksums.txt'])
 function walk(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const path = join(directory, entry.name)
@@ -46,6 +46,8 @@ if (requireDependencies && (!files['dependencies.json'] || !files['sbom.cdx.json
 let dependencies = undefined
 let dependenciesFile = undefined
 let sbom = undefined
+let sbomSpdx = undefined
+let buildInfo = undefined
 if (files['dependencies.json']) {
   const document = JSON.parse(readFileSync(join(root, 'dependencies.json'), 'utf8'))
   dependencies = (document.components ?? []).map(component => ({
@@ -55,6 +57,21 @@ if (files['dependencies.json']) {
 }
 if (files['sbom.cdx.json']) {
   sbom = { file: 'sbom.cdx.json', sha256: files['sbom.cdx.json'] }
+}
+if (files['sbom.spdx.json']) {
+  sbomSpdx = { file: 'sbom.spdx.json', sha256: files['sbom.spdx.json'] }
+}
+if (files['build-info.json']) {
+  const document = JSON.parse(readFileSync(join(root, 'build-info.json'), 'utf8'))
+  buildInfo = {
+    file: 'build-info.json',
+    sha256: files['build-info.json'],
+    product: document.product,
+    version: document.version,
+    commit: document.commit,
+    buildTime: document.buildTime,
+    schema: document.schema
+  }
 }
 const runtime = option('runtime')
 const manifest = {
@@ -73,5 +90,7 @@ if (runtime) manifest.runtime = runtime
 if (dependenciesFile) manifest.dependenciesFile = dependenciesFile
 if (dependencies) manifest.dependencies = dependencies
 if (sbom) manifest.sbom = sbom
+if (sbomSpdx) manifest.sbomSpdx = sbomSpdx
+if (buildInfo) manifest.buildInfo = buildInfo
 writeFileSync(join(root, 'release-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
 console.log(`Manifest: ${Object.keys(files).length} files, product ${product}, version ${manifest.version}, commit ${revision.slice(0, 12)}, dirty=${dirty}`)

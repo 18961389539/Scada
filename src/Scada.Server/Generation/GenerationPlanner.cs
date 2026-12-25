@@ -1634,17 +1634,9 @@ internal sealed class GenerationPlanner
 
     private static string ScreenSummary(string json)
     {
-        try
-        {
-            var document = JsonSerializer.Deserialize<ScreenDocument>(json, ProjectFormat.Json);
-            if (document is null) return "无法解析";
-            var types = document.Nodes.GroupBy(x => x.Type).OrderByDescending(x => x.Count()).Take(4).Select(x => $"{x.Key}×{x.Count()}");
-            return $"{document.Nodes.Count} 个图元（{string.Join("、", types)}）";
-        }
-        catch (JsonException)
-        {
-            return "无法解析";
-        }
+        if (!ScreenDocumentCodec.TryParse(json, false, out var document, out _, out _)) return "无法解析";
+        var types = document.Nodes.GroupBy(x => x.Type).OrderByDescending(x => x.Count()).Take(4).Select(x => $"{x.Key}×{x.Count()}");
+        return $"{document.Nodes.Count} 个图元（{string.Join("、", types)}）";
     }
 
     private Device NewDefaultDevice(string name)

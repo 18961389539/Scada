@@ -13,6 +13,7 @@ using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data.Auditing;
 using Scada.Server.Auth;
+using Scada.Server.Endpoints;
 using Scada.Server.External;
 
 namespace Scada.Server.Mcp;
@@ -73,6 +74,7 @@ public static class McpEndpoints
                     "items from that key's scopes (X-Api-Key or Bearer scada_...); a caller without a key receives the Mcp:Allow*Writes switches. " +
                     "Every change tool is two-step: the first call applies nothing and returns impact, diff and a confirmToken bound to the caller, " +
                     "tool, arguments, target object version and expiry; repeat the same call with confirmToken to apply. " +
+                    "When the API key has areaIds, every read, analysis, resource and write is restricted to those areas. " +
                     "Write tools (when authorized) run as mcp:lan with full control-pipeline checks and audit; success=false means the action did not succeed. " +
                     "Create/start tools accept an optional requestId GUID for retry-safe idempotency.";
             })
@@ -167,6 +169,7 @@ public static class McpEndpoints
             CallToolResult result;
             if (required != McpAuthorizationItem.None)
             {
+                await McpAccess.AssertWriteAllowedAsync(services!, name!, originalArgs, caller, ct);
                 var token = McpToolArgs.String(originalArgs, "confirmToken") ?? McpToolArgs.String(originalArgs, "previewId");
                 var args = (JsonObject)originalArgs.DeepClone();
                 args.Remove("confirmToken");
@@ -178,7 +181,11 @@ public static class McpEndpoints
                     audit.BusinessId = preview.PreviewId;
                     audit.PreviewId = preview.PreviewId;
                     outcome = "成功：预览";
-                    return McpChangeResults.Preview(preview);
+                    var previewResult = McpChangeResults.Preview(preview);
+                    if (System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(previewResult, Json).Length > MaxResultBytes)
+                        throw new McpToolException(McpErrorCodes.ResultTooLarge,
+                            "Result exceeds 1 MiB. Reduce page size, object count or the time range.");
+                    return previewResult;
                 }
                 audit.PreviewId = token;
                 audit.BusinessId = audit.RequestId;
@@ -393,23 +400,38 @@ public static class McpEndpoints
             http.Response.Headers[McpSiteScope.TraceHeaderName] = (string)http.Items[InvocationAudit.TraceItemKey]!;
             if (!McpSiteScope.IsHeaderAllowed(http.Request.Headers, siteId))
             {
-                http.Response.StatusCode = StatusCodes.Status403Forbidden;
-                await http.Response.WriteAsJsonAsync(new { message = "Cross-site MCP access is denied." }, http.RequestAborted);
+                await ApiProblem.Create(
+                    StatusCodes.Status403Forbidden,
+                    ApiErrorCodes.Forbidden,
+                    "Cross-site MCP access is denied.",
+                    Scada.Core.Models.ScadaErrorCategory.Business,
+                    details: new Dictionary<string, object?> { ["reason"] = "cross_site_header" },
+                    retryable: false).ExecuteAsync(http);
                 return;
             }
             // 端点没有登录态，来源网段就是唯一的边界。默认只允许回环，
             // 需要局域网客户端接入时必须显式配置 Mcp:AllowedCidrs。
             if (!McpSourceGuard.IsAllowed(http.Connection.RemoteIpAddress, options.AllowedCidrs))
             {
-                http.Response.StatusCode = StatusCodes.Status403Forbidden;
-                await http.Response.WriteAsJsonAsync(new { message = "MCP endpoint is not available from this address." }, http.RequestAborted);
+                await ApiProblem.Create(
+                    StatusCodes.Status403Forbidden,
+                    ApiErrorCodes.Forbidden,
+                    "MCP endpoint is not available from this address.",
+                    Scada.Core.Models.ScadaErrorCategory.Business,
+                    details: new Dictionary<string, object?> { ["reason"] = "source_address" },
+                    retryable: false).ExecuteAsync(http);
                 return;
             }
             // This endpoint is for native MCP clients, not cross-origin browser scripts.
             if (http.Request.Headers.ContainsKey("Origin"))
             {
-                http.Response.StatusCode = StatusCodes.Status403Forbidden;
-                await http.Response.WriteAsJsonAsync(new { message = "Browser origins are not supported by this MCP endpoint." });
+                await ApiProblem.Create(
+                    StatusCodes.Status403Forbidden,
+                    ApiErrorCodes.Forbidden,
+                    "Browser origins are not supported by this MCP endpoint.",
+                    Scada.Core.Models.ScadaErrorCategory.Business,
+                    details: new Dictionary<string, object?> { ["reason"] = "browser_origin" },
+                    retryable: false).ExecuteAsync(http);
                 return;
             }
             // 外部调用方身份：带外部 API 密钥时按密钥的 MCP 授权项判定，并且绕过 30 秒缓存实时读库，
@@ -428,8 +450,13 @@ public static class McpEndpoints
                     // 停用/吊销的密钥：同时作废该调用方名下所有旧预览，重新启用后旧令牌也不能再确认。
                     if (key is not null)
                         http.RequestServices.GetService<McpChangeService>()?.InvalidateCaller($"key:{key.Id}:{key.Name}");
-                    http.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    await http.Response.WriteAsJsonAsync(new { message = "Unknown, disabled or revoked MCP caller API key." }, http.RequestAborted);
+                    await ApiProblem.Create(
+                        StatusCodes.Status403Forbidden,
+                        ApiErrorCodes.Forbidden,
+                        "Unknown, disabled or revoked MCP caller API key.",
+                        Scada.Core.Models.ScadaErrorCategory.Business,
+                        details: new Dictionary<string, object?> { ["reason"] = "invalid_api_key" },
+                        retryable: false).ExecuteAsync(http);
                     return;
                 }
             }
@@ -477,8 +504,13 @@ public static class McpEndpoints
 
     private static Task RejectLargeBodyAsync(HttpContext http)
     {
-        http.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-        return http.Response.WriteAsJsonAsync(new { message = "MCP request body exceeds 64 KiB." }, http.RequestAborted);
+        return ApiProblem.Create(
+            StatusCodes.Status413PayloadTooLarge,
+            ApiErrorCodes.PayloadTooLarge,
+            "MCP request body exceeds 64 KiB.",
+            Scada.Core.Models.ScadaErrorCategory.Business,
+            details: new Dictionary<string, object?> { ["maxBodyBytes"] = MaxBodyBytes },
+            retryable: false).ExecuteAsync(http);
     }
 
     private static readonly HashSet<string> RequestIdToolNames = new(StringComparer.Ordinal)

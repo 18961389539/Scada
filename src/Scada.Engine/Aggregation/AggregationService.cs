@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -8,6 +9,9 @@ using Scada.Data;
 
 namespace Scada.Engine.Aggregation;
 
+public sealed record AggregationDiagnostics(bool Enabled, bool Active, long LastRunTs, long LastSuccessTs,
+    int LastProcessedWindows, double LastDurationMs, int PendingWindowsObserved, long OldestPendingLagMs, long Failures);
+
 public sealed class AggregationService : BackgroundService
 {
     private const int BatchSize = 128;
@@ -17,6 +21,13 @@ public sealed class AggregationService : BackgroundService
     private readonly ILogger<AggregationService> _logger;
     private readonly INodeRole _role;
     private readonly SemaphoreSlim _runLock = new(1, 1);
+    private long _lastRunTs, _lastSuccessTs, _lastProcessed, _pendingObserved, _oldestPendingTs, _failures;
+    private long _lastDurationBits;
+
+    public AggregationDiagnostics Diagnostics() => new(_settings.AggregationEnabled, _role.IsActive,
+        Interlocked.Read(ref _lastRunTs), Interlocked.Read(ref _lastSuccessTs), (int)Interlocked.Read(ref _lastProcessed),
+        BitConverter.Int64BitsToDouble(Interlocked.Read(ref _lastDurationBits)), (int)Interlocked.Read(ref _pendingObserved),
+        Interlocked.Read(ref _oldestPendingTs), Interlocked.Read(ref _failures));
 
     public AggregationService(
         IHistoryStore store,
@@ -63,11 +74,15 @@ public sealed class AggregationService : BackgroundService
     public async Task<int> RunOnceAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         await _runLock.WaitAsync(cancellationToken);
+        var started = Stopwatch.GetTimestamp();
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var processed = 0;
+        long oldestPending = 0;
+        var pendingObserved = 0;
         try
         {
             if (!_settings.AggregationEnabled || !_role.IsActive) return 0;
             var generation = _role.Generation;
-            var processed = 0;
             foreach (var raw in new[] { true, false })
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -84,6 +99,12 @@ public sealed class AggregationService : BackgroundService
                     _logger.LogError(ex, "读取聚合待办失败，将在下一轮重试");
                     continue;
                 }
+                pendingObserved += pending.Count;
+                if (pending.Count > 0)
+                {
+                    var oldest = pending.Min(x => x.Ts);
+                    oldestPending = oldestPending == 0 ? oldest : Math.Min(oldestPending, oldest);
+                }
                 foreach (var window in pending)
                 {
                     try
@@ -98,13 +119,29 @@ public sealed class AggregationService : BackgroundService
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        Interlocked.Increment(ref _failures);
                         _logger.LogError(ex, "聚合历史窗口 {Shard} @ {Ts} 失败，未完成窗口保留待重试", window.Shard, window.Ts);
                     }
                 }
             }
             return processed;
         }
-        finally { _runLock.Release(); }
+        finally
+        {
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            Interlocked.Exchange(ref _lastRunTs, nowMs);
+            if (processed > 0 || pendingObserved == 0) Interlocked.Exchange(ref _lastSuccessTs, nowMs);
+            Interlocked.Exchange(ref _lastProcessed, processed);
+            Interlocked.Exchange(ref _pendingObserved, pendingObserved);
+            Interlocked.Exchange(ref _oldestPendingTs, oldestPending == 0 ? 0 : Math.Max(0, nowMs - oldestPending));
+            while (true)
+            {
+                var current = Interlocked.Read(ref _lastDurationBits);
+                var next = BitConverter.DoubleToInt64Bits(elapsed);
+                if (Interlocked.CompareExchange(ref _lastDurationBits, next, current) == current) break;
+            }
+            _runLock.Release();
+        }
     }
 
     /// <summary>

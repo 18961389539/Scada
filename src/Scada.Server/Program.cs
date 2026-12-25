@@ -4,6 +4,7 @@ using Serilog;
 using Serilog.Events;
 using Scada.Core.Options;
 using Scada.Data;
+using Scada.Server.Configuration;
 using Scada.Server.Security;
 using Scada.Server.Services;
 using Scada.Server.Startup;
@@ -126,7 +127,17 @@ builder.Host.UseSerilog((context, _, configuration) =>
 
 builder.AddScadaServer();
 builder.AddScadaResilience(scadaOptions);
-var security = builder.AddScadaSecurity(scadaOptions, externalRest, securityOptions, secretResolver, siteSettingsPath);
+ScadaSecuritySetup security;
+try
+{
+    security = builder.AddScadaSecurity(scadaOptions, externalRest, securityOptions, secretResolver, siteSettingsPath);
+}
+catch (SecurityConfigurationException ex)
+{
+    WriteConfigurationFailure(scadaOptions.LogRoot, builder.Environment.EnvironmentName, ex.Message);
+    Environment.ExitCode = 2;
+    throw;
+}
 
 var app = builder.Build();
 app.Services.GetRequiredService<Scada.Server.Services.WorkerHealthRegistry>()
@@ -137,8 +148,9 @@ app.Services.GetRequiredService<Scada.Server.Services.WorkerHealthRegistry>()
 ScadaStartupLog.NonDefaultSettings(app.Logger, scadaOptions);
 Scada.Engine.Maintenance.BackupSecurity.WarnIfUnencrypted(builder.Environment.IsDevelopment(), scadaOptions, app.Logger);
 var securityReport = app.Services.GetRequiredService<Scada.Server.Security.SecurityConfigurationReport>();
-app.Logger.LogInformation("安全配置诊断：{Status}，{Errors} 项错误，{Warnings} 项告警；密钥来源 {Secrets}",
-    securityReport.Ready ? "通过" : "未通过", securityReport.ErrorCount, securityReport.WarningCount,
+app.Logger.LogInformation("配置等级 {Level}（环境 {Environment}）；安全配置诊断：{Status}，{Errors} 项错误，{Warnings} 项告警；密钥来源 {Secrets}",
+    securityReport.ConfigurationLevel, securityReport.Environment, securityReport.Ready ? "通过" : "未通过",
+    securityReport.ErrorCount, securityReport.WarningCount,
     string.Join(", ", securityReport.Secrets.Where(x => x.Configured).Select(x => $"{x.Name}={x.Source}")));
 foreach (var warning in securityReport.Checks.Where(x => x.Severity == Scada.Server.Security.SecuritySeverity.Warning))
     app.Logger.LogWarning("安全告警 [{Code}] {Message} {Remediation}", warning.Code, warning.Message, warning.Remediation);
@@ -154,7 +166,8 @@ app.UseScadaApi(scadaOptions, externalRest, security.TemporaryKey);
 
 // 明文 HTTP 会把 8 小时有效期的 JWT 与写指令暴露在链路上。只提醒不强制：
 // 现场常见做法是让反向代理终结 TLS，此时 Kestrel 侧看不到任何 https 端点。
-if (!builder.Environment.IsDevelopment() && !HasHttpsEndpoint(app.Configuration))
+if (!builder.Environment.IsDevelopment() && !HasHttpsEndpoint(app.Configuration)
+    && !(scadaOptions.ReverseProxy.Enabled && securityOptions.ReverseProxyTerminatesTls))
 {
     app.Logger.LogWarning(
         "未检测到 HTTPS 监听端点：登录令牌与控制指令将以明文传输。生产环境请在反向代理后终结 TLS，" +
@@ -226,9 +239,31 @@ catch (Exception ex)
     // 弹窗文案不经过 HTTP 响应，单独组装，避免被本地化覆盖率测试误认为接口提示。
     var startupText = $"{ex.Message}\n\n日志目录：{Path.Combine(dataRoot, "logs")}\n\n" +
         "常见原因：端口 5080 被占用、站点配置无效、数据目录无写权限。\n" +
-        "修改端口可在启动时加 --urls http://127.0.0.1:5081，或调整 data\\appsettings.Site.json。局域网访问要显式写成 http://0.0.0.0:5080。";
+        "修改端口可在启动时加 --urls http://127.0.0.1:5081，或调整 data\\appsettings.Site.json。\n" +
+        "生产环境请按 appsettings.Production.example.json 配置 HTTPS、JWT 密钥与网关 mTLS。";
     StartupErrorDialog.Show(startupText);
     Environment.ExitCode = 1;
+}
+
+static void WriteConfigurationFailure(string? configuredLogRoot, string environmentName, string detail)
+{
+    var level = ConfigurationLevelResolver.Resolve(environmentName);
+    var message = $"配置等级：{level}（{environmentName}）{Environment.NewLine}{detail}";
+    try
+    {
+        var logRoot = string.IsNullOrWhiteSpace(configuredLogRoot)
+            ? Path.Combine(AppContext.BaseDirectory, "logs")
+            : Path.GetFullPath(configuredLogRoot);
+        Directory.CreateDirectory(logRoot);
+        File.AppendAllText(Path.Combine(logRoot, "startup.log"),
+            $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} [ERR] 配置校验失败（本进程 PID {Environment.ProcessId} 退出启动）{Environment.NewLine}{message}{Environment.NewLine}{Environment.NewLine}");
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    Console.Error.WriteLine($"[startup] 配置校验失败（{level}）：{Environment.NewLine}{detail}");
+    StartupErrorDialog.Show(
+        $"配置校验失败（{level}）：{Environment.NewLine}{message}{Environment.NewLine}{Environment.NewLine}" +
+        "请按 appsettings.Production.example.json 补齐安全配置或修正站点配置后重新启动。",
+        "SCADA 配置错误");
 }
 
 // app.Urls 要到 Run() 之后才由 Kestrel 填充，启动检查只能读配置：

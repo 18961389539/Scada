@@ -61,6 +61,10 @@ namespace Scada.Data.Migrations.Runtime
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AckNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<long?>("AckTs")
                         .HasColumnType("INTEGER");
 
@@ -77,6 +81,10 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<int>("Consequence")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("DeviceId")
                         .HasColumnType("INTEGER");
 
@@ -87,16 +95,31 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<long?>("EndTs")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("Escalated")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("EscalatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EscalationCount")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("FirstOut")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("FirstUp")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("FloodAreaId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("GatewayId")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("Level")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MergedCount")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Message")
@@ -107,6 +130,9 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<string>("MessageEn")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("OutOfService")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("ResponseTimeSec")
                         .HasColumnType("INTEGER");
@@ -127,7 +153,21 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SuppressSource")
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SuppressUntilTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("Suppressed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SuppressedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SuppressedTs")
                         .HasColumnType("INTEGER");
 
                     b.Property<int?>("TagId")
@@ -459,6 +499,48 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasIndex("FamilyId");
 
                     b.ToTable("AuthAccessSessions", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.AuthMfaTicket", b =>
+                {
+                    b.Property<string>("TicketHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ClientIp")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long?>("ConsumedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ExpiresTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("IssuedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("TicketHash");
+
+                    b.HasIndex("ExpiresTs");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AuthMfaTickets", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.AuthRealtimeConnection", b =>
@@ -825,6 +907,112 @@ namespace Scada.Data.Migrations.Runtime
                         .IsUnique();
 
                     b.ToTable("ConsistencyChecks", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.ControlCommand", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("CompletedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("DeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ExecutedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExecutionSlot")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExpectedDeviceState")
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ExpireAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyScope")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("InterlockSnapshot")
+                        .HasMaxLength(8000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("RequestedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RequestedText")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("RequestedValue")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("ResultCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResultJson")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResultMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TagId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CorrelationId");
+
+                    b.HasIndex("ExecutionSlot")
+                        .IsUnique();
+
+                    b.HasIndex("RequestedAt");
+
+                    b.HasIndex("DeviceId", "Status");
+
+                    b.HasIndex("IdempotencyScope", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("TagId", "Status");
+
+                    b.ToTable("ControlCommand", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.ControlLockout", b =>
@@ -1377,8 +1565,15 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("ExecutedAt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ExecutionTokenHash")
                         .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExpectedDeviceState")
+                        .HasMaxLength(120)
                         .HasColumnType("TEXT");
 
                     b.Property<long>("ExpiresTs")
@@ -1387,10 +1582,25 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<int>("GatewayId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("InterlockSnapshot")
+                        .HasMaxLength(8000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ProtectedExecutionToken")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ReceiptHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("RequestedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ResultCode")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
@@ -1434,6 +1644,9 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasKey("Id");
 
                     b.HasIndex("CorrelationId");
+
+                    b.HasIndex("UserId", "IdempotencyKey")
+                        .IsUnique();
 
                     b.HasIndex("GatewayId", "SessionId", "State", "ExpiresTs");
 
@@ -1848,9 +2061,31 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("ExecutedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExpectedDeviceState")
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ExpireAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("InterlockSnapshot")
+                        .HasMaxLength(8000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PayloadType")
                         .IsRequired()
                         .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResultCode")
+                        .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ResultJson")
@@ -1885,7 +2120,89 @@ namespace Scada.Data.Migrations.Runtime
 
                     b.HasIndex("CreatedTs");
 
+                    b.HasIndex("UserId", "IdempotencyKey")
+                        .IsUnique();
+
                     b.ToTable("LocalControlCommand", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.LoginRiskRecord", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AccountKey")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("AlarmRaisedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ClientIp")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("DeviceFingerprint")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("FailureCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("FirstFailureTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastFailureReason")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("LastFailureTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastUserAgent")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("LockCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LockedUntilTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LastFailureTs");
+
+                    b.HasIndex("LockedUntilTs");
+
+                    b.HasIndex("Scope", "AccountKey", "ClientIp")
+                        .IsUnique();
+
+                    b.ToTable("LoginRiskRecords", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.McpIdempotencyRecord", b =>

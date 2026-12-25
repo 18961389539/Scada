@@ -14,9 +14,10 @@ namespace Scada.Server.External;
 
 public sealed record ExternalApiKeyView(int Id, string Name, string KeyPrefix, string[] Scopes, int[]? AreaIds,
     int RateLimitPerMinute, bool Enabled, long CreatedTs, string? CreatedBy, long? LastUsedTs, long? RevokedTs, string? Notes,
-    bool AreaRestrictionInvalid = false);
+    bool AreaRestrictionInvalid = false, int KeyVersion = 1, long? PreviousKeyExpiresTs = null);
 
 public sealed record ExternalApiKeyCreated(ExternalApiKeyView Key, string Secret);
+public sealed record ExternalApiKeyRotated(ExternalApiKeyView Key, string Secret, long? PreviousSecretValidUntilTs);
 
 public sealed class ExternalApiKeyService(
     IDbContextFactory<ConfigDbContext> factory,
@@ -100,6 +101,7 @@ public sealed class ExternalApiKeyService(
             audit?.Invoke(db, key);
             await db.SaveChangesAsync(ct);
             _byHash.TryRemove(key.KeyHash, out _);
+            if (!string.IsNullOrEmpty(key.PreviousKeyHash)) _byHash.TryRemove(key.PreviousKeyHash, out _);
         }
         return View(key);
     }
@@ -112,29 +114,76 @@ public sealed class ExternalApiKeyService(
         key.Enabled = enabled;
         audit?.Invoke(db, key);
         await db.SaveChangesAsync(ct);
+        if (!string.IsNullOrEmpty(key.PreviousKeyHash)) _byHash.TryRemove(key.PreviousKeyHash, out _);
         _byHash[key.KeyHash] = (Clone(key), ScadaTime.NowMs());
         return View(key);
+    }
+
+    /// <summary>
+    /// 轮换客户端密钥：新密钥立即生效，上一把密钥在宽限期内继续可用，到期后自动失效。
+    /// 仅保留最近一把旧密钥，连续轮换会覆盖未到期的上一把旧密钥。
+    /// </summary>
+    public async Task<ExternalApiKeyRotated?> RotateAsync(int id, int graceMinutes, string by, CancellationToken ct,
+        Action<ConfigDbContext, ExternalApiKey>? audit = null)
+    {
+        if (graceMinutes is < 0 or > 1440) throw new ArgumentException("宽限期须在 0～1440 分钟之间");
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var key = await db.ExternalApiKeys.SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (key is null || key.RevokedTs is not null) return null;
+        var oldHash = key.KeyHash;
+        var secret = GenerateSecret(out var prefix);
+        var now = ScadaTime.NowMs();
+        key.PreviousKeyHash = graceMinutes > 0 ? oldHash : null;
+        key.PreviousKeyExpiresTs = graceMinutes > 0 ? now + graceMinutes * 60_000L : null;
+        key.KeyHash = Hash(secret);
+        key.KeyPrefix = prefix;
+        key.KeyVersion = Math.Max(1, key.KeyVersion) + 1;
+        audit?.Invoke(db, key);
+        await db.SaveChangesAsync(ct);
+        _byHash.TryRemove(oldHash, out _);
+        if (!string.IsNullOrEmpty(key.PreviousKeyHash)) _byHash.TryRemove(key.PreviousKeyHash, out _);
+        _byHash.TryRemove(key.KeyHash, out _);
+        return new ExternalApiKeyRotated(View(key), secret, key.PreviousKeyExpiresTs);
     }
 
     public async Task<ExternalApiKey?> FindBySecretAsync(string secret, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(secret) || !secret.StartsWith("scada_", StringComparison.Ordinal)) return null;
         var hash = Hash(secret.Trim());
-        if (_byHash.TryGetValue(hash, out var cached) && ScadaTime.NowMs() - cached.Loaded < 30_000)
-            return Accept(cached.Key);
+        if (_byHash.TryGetValue(hash, out var cached))
+        {
+            if (ScadaTime.NowMs() - cached.Loaded < 30_000)
+            {
+                var hit = Accept(cached.Key, hash);
+                if (hit is not null) return hit;
+            }
+            _byHash.TryRemove(hash, out _);
+        }
         await using var db = await factory.CreateDbContextAsync(ct);
-        var key = await db.ExternalApiKeys.AsNoTracking().SingleOrDefaultAsync(x => x.KeyHash == hash, ct);
+        var key = await db.ExternalApiKeys.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.KeyHash == hash || x.PreviousKeyHash == hash, ct);
         if (key is null) return null;
-        _byHash[hash] = (Clone(key), ScadaTime.NowMs());
-        return Accept(key);
+        var accepted = Accept(key, hash);
+        // 仅缓存当前密钥；宽限期旧密钥每次实时读库，确保到期后立即失效而不是受缓存 TTL 延迟。
+        if (accepted is not null && string.Equals(key.KeyHash, hash, StringComparison.Ordinal))
+            _byHash[hash] = (Clone(key), ScadaTime.NowMs());
+        return accepted;
     }
 
     /// <summary>
     /// 区域限制是权限边界的一部分：库里的 AreaIdsJson 一旦被写坏或还原出错，不能把它当成
     /// "未限定区域"（全厂权限）。这里直接拒绝该密钥认证，让故障可见且保持最小权限。
     /// </summary>
-    private ExternalApiKey? Accept(ExternalApiKey key)
+    private ExternalApiKey? Accept(ExternalApiKey key, string? presentedHash = null)
     {
+        if (presentedHash is not null)
+        {
+            var current = string.Equals(key.KeyHash, presentedHash, StringComparison.Ordinal);
+            var previous = !string.IsNullOrEmpty(key.PreviousKeyHash)
+                && string.Equals(key.PreviousKeyHash, presentedHash, StringComparison.Ordinal)
+                && key.PreviousKeyExpiresTs is long expires && expires > ScadaTime.NowMs();
+            if (!current && !previous) return null;
+        }
         if (!IsAreaRestrictionValid(key.AreaIdsJson))
         {
             Interlocked.Increment(ref _invalidAreaRestrictions);
@@ -152,8 +201,11 @@ public sealed class ExternalApiKeyService(
         if (string.IsNullOrWhiteSpace(secret) || !secret.StartsWith("scada_", StringComparison.Ordinal)) return null;
         var hash = Hash(secret.Trim());
         await using var db = await factory.CreateDbContextAsync(ct);
-        var key = await db.ExternalApiKeys.AsNoTracking().SingleOrDefaultAsync(x => x.KeyHash == hash, ct);
+        var key = await db.ExternalApiKeys.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.KeyHash == hash || x.PreviousKeyHash == hash, ct);
         if (key is null) return null;
+        var current = string.Equals(key.KeyHash, hash, StringComparison.Ordinal);
+        if (!current && (key.PreviousKeyExpiresTs is not long expires || expires <= ScadaTime.NowMs())) return null;
         if (!IsAreaRestrictionValid(key.AreaIdsJson))
         {
             Accept(key);
@@ -176,9 +228,14 @@ public sealed class ExternalApiKeyService(
 
     public bool TryAcquire(ExternalApiKey key, out int retryAfterSec)
     {
+        return TryAcquire(key, out retryAfterSec, out _, out _);
+    }
+
+    public bool TryAcquire(ExternalApiKey key, out int retryAfterSec, out int remaining, out long resetTs)
+    {
         var limit = Math.Max(1, key.RateLimitPerMinute);
         var bucket = _rates.GetOrAdd(key.Id, _ => new RateBucket());
-        return bucket.TryAcquire(limit, out retryAfterSec);
+        return bucket.TryAcquire(limit, out retryAfterSec, out remaining, out resetTs);
     }
 
     public async Task<AccessContext> AccessForKeyAsync(ExternalApiKey key, CancellationToken ct)
@@ -245,20 +302,22 @@ public sealed class ExternalApiKeyService(
         k.Id, k.Name, k.KeyPrefix,
         Enum.GetValues<ExternalApiScope>().Where(s => s != ExternalApiScope.None && s != ExternalApiScope.All && k.Scopes.HasFlag(s)).Select(s => s.ToString()).ToArray(),
         ParseAreas(k.AreaIdsJson), k.RateLimitPerMinute, k.Enabled, k.CreatedTs, k.CreatedBy, k.LastUsedTs, k.RevokedTs, k.Notes,
-        !IsAreaRestrictionValid(k.AreaIdsJson));
+        !IsAreaRestrictionValid(k.AreaIdsJson), Math.Max(1, k.KeyVersion),
+        k.PreviousKeyHash is not null ? k.PreviousKeyExpiresTs : null);
 
     private static ExternalApiKey Clone(ExternalApiKey k) => new()
     {
         Id = k.Id, Name = k.Name, KeyPrefix = k.KeyPrefix, KeyHash = k.KeyHash, Scopes = k.Scopes,
         AreaIdsJson = k.AreaIdsJson, RateLimitPerMinute = k.RateLimitPerMinute, Enabled = k.Enabled,
-        CreatedTs = k.CreatedTs, CreatedBy = k.CreatedBy, LastUsedTs = k.LastUsedTs, RevokedTs = k.RevokedTs, Notes = k.Notes
+        CreatedTs = k.CreatedTs, CreatedBy = k.CreatedBy, LastUsedTs = k.LastUsedTs, RevokedTs = k.RevokedTs, Notes = k.Notes,
+        PreviousKeyHash = k.PreviousKeyHash, PreviousKeyExpiresTs = k.PreviousKeyExpiresTs, KeyVersion = k.KeyVersion
     };
 
     private sealed class RateBucket
     {
         private readonly Queue<long> _hits = new();
         private readonly object _gate = new();
-        public bool TryAcquire(int limitPerMinute, out int retryAfterSec)
+        public bool TryAcquire(int limitPerMinute, out int retryAfterSec, out int remaining, out long resetTs)
         {
             lock (_gate)
             {
@@ -268,10 +327,14 @@ public sealed class ExternalApiKeyService(
                 if (_hits.Count >= limitPerMinute)
                 {
                     retryAfterSec = Math.Max(1, (int)Math.Ceiling((_hits.Peek() + 60_000 - now) / 1000.0));
+                    remaining = 0;
+                    resetTs = (_hits.Peek() + 60_000 + 999) / 1000;
                     return false;
                 }
                 _hits.Enqueue(now);
                 retryAfterSec = 0;
+                remaining = Math.Max(0, limitPerMinute - _hits.Count);
+                resetTs = (now + 60_000 + 999) / 1000;
                 return true;
             }
         }

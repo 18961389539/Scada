@@ -17,6 +17,7 @@ using Scada.Core.Scripting;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Engine.Health;
+using Scada.Engine.History;
 using Scada.Engine.Maintenance;
 
 namespace Scada.Engine.Calculations;
@@ -394,10 +395,16 @@ public sealed class CalcJobEngine(
         {
             if (history is null) throw new TagExpressionException("历史存储不可用");
             var ids = CalcScript.ParseIds(job.ReadTags).Take(8).ToArray();
-            var series = await history.QueryRawAsync(ids, now - job.HistoryWindowSec * 1000L, now, ct);
-            foreach (var id in ids) points[id] = [];
-            foreach (var item in series)
-                points[item.TagId] = item.Points.TakeLast(60).Select(point => new ScriptSample(point.Value, point.Quality.ToString(), point.Ts, point.Quality == TagQuality.Good && double.IsFinite(point.Value), point.Simulated)).ToArray();
+            // P1-6：脚本上下文只需要最近 60 个样本，默认走流式读取并仅保留每测点 60 点环形队列，内存与历史窗口长度无关。
+            var recent = ids.ToDictionary(id => id, _ => new Queue<HistoryPoint>(60));
+            await foreach (var row in history.StreamRawAsync(ids, now - job.HistoryWindowSec * 1000L, now, ct).WithCancellation(ct))
+            {
+                if (!recent.TryGetValue(row.TagId, out var queue)) continue;
+                queue.Enqueue(new HistoryPoint(row.Ts, row.Value, row.Quality, row.Text, row.Simulated));
+                if (queue.Count > 60) queue.Dequeue();
+            }
+            foreach (var id in ids)
+                points[id] = recent[id].Select(point => new ScriptSample(point.Value, point.Quality.ToString(), point.Ts, point.Quality == TagQuality.Good && double.IsFinite(point.Value), point.Simulated)).ToArray();
         }
         if (!job.AlarmSnapshot) return (points, null);
         await using var db = await factory.CreateDbContextAsync(ct);

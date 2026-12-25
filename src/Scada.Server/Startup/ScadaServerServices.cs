@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Scada.Collector;
@@ -62,6 +63,14 @@ internal static class ScadaServerServices
             var dir = Scada.Server.Ha.HaPaths.ResolveStateDir(haOptions, settings);
             return new Scada.Server.Ha.TakeoverIntegrityJournal(dir, sp.GetService<ILogger<Scada.Server.Ha.TakeoverIntegrityJournal>>()).Load();
         });
+        builder.Services.AddSingleton(sp =>
+        {
+            var haOptions = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Server.Ha.HaOptions>>().Value;
+            var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ScadaSettings>>().Value;
+            var dir = Path.Combine(Scada.Server.Ha.HaPaths.ResolveStateDir(haOptions, settings), "fault-drills");
+            return new Scada.Server.Ha.HaFaultDrillArchive(
+                dir, sp.GetService<ILogger<Scada.Server.Ha.HaFaultDrillArchive>>());
+        });
         builder.Services.AddSingleton(sp => new Scada.Server.Ha.TakeoverIntegrityService(
             sp.GetRequiredService<IDbContextFactory<ConfigDbContext>>(),
             sp.GetRequiredService<IDbContextFactory<RuntimeDbContext>>(),
@@ -81,6 +90,12 @@ internal static class ScadaServerServices
         builder.Services.AddOptions<QueryBudgetOptions>()
             .Bind(builder.Configuration.GetSection(QueryBudgetOptions.SectionName));
         builder.Services.AddSingleton<QueryConcurrencyBudget>();
+        // P0-3 查询治理：统一分页上限、响应大小监控与后台导出任务。
+        builder.Services.AddOptions<Scada.Server.Infrastructure.Query.QueryGovernanceOptions>()
+            .Bind(builder.Configuration.GetSection(Scada.Server.Infrastructure.Query.QueryGovernanceOptions.SectionName));
+        builder.Services.AddSingleton<Scada.Server.Infrastructure.Query.QueryGovernanceMonitor>();
+        builder.Services.AddSingleton<Scada.Server.Infrastructure.Query.ExportJobService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Infrastructure.Query.ExportJobService>());
         // 评审项 09：AI / 脚本 / 历史查询 / 报表导出的统一成本限制（单用户与单站点并发、优先级、时间/内存/输出/行数预算与每日配额）。
         builder.Services.AddOptions<CostControlOptions>()
             .Bind(builder.Configuration.GetSection(CostControlOptions.SectionName));
@@ -118,8 +133,10 @@ internal static class ScadaServerServices
                 && x.KeyRotationGraceSeconds is >= 60 and <= 7 * 86400
                 && x.MtlsMode is GatewayMtlsMode.Transition or GatewayMtlsMode.Strict
                 && x.CertExpiryWarnDays is >= 1 and <= 365 && x.CertRotationGraceSeconds is >= 60 and <= 30 * 86400
-                && x.RevocationVersion >= 0 && x.ProxyClientCertHeader.Length is <= 64,
-                "网关租约须为 15～120 秒，收件箱限额至少 1024 字节，命令期限须为 100～120000 毫秒；离线延时须为 0～300000 毫秒，状态宽限须为 1000～300000 毫秒；收件箱最大尝试次数须为 1～100，重试基数须为 100～60000 毫秒且不高于重试上限（不超过 3600000 毫秒）；mTLS 到期预警须为 1～365 天，证书轮换宽限须为 60～2592000 秒").ValidateOnStart();
+                && x.RevocationVersion >= 0 && x.ProxyClientCertHeader.Length is <= 64
+                && x.MaxReleasePackageBytes is >= 1024 * 1024 and <= 2L * 1024 * 1024 * 1024
+                && x.ReleaseOperationTimeoutSeconds is >= 60 and <= 7 * 86400,
+                "网关租约须为 15～120 秒，收件箱限额至少 1024 字节，命令期限须为 100～120000 毫秒；离线延时须为 0～300000 毫秒，状态宽限须为 1000～300000 毫秒；收件箱最大尝试次数须为 1～100，重试基数须为 100～60000 毫秒且不高于重试上限（不超过 3600000 毫秒）；mTLS 到期预警须为 1～365 天，证书轮换宽限须为 60～2592000 秒；发布包上限须为 1 MiB～2 GiB，升级操作等待须为 60～604800 秒").ValidateOnStart();
         builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GatewaySettings>>().Value);
         builder.Services.AddSingleton<GatewayCenterService>();
         builder.Services.AddSingleton<Scada.Core.Acquisition.IGatewaySessionHealth>(sp => sp.GetRequiredService<GatewayCenterService>());
@@ -171,10 +188,54 @@ internal static class ScadaServerServices
             doc.Info = new() { Title = "Scada AI Read API", Version = "v1", Description = "Read-only endpoints under /api/ai for large-model tool calling. No endpoint in this group can change system state." };
             return Task.CompletedTask;
         }));
+        // 外部集成专用 OpenAPI：只暴露 /api/v1，附带 API Key / Bearer 安全方案与弃用/版本策略。
+        builder.Services.AddOpenApi("external-v1", o => o.AddDocumentTransformer((doc, _, _) =>
+        {
+            doc.Info = new()
+            {
+                Title = "Scada External REST API",
+                Version = "1.0.0",
+                Description = "Versioned external integration API under /api/v1. Authenticate with X-Api-Key or Authorization: Bearer scada_...; JWT is accepted only when External:Rest:AllowJwt is enabled. " +
+                    "Rate limit headers: X-RateLimit-Limit/Remaining/Reset; tracing: X-Trace-Id; cursor pagination: X-Scada-More/X-Scada-Next; write idempotency: Idempotency-Key. " +
+                    "Deprecation policy: deprecated endpoints return Deprecation, Sunset and Link (rel=successor-version), with at least 180 days notice."
+            };
+            foreach (var path in doc.Paths.Keys.Where(path => !path.StartsWith("/api/v1", StringComparison.OrdinalIgnoreCase)).ToArray())
+                doc.Paths.Remove(path);
+            doc.Servers = new List<Microsoft.OpenApi.OpenApiServer> { new() { Url = "/" } };
+            doc.Components ??= new Microsoft.OpenApi.OpenApiComponents();
+            doc.Components.SecuritySchemes ??= new Dictionary<string, Microsoft.OpenApi.IOpenApiSecurityScheme>();
+            doc.Components.SecuritySchemes["ApiKey"] = new Microsoft.OpenApi.OpenApiSecurityScheme
+            {
+                Type = Microsoft.OpenApi.SecuritySchemeType.ApiKey,
+                Name = "X-Api-Key",
+                In = Microsoft.OpenApi.ParameterLocation.Header,
+                Description = "External API key secret issued once at creation or rotation."
+            };
+            doc.Components.SecuritySchemes["Bearer"] = new Microsoft.OpenApi.OpenApiSecurityScheme
+            {
+                Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "scada_... or JWT",
+                Description = "Authorization: Bearer scada_... for API keys, or a login JWT when External:Rest:AllowJwt is true."
+            };
+            doc.Security = new List<Microsoft.OpenApi.OpenApiSecurityRequirement>
+            {
+                new()
+                {
+                    [new Microsoft.OpenApi.OpenApiSecuritySchemeReference("ApiKey", doc, null)] = new List<string>()
+                },
+                new()
+                {
+                    [new Microsoft.OpenApi.OpenApiSecuritySchemeReference("Bearer", doc, null)] = new List<string>()
+                }
+            };
+            return Task.CompletedTask;
+        }));
 
         builder.Services.AddSignalR(options =>
             {
                 options.EnableDetailedErrors = builder.Environment.IsDevelopment();
+                options.AddFilter<Scada.Server.Hubs.SignalRMetricsHubFilter>();
                 // 放宽单帧上限，让超出单批规模（默认 500）的订阅/快照请求能到达 Hub 并得到明确错误，而不是被传输层模糊拒绝。
                 options.MaximumReceiveMessageSize = 1024 * 1024;
             })
@@ -188,6 +249,7 @@ internal static class ScadaServerServices
         builder.Services.AddScadaNotifications();
         builder.Services.AddScadaHealthContributors();
         builder.Services.AddHostedService<SignalRRealtimeBroadcaster>();
+        builder.Services.AddSingleton<Scada.Data.IAuthorizationChangePublisher, Scada.Server.Auth.SignalRAuthorizationChangePublisher>();
         builder.Services.AddSingleton<ConfigReloader>();
         builder.Services.AddSingleton<Scada.Engine.Calculations.ICalcTagWriter, Scada.Engine.Calculations.ControlledCalcTagWriter>();
         builder.Services.Configure<Scada.Engine.Calculations.CSharpScriptOptions>(builder.Configuration.GetSection("Scada:CSharpScripts"));

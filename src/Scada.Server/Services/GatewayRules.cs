@@ -75,10 +75,20 @@ internal static class GatewayRules
     // 收件箱在网关侧产生，服务端必须假设载荷不可信：版本、序号、时标偏移、质量枚举、重复测点都要挡住。
     public static void ValidatePacket(GatewayTelemetry packet, long now)
     {
-        if (packet.Version != GatewayProtocol.Version || packet.StreamId == Guid.Empty || packet.Sequence < 1 || packet.DeviceId < 1 || !GatewayProtocol.IsRevision(packet.ConfigurationRevision)
+        if (!GatewayProtocol.IsProtocolCompatible(packet.Version))
+            throw new GatewayRequestException(400, $"网关数据协议版本 v{packet.Version} 不兼容", "gateway.version_incompatible");
+        if (!GatewayProtocol.IsDataSchemaCompatible(packet.DataVersion))
+            throw new GatewayRequestException(400, $"网关数据版本 v{packet.DataVersion} 不兼容", "gateway.data_version_incompatible");
+        if (packet.StreamId == Guid.Empty || packet.Sequence < 1 || packet.DeviceId < 1 || !GatewayProtocol.IsRevision(packet.ConfigurationRevision)
             || packet.CreatedTs < 1 || packet.CreatedTs > now + 120000 || packet.Values is null || packet.Values.Count is < 1 or > GatewayProtocol.MaxValuesPerBatch
             || packet.Values.Any(x => x is null || x.TagId < 1 || !double.IsFinite(x.Value) || !Enum.IsDefined(x.Quality) || x.Ts < 1 || x.Ts > now + 120000 || x.SourceTs is < 0 || x.Error?.Length > 1000)
             || packet.Values.Select(x => x.TagId).Distinct().Count() != packet.Values.Count) throw new GatewayRequestException(400, "网关数据包无效");
+    }
+
+    public static void ValidateConfigurationForGateway(GatewayConfiguration configuration)
+    {
+        if (!GatewayProtocol.IsConfigurationSchemaCompatible(configuration.SchemaVersion))
+            throw new GatewayRequestException(409, "网关配置数据版本不兼容", "gateway.configuration_version_incompatible");
     }
 
     public static string Name(string? name) =>

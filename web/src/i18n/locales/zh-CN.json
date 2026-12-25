@@ -2873,6 +2873,7 @@
     "kw": {
       "alarmAnalytics": "报警分析 KPI 泛滥 flood analytics eemua",
       "alarms": "报警 告警 alarm ack",
+      "about": "关于 版本 构建 提交号 commit build",
       "annunciators": "声光 灯塔 蜂鸣 annunciator tower horn",
       "assets": "设备 资产 台账 维护 工单 备件 asset maintenance work order spare part",
       "calcJobs": "计算任务 累计 运行小时 calc job totalizer",
@@ -2920,6 +2921,7 @@
     "search": "搜索页面"
   },
   "navMenu": {
+    "about": "关于",
     "annunciator": "声光联动",
     "assets": "设备资产",
     "externalApi": "对外接口",
@@ -3618,6 +3620,26 @@
     "expiring": "30 天内到期"
   },
   "opsView": {
+    "historyBackend": {
+      "title": "历史后端与备份状态",
+      "experimentalTag": "实验能力",
+      "supported": "支持",
+      "unsupported": "不支持",
+      "summary": "分区 {0} 个 · 归档 {1} 个",
+      "createBackup": "立即备份历史库",
+      "restoreDrill": "恢复演练",
+      "lastBackup": "最近成功备份",
+      "neverBackedUp": "尚未成功备份",
+      "backupAge": "备份距现在",
+      "hours": "{0} 小时",
+      "replication": "只读复制探测（角色 · 备库数）",
+      "drill": "最近恢复演练",
+      "loadFailed": "历史后端状态加载失败",
+      "backupCreated": "历史库备份完成：{0}（{1} 行）",
+      "backupFailed": "历史库备份失败，请查看维护中心异常或服务日志",
+      "drillOk": "恢复演练通过（{0} ms）",
+      "drillFailed": "恢复演练失败：{0}"
+    },
     "maintenanceCenter": {
       "title": "数据库容量预测与维护中心",
       "lastSampled": "最近预测 {0}",
@@ -9122,5 +9144,19 @@
     "filterTier": "分级筛选",
     "allTiers": "全部分级",
     "query": "查询调用"
+  },
+  "about": {
+    "title": "关于 SCADA",
+    "subtitle": "当前服务端实际加载的构建信息与数据库结构版本。",
+    "refresh": "刷新",
+    "product": "产品",
+    "version": "版本号",
+    "commit": "提交号",
+    "buildTime": "构建时间",
+    "schemaVersion": "数据库结构版本",
+    "schemaVersionValue": "Config {0} · Runtime {1} · History {2}",
+    "fieldHint": "现场验收时请核对提交号、构建时间与数据库结构版本；完整迁移报告随安装包提供。",
+    "openHealthCenter": "打开健康中心",
+    "loadFailed": "读取构建信息失败，请重试。"
   }
 }

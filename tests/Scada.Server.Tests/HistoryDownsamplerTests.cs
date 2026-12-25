@@ -23,6 +23,11 @@ public sealed class HistoryDownsamplerTests
         using var json = await System.Text.Json.JsonDocument.ParseAsync(context.Response.Body);
         Assert.Equal(code, json.RootElement.GetProperty("code").GetString());
         Assert.Equal(status == 503 ? "5" : "", context.Response.Headers.RetryAfter.ToString());
+        Assert.Equal(status is 503 or 504 ? "communication" : "business",
+            json.RootElement.GetProperty("category").GetString());
+        Assert.Equal(status is 503 or 504, json.RootElement.GetProperty("retryable").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(json.RootElement.GetProperty("traceId").GetString()));
+        Assert.Equal(System.Text.Json.JsonValueKind.Object, json.RootElement.GetProperty("details").ValueKind);
     }
 
     [Fact]

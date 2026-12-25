@@ -5,11 +5,12 @@ using Microsoft.Extensions.Options;
 using Scada.Core.Options;
 using Scada.Engine.Maintenance;
 
-// 离线备份工具：在停机窗口内校验、演练与还原完整备份，不依赖正在运行的服务。
+// 离线备份工具：在停机窗口内校验、预演、演练与还原完整备份，不依赖正在运行的服务。
 // 用法：
 //   Scada.BackupTool verify  --backup <full_*.zip | full_*.zip.enc> [--password <口令>]
+//   Scada.BackupTool plan    --backup <full_*.zip | full_*.zip.enc> [--target <目录>] [--password <口令>] [--report <结果.json>]
 //   Scada.BackupTool drill   --backup <full_*.zip | full_*.zip.enc> [--password <口令>] [--report <结果.json>]
-//   Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <空目录> [--password <口令>] [--report <结果.json>]
+//   Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <目录> [--replace] [--password <口令>] [--report <结果.json>]
 //   Scada.BackupTool reencrypt --backup <full_*.zip.enc> [--target <新包路径>] [--password <旧口令>] --new-password <新口令>
 
 // Windows 控制台默认不是 UTF-8，不显式设置会把中文输出成乱码。
@@ -24,6 +25,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
 var command = args[0];
 var promptPassword = false;
 var promptNewPassword = false;
+var replaceTarget = false;
 string? backupPath = null, targetPath = null, reportPath = null, password = Environment.GetEnvironmentVariable("SCADA_BACKUP_PASSWORD"), newPassword = null;
 for (var i = 1; i < args.Length; i++)
 {
@@ -31,6 +33,7 @@ for (var i = 1; i < args.Length; i++)
     {
         case "--prompt-password": promptPassword = true; break;
         case "--prompt-new-password": promptNewPassword = true; break;
+        case "--replace": replaceTarget = true; break;
         case "--new-password" when i + 1 < args.Length: newPassword = args[++i]; break;
         case "--backup" when i + 1 < args.Length: backupPath = args[++i]; break;
         case "--target" when i + 1 < args.Length: targetPath = args[++i]; break;
@@ -107,12 +110,35 @@ try
                 var manifest = verification.Manifest!;
                 Console.WriteLine($"校验通过：{manifest.Devices} 台设备 / {manifest.Tags} 个测点 / {manifest.AlarmRules} 条报警规则 / {manifest.HistoryFiles} 个历史库");
                 Console.WriteLine($"生成时间：{manifest.CreatedAt:yyyy-MM-dd HH:mm:ss}Z，应用版本 {manifest.AppVersion}，{(manifest.Encrypted ? "已加密" : "明文")}");
+                if (verification.Compatibility is { } compatibility)
+                {
+                    Console.WriteLine($"包格式 v{manifest.FormatVersion}，兼容性：{compatibility.Status}（{(compatibility.CanRestore ? "可恢复" : "不可恢复")}）");
+                    foreach (var reason in compatibility.Reasons) Console.WriteLine("  - " + reason);
+                    foreach (var warning in compatibility.Warnings) Console.WriteLine("  ! " + warning);
+                }
                 return 0;
             }
 
             Console.Error.WriteLine("校验失败：");
             foreach (var problem in verification.Problems) Console.Error.WriteLine($"  - {problem}");
             return 1;
+        }
+        case "plan":
+        {
+            var preview = await service.PlanRestoreAsync(Path.GetFileName(full), targetPath, default);
+            Console.WriteLine($"恢复预演{(preview.Ready ? "通过" : "未通过")}：{preview.FileName}");
+            if (preview.Compatibility is { } compatibility)
+                Console.WriteLine($"兼容性：{compatibility.Status}；当前版本 {compatibility.CurrentProductVersion}；备份版本 {compatibility.BackupProductVersion ?? "旧包未记录"}");
+            if (preview.Plan is { } plan)
+            {
+                Console.WriteLine($"计划 {plan.PlanId}：{plan.Steps.Count} 个步骤，{plan.Mappings.Count} 项映射");
+                foreach (var step in plan.Steps) Console.WriteLine($"  {step.Order,2}. {step.Title} — {step.Description}");
+                foreach (var db in plan.Compatibility.Databases.Where(x => x.PendingMigrations.Count > 0))
+                    Console.WriteLine($"待迁移：{db.Database} {db.PendingMigrations.Count} 项（最新 {db.PendingMigrations[^1]}）");
+            }
+            foreach (var problem in preview.Problems) Console.Error.WriteLine("  - " + problem);
+            if (reportPath is not null) WriteReport(reportPath, preview);
+            return preview.Ready ? 0 : 1;
         }
         case "drill":
         {
@@ -152,12 +178,31 @@ try
                 return 2;
             }
 
-            var report = await service.RestoreAsync(Path.GetFileName(full), targetPath, default);
-            Console.WriteLine($"还原完成：{report.TargetRoot}");
+            var output = new SynchronousProgress(p =>
+                Console.WriteLine($"[{p.Order,2}/12] {p.Title}：{p.Status} — {p.Detail}"));
+            var report = await service.RestoreWithRecoveryAsync(
+                Path.GetFileName(full), targetPath,
+                new RestoreExecutionOptions
+                {
+                    AllowNonEmptyTarget = replaceTarget,
+                    ReportPath = reportPath is null ? null : Path.GetFullPath(reportPath)
+                },
+                output, default);
+            Console.WriteLine($"还原{(report.Ok ? "完成" : "失败")}：{report.TargetRoot}");
             Console.WriteLine($"文件 {report.Files} 个，设备 {report.Devices} 台，测点 {report.Tags} 个，报警规则 {report.AlarmRules} 条");
             Console.WriteLine($"耗时 {report.DurationMs} ms；恢复到的数据时间点：{FormatDataThrough(report.DataThroughTs)}");
+            if (report.Health is { } health)
+                Console.WriteLine($"自动健康检查：{(health.Ok ? "通过" : "失败")}（{health.Checks.Count} 项）");
+            if (report.RollbackBackupPath is not null)
+                Console.WriteLine($"恢复前环境回滚点：{report.RollbackBackupPath}");
+            if (report.RolledBack) Console.WriteLine("恢复失败后已回滚到恢复前环境。");
+            if (!string.IsNullOrWhiteSpace(report.LogPath)) Console.WriteLine($"恢复报告：{report.LogPath}");
             PrintRemaining(report.DeploymentRemaining);
-            if (reportPath is not null) WriteReport(reportPath, report);
+            if (!report.Ok)
+            {
+                Console.Error.WriteLine("恢复失败：" + (report.Error ?? "未知错误"));
+                return 1;
+            }
             return 0;
         }
         case "reencrypt":
@@ -198,15 +243,17 @@ catch (Exception ex)
 static void PrintUsage()
 {
     Console.WriteLine("""
-        Scada.BackupTool —— 离线校验、演练、还原与轮换完整备份
+        Scada.BackupTool —— 离线校验、预演、演练、还原与轮换完整备份
 
           Scada.BackupTool verify  --backup <full_*.zip | full_*.zip.enc> [--password <口令>]
+          Scada.BackupTool plan    --backup <full_*.zip | full_*.zip.enc> [--target <目录>] [--password <口令>] [--report <结果.json>]
           Scada.BackupTool drill   --backup <full_*.zip | full_*.zip.enc> [--password <口令>] [--report <结果.json>]
-          Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <空目录> [--password <口令>] [--report <结果.json>]
+          Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <目录> [--replace] [--password <口令>] [--report <结果.json>]
           Scada.BackupTool reencrypt --backup <full_*.zip.enc> [--target <新包路径>] [--password <旧口令>] --new-password <新口令>
 
         加密包（.zip.enc）必须提供口令；也可用环境变量 SCADA_BACKUP_PASSWORD，避免口令进命令历史。使用 --prompt-password 可在交互控制台隐藏输入口令。
-        还原只写入空目录，不会覆盖现场数据；执行前请先停止服务。
+        默认只允许还原到空目录；--replace 明确允许替换非空目标，会先把当前环境打包到回滚点，失败时自动回滚，执行前请先停止服务。
+        plan 读取 manifest → 校验版本/数据库兼容/文件完整性 → 输出 12 步恢复计划、文件映射、待执行迁移和健康检查项。
         drill 在离线环境完整走一遍校验→还原到临时目录→完整性/数量/结构检查→抽查历史趋势、签批报告、SN 链路与画面/权限，并列出空白机仍需补齐的部署配置。
         restore/drill 的 --report 把耗时、恢复到的数据时间点与仍需补齐的部署配置写成 JSON，作为空白机恢复验收记录；站点恢复清单默认读取备份包旁的 recovery-checklist.json（见 docs/recovery-checklist.md）。
         reencrypt 用新口令重写一份同目录新包，旧包保持不变；新包必须通过回读比对才会留下，确认无误后再手动删除旧包。
@@ -249,4 +296,9 @@ static string? ReadHidden(string label)
         if (key.Key == ConsoleKey.Backspace) { if (input.Length > 0) input.Length--; }
         else if (!char.IsControl(key.KeyChar)) input.Append(key.KeyChar);
     }
+}
+
+sealed class SynchronousProgress(Action<RestoreProgress> callback) : IProgress<RestoreProgress>
+{
+    public void Report(RestoreProgress value) => callback(value);
 }

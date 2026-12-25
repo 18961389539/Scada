@@ -92,11 +92,13 @@ public static class ChannelEndpoints
             // 设备数必须与删除保护同口径：主路径 ChannelId + 备用路径 AcquisitionPaths.ChannelId，
             // 按设备去重。只看主路径会把仍被备用路径使用的通道显示成“0 台设备”，
             // 工程人员就会把它当成空闲通道去改端点参数。
-            var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().ToListAsync(cancellationToken);
-            // 设备名与站号按调用者可见区域过滤：通道列表本身是全局配置，但不能借此带出无权区域的设备明细。
             var access = await http.GetAccessAsync();
+            // 设备名与站号按调用者可见区域过滤：在数据库层按 AreaId 过滤，不先加载全量设备。
+            var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths()
+                .WhereAreaAllowed(access, x => x.AreaId)
+                .ToListAsync(cancellationToken);
             var memberships = new Dictionary<int, List<ChannelDeviceRef>>();
-            foreach (var device in devices.Where(x => access.Has(Permission.View, x.AreaId)))
+            foreach (var device in devices)
             {
                 var roles = new Dictionary<int, (bool Primary, bool Standby)>();
                 if (device.ChannelId is int primary)
@@ -159,7 +161,7 @@ public static class ChannelEndpoints
             CancellationToken cancellationToken) =>
         {
             var channel = Map(new AcquisitionChannel(), request);
-            var error = ConfigurationValidator.Channel(channel, DeviceEndpoints.Settings(http));
+            var error = ConfigurationValidator.Channel(channel, Scada.Server.Devices.DeviceHttp.Settings(http));
             if (error is not null) return EndpointHelpers.BadRequest(error);
 
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
@@ -199,7 +201,7 @@ public static class ChannelEndpoints
                 return ApiProblem.Conflict(ConfigRevision.ConflictMessage, new[] { revisionIssue!.Value.ToApiIssue() });
             Map(channel, request);
             channel.Revision = ConfigRevision.Next(before.Revision);
-            var error = ConfigurationValidator.Channel(channel, DeviceEndpoints.Settings(http));
+            var error = ConfigurationValidator.Channel(channel, Scada.Server.Devices.DeviceHttp.Settings(http));
             if (error is not null) return EndpointHelpers.BadRequest(error);
             if (await db.Channels.AnyAsync(x => x.Id != id && x.Name == channel.Name, cancellationToken)) return EndpointHelpers.BadRequest("通道名称已存在");
 

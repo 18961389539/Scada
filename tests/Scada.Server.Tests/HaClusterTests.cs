@@ -7,6 +7,9 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Options;
+using Scada.Core.Options;
+using Scada.Data.Infrastructure;
 
 namespace Scada.Server.Tests;
 
@@ -251,14 +254,17 @@ public sealed class HaClusterTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.ServiceUnavailable, control.StatusCode);
 
         // 历史复制：写入主机的原始历史库，备机按 rowid 增量追上。
-        Directory.CreateDirectory(Path.GetDirectoryName(RawFile(_a))!);
-        using (var c = new SqliteConnection($"Data Source={RawFile(_a)};Pooling=False"))
+        var historyRoot = Path.Combine(_a.Root, "history");
+        var historyFactory = new HistoryDbFactory(Options.Create(new ScadaSettings { HistoryRoot = historyRoot }));
+        var historyNow = DateTime.UtcNow;
+        using (var db = historyFactory.CreateRaw(historyNow.Year, historyNow.Month)) { }
+        var historyPath = historyFactory.GetRawPath(historyNow.Year, historyNow.Month);
+        using (var c = new SqliteConnection($"Data Source={historyPath};Pooling=False;Default Timeout=30"))
         {
             c.Open();
             using var cmd = c.CreateCommand();
             var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            cmd.CommandText = "CREATE TABLE IF NOT EXISTS HistoryValue (TagId INTEGER NOT NULL, Ts INTEGER NOT NULL, Value REAL NOT NULL, Quality INTEGER NOT NULL, CONSTRAINT PK_HistoryValue PRIMARY KEY (TagId, Ts));"
-                + $"INSERT INTO HistoryValue VALUES (9001,{ts},1.5,0),(9001,{ts + 1000},2.5,0),(9001,{ts + 2000},3.5,0);";
+            cmd.CommandText = $"INSERT INTO HistoryValue (TagId, Ts, Value, Quality, Text, Simulated) VALUES (9001,{ts},1.5,0,NULL,0),(9001,{ts + 1000},2.5,0,NULL,0),(9001,{ts + 2000},3.5,0,NULL,0);";
             cmd.ExecuteNonQuery();
         }
         await WaitAsync(() => Task.FromResult(CountHistory(_b, 9001) == 3), "历史复制到备机");

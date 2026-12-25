@@ -126,9 +126,10 @@ public sealed class StateMachineAcceptanceTests : IClassFixture<CommandTrackingT
             Assert.Null(row.ErrorCode);
             var logs = await runtime.OperationLogs.AsNoTracking()
                 .Where(x => x.CommandId == requestId.ToString("D") && x.EventPhase != null).ToListAsync();
-            Assert.Equal(2, logs.Count);
+            Assert.Equal(3, logs.Count);
             Assert.All(logs, x => Assert.Equal(correlationId, x.CorrelationId));
             Assert.Contains(logs, x => x.EventPhase == ControlAuditPhases.Intent);
+            Assert.Contains(logs, x => x.EventPhase == ControlAuditPhases.Execution);
             Assert.Contains(logs, x => x.EventPhase == ControlAuditPhases.Result);
         }
 
@@ -143,6 +144,7 @@ public sealed class StateMachineAcceptanceTests : IClassFixture<CommandTrackingT
         Assert.Equal(correlationId, command.GetProperty("correlationId").GetString());
         var audit = trace.GetProperty("audit").EnumerateArray().ToList();
         Assert.Contains(audit, x => x.GetProperty("eventPhase").GetString() == ControlAuditPhases.Intent);
+        Assert.Contains(audit, x => x.GetProperty("eventPhase").GetString() == ControlAuditPhases.Execution);
         Assert.Contains(audit, x => x.GetProperty("eventPhase").GetString() == ControlAuditPhases.Result);
         Assert.All(audit, x => Assert.Equal(correlationId, x.GetProperty("correlationId").GetString()));
         var byQuery = await Ok(await op.GetAsync($"/api/commands?correlationId={Uri.EscapeDataString(correlationId)}"));
@@ -250,6 +252,8 @@ public sealed class StateMachineAcceptanceTests : IClassFixture<CommandTrackingT
         Assert.Equal(correlationId, command.GetProperty("correlationId").GetString());
         Assert.Contains(trace.GetProperty("audit").EnumerateArray(),
             x => x.GetProperty("eventPhase").GetString() == ControlAuditPhases.Intent);
+        Assert.Contains(trace.GetProperty("audit").EnumerateArray(),
+            x => x.GetProperty("eventPhase").GetString() == ControlAuditPhases.Execution);
         Assert.Contains(trace.GetProperty("audit").EnumerateArray(),
             x => x.GetProperty("eventPhase").GetString() == ControlAuditPhases.Result);
         Assert.All(trace.GetProperty("audit").EnumerateArray(),

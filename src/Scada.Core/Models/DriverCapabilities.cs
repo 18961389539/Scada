@@ -1,3 +1,5 @@
+using Scada.Core.Enums;
+
 namespace Scada.Core.Models;
 
 /// <summary>
@@ -11,6 +13,15 @@ public sealed record DriverCapabilities
 {
     /// <summary>桌面端两大采集宿主平台。</summary>
     public static IReadOnlyList<string> DesktopPlatforms { get; } = ["windows", "linux"];
+    public static IReadOnlyList<TagDataType> DefaultDataTypes { get; } =
+    [
+        TagDataType.Bool, TagDataType.Int16, TagDataType.UInt16,
+        TagDataType.Int32, TagDataType.UInt32, TagDataType.Float, TagDataType.Double
+    ];
+    public static IReadOnlyList<ByteOrder> DefaultByteOrders { get; } =
+    [
+        ByteOrder.ABCD, ByteOrder.BADC, ByteOrder.CDAB, ByteOrder.DCBA
+    ];
 
     /// <summary>
     /// 未声明时的保守默认：只允许常见读块长度，不开放文本/即时读取，回读只做一次。
@@ -87,6 +98,30 @@ public sealed record DriverCapabilities
     /// <summary>支持的操作系统平台（windows / linux / macos）。</summary>
     public IReadOnlyList<string> SupportedPlatforms { get; init; } = DesktopPlatforms;
 
+    /// <summary>驱动原生支持的测点数据类型；字符串是否支持仍由 <see cref="SupportsText"/> 明确声明。</summary>
+    public IReadOnlyList<TagDataType> SupportedDataTypes { get; init; } = DefaultDataTypes;
+
+    /// <summary>驱动支持的寄存器字节序；现场设备只支持一种时可缩小范围。</summary>
+    public IReadOnlyList<ByteOrder> SupportedByteOrders { get; init; } = DefaultByteOrders;
+
+    /// <summary>建立连接的超时上限（毫秒）。SDK 适配器用该值取消插件连接调用。</summary>
+    public int ConnectTimeoutMs { get; init; } = 3000;
+
+    /// <summary>单次读取事务的超时上限（毫秒）。</summary>
+    public int ReadTimeoutMs { get; init; } = 3000;
+
+    /// <summary>单次写入事务的超时上限（毫秒）。</summary>
+    public int WriteTimeoutMs { get; init; } = 5000;
+
+    /// <summary>同一设备插件实例同时允许的读/写事务数。</summary>
+    public int MaxConcurrency { get; init; } = 1;
+
+    /// <summary>单次 SDK 调用允许的最大请求数量；SDK 适配器按此值自动切批。</summary>
+    public int MaxBatchSize { get; init; } = 256;
+
+    /// <summary>断线重连策略声明；采集宿主与插件内部重连都应遵守该策略。</summary>
+    public DriverReconnectPolicy Reconnect { get; init; } = new();
+
     /// <summary>当前宿主平台标识，与 <see cref="SupportedPlatforms"/> 中的取值一致。</summary>
     public static string CurrentPlatform =>
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "macos" : "unknown";
@@ -95,4 +130,11 @@ public sealed record DriverCapabilities
         SupportedPlatforms.Any(x => string.Equals(x, platform, StringComparison.OrdinalIgnoreCase));
 
     public bool SupportsCurrentPlatform => SupportsPlatform(CurrentPlatform);
+
+    public bool SupportsDataType(TagDataType dataType) =>
+        (dataType == TagDataType.String && SupportsText) || SupportedDataTypes.Contains(dataType);
+
+    public bool SupportsByteOrder(ByteOrder byteOrder) =>
+        byteOrder is ByteOrder.ABCD or ByteOrder.BADC or ByteOrder.CDAB or ByteOrder.DCBA
+        && SupportedByteOrders.Contains(byteOrder);
 }

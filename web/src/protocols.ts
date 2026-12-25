@@ -118,6 +118,21 @@ export interface DriverCapabilities {
   supportsImmediateRead: boolean
   readBackDelayMs: number
   supportedPlatforms: string[]
+  connectTimeoutMs?: number
+  readTimeoutMs?: number
+  writeTimeoutMs?: number
+  maxConcurrency?: number
+  maxBatchSize?: number
+  supportedDataTypes?: string[]
+  supportedByteOrders?: string[]
+  reconnect?: {
+    enabled: boolean
+    maxAttempts: number
+    initialDelayMs: number
+    maxDelayMs: number
+    backoffFactor: number
+    stableResetMs: number
+  }
 }
 
 /** 协议能力三级状态：支持组态 / 已装驱动 / 已联机验证，并携带驱动能力矩阵（GET /api/protocols/capabilities）。 */

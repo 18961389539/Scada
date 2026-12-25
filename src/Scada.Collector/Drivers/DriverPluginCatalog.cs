@@ -22,10 +22,53 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
     private readonly DriverHostContext _context;
     private readonly DriverPluginPolicy _policy;
     private readonly Dictionary<ProtocolType, PluginEntry> _plugins = [];
+    private readonly HashSet<string> _pluginIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<DriverPluginLoadFailure> _failures = [];
     private readonly string? _root;
 
-    private sealed record PluginEntry(IDeviceDriverProvider Provider, string AssemblyPath);
+    private sealed record PluginEntry(
+        IDeviceDriverProvider Provider,
+        string AssemblyPath,
+        string PluginId,
+        int SdkVersion,
+        int ProtocolVersion,
+        string MinimumRuntimeVersion,
+        string Sha256,
+        bool SignatureVerified);
+
+    private sealed class SdkPluginProvider : IDeviceDriverProvider
+    {
+        private readonly Type _pluginType;
+
+        public SdkPluginProvider(Type pluginType, IScadaDriverPlugin prototype)
+        {
+            _pluginType = pluginType;
+            Protocol = Enum.Parse<ProtocolType>(prototype.Protocol, ignoreCase: true);
+            Name = prototype.PluginId;
+            Version = prototype.Version;
+            Capabilities = prototype.Capabilities ?? DriverCapabilities.Default;
+            PluginId = prototype.PluginId;
+            SdkVersion = prototype.SdkVersion;
+            ProtocolVersion = prototype.ProtocolVersion;
+            MinimumRuntimeVersion = prototype.MinimumRuntimeVersion;
+        }
+
+        public ProtocolType Protocol { get; }
+        public string Name { get; }
+        public string Version { get; }
+        public DriverCapabilities Capabilities { get; }
+        public string PluginId { get; }
+        public int SdkVersion { get; }
+        public int ProtocolVersion { get; }
+        public string MinimumRuntimeVersion { get; }
+
+        public IDeviceDriver Create(DriverHostContext context)
+        {
+            var plugin = Activator.CreateInstance(_pluginType) as IScadaDriverPlugin
+                ?? throw new InvalidOperationException($"无法创建驱动插件实例：{_pluginType.FullName}");
+            return new ScadaDriverPluginAdapter(plugin, context);
+        }
+    }
 
     public DriverPluginCatalog(IOptions<ScadaSettings> settings, IDeviceCredentials credentials, ILogger<DriverPluginCatalog> log, TimeProvider? clock = null)
     {
@@ -79,12 +122,27 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
         foreach (var (protocol, name, version) in builtIns)
         {
             drivers.Add(_plugins.TryGetValue(protocol, out var plugin)
-                ? new DriverRegistration(protocol, plugin.Provider.Name, plugin.Provider.Version, true, plugin.AssemblyPath, true, plugin.Provider.Capabilities ?? DriverCapabilities.Default)
+                ? new DriverRegistration(protocol, plugin.Provider.Name, plugin.Provider.Version, true, plugin.AssemblyPath, true,
+                    plugin.Provider.Capabilities ?? DriverCapabilities.Default)
+                    {
+                        PluginId = plugin.PluginId, SdkVersion = plugin.SdkVersion,
+                        ProtocolVersion = plugin.ProtocolVersion, MinimumRuntimeVersion = plugin.MinimumRuntimeVersion,
+                        Sha256 = plugin.Sha256, SignatureVerified = plugin.SignatureVerified
+                    }
                 : new DriverRegistration(protocol, name, version, false, null, false, DriverCapabilityCatalog.For(protocol)));
         }
         // 只由插件提供的协议（内置不实现，例如 IEC 61850）单独列出。
         foreach (var (protocol, entry) in _plugins.Where(x => builtIns.All(b => b.Protocol != x.Key)))
-            drivers.Add(new DriverRegistration(protocol, entry.Provider.Name, entry.Provider.Version, true, entry.AssemblyPath, false, entry.Provider.Capabilities ?? DriverCapabilities.Default));
+            drivers.Add(new DriverRegistration(protocol, entry.Provider.Name, entry.Provider.Version, true, entry.AssemblyPath, false,
+                entry.Provider.Capabilities ?? DriverCapabilities.Default)
+            {
+                PluginId = entry.PluginId,
+                SdkVersion = entry.SdkVersion,
+                ProtocolVersion = entry.ProtocolVersion,
+                MinimumRuntimeVersion = entry.MinimumRuntimeVersion,
+                Sha256 = entry.Sha256,
+                SignatureVerified = entry.SignatureVerified
+            });
         return new DriverPluginCatalogSnapshot(ScadaTime.NowMs(), _root, LoadingEnabled,
             drivers.OrderBy(x => x.Protocol).ToList(), _failures.ToList());
     }
@@ -98,12 +156,18 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
             var sha256 = DriverPluginPolicy.FileSha256(file);
             if (!_policy.AllowsFile(sha256, out var reason))
             {
-                _failures.Add(new DriverPluginLoadFailure(file, reason!));
+                _failures.Add(new DriverPluginLoadFailure(file, reason!, "driver.sha256_not_allowed"));
+                _log.LogWarning("拒绝加载驱动插件 {File}：{Reason}", file, reason);
+                continue;
+            }
+            if (!_policy.AllowsSignature(file, out var signatureVerified, out reason))
+            {
+                _failures.Add(new DriverPluginLoadFailure(file, reason!, "driver.signature_invalid"));
                 _log.LogWarning("拒绝加载驱动插件 {File}：{Reason}", file, reason);
                 continue;
             }
 
-            try { LoadAssembly(context, file); }
+            try { LoadAssembly(context, file, sha256, signatureVerified); }
             catch (Exception ex)
             {
                 var loadReason = ex is ReflectionTypeLoadException types
@@ -119,23 +183,69 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
     private static bool IsHostAssembly(string path) =>
         File.Exists(Path.Combine(AppContext.BaseDirectory, Path.GetFileName(path)));
 
-    private void LoadAssembly(AssemblyLoadContext context, string path)
+    private void LoadAssembly(AssemblyLoadContext context, string path, string sha256, bool signatureVerified)
     {
         var assembly = context.LoadFromAssemblyPath(path);
         foreach (var type in assembly.GetTypes())
         {
-            if (!type.IsClass || type.IsAbstract || !typeof(IDeviceDriverProvider).IsAssignableFrom(type)) continue;
+            if (!type.IsClass || type.IsAbstract
+                || (!typeof(IDeviceDriverProvider).IsAssignableFrom(type) && !typeof(IScadaDriverPlugin).IsAssignableFrom(type))) continue;
             if (type.GetConstructor(Type.EmptyTypes) is null)
             {
-                _failures.Add(new DriverPluginLoadFailure(path, $"{type.FullName} 缺少公开无参构造器"));
+                _failures.Add(new DriverPluginLoadFailure(path, $"{type.FullName} 缺少公开无参构造器", "driver.constructor_missing"));
                 _log.LogWarning("驱动插件类型 {Type} 缺少公开无参构造器，已跳过", type.FullName);
                 continue;
             }
 
-            var provider = (IDeviceDriverProvider)Activator.CreateInstance(type)!;
+            IDeviceDriverProvider provider;
+            string pluginId;
+            int sdkVersion;
+            int protocolVersion;
+            string minimumRuntime;
+            if (typeof(IScadaDriverPlugin).IsAssignableFrom(type))
+            {
+                var prototype = (IScadaDriverPlugin)Activator.CreateInstance(type)!;
+                var violations = DriverSdkValidation.ValidatePlugin(prototype);
+                if (violations.Count > 0)
+                {
+                    var violation = violations[0];
+                    _failures.Add(new DriverPluginLoadFailure(path, $"{violation.Code}: {violation.Message}", violation.Code));
+                    _log.LogWarning("拒绝注册驱动 SDK 插件 {Name}（{File}）：{Reason}", prototype.PluginId, path, violation.Message);
+                    continue;
+                }
+                provider = new SdkPluginProvider(type, prototype);
+                pluginId = prototype.PluginId;
+                sdkVersion = prototype.SdkVersion;
+                protocolVersion = prototype.ProtocolVersion;
+                minimumRuntime = prototype.MinimumRuntimeVersion;
+            }
+            else
+            {
+                provider = (IDeviceDriverProvider)Activator.CreateInstance(type)!;
+                var capabilityViolations = DriverCapabilityCatalog.Validate(provider.Capabilities ?? DriverCapabilities.Default);
+                if (capabilityViolations.Count > 0)
+                {
+                    var violation = capabilityViolations[0];
+                    _failures.Add(new DriverPluginLoadFailure(path, $"{violation.Code}: {violation.Message}", violation.Code));
+                    _log.LogWarning("拒绝注册驱动插件 {Name}（{File}）：{Reason}", provider.Name, path, violation.Message);
+                    continue;
+                }
+                pluginId = provider.PluginId;
+                sdkVersion = provider.SdkVersion;
+                protocolVersion = provider.ProtocolVersion;
+                minimumRuntime = provider.MinimumRuntimeVersion;
+            }
+            if (!_pluginIds.Add(pluginId))
+            {
+                var reason = $"插件编号 {pluginId} 已存在，忽略 {path}";
+                _failures.Add(new DriverPluginLoadFailure(path, reason, "driver.plugin_id_duplicate"));
+                _log.LogWarning("驱动插件编号冲突：{Reason}", reason);
+                continue;
+            }
             if (!_policy.AllowsProtocol(provider.Protocol, out var protocolReason))
             {
-                _failures.Add(new DriverPluginLoadFailure(path, protocolReason!));
+                _pluginIds.Remove(pluginId);
+                _failures.Add(new DriverPluginLoadFailure(path, protocolReason!, "driver.protocol_override_required"));
                 _log.LogWarning("拒绝注册驱动插件 {Name}（{File}）：{Reason}", provider.Name, path, protocolReason);
                 continue;
             }
@@ -143,19 +253,22 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
             if (!capabilities.SupportsCurrentPlatform)
             {
                 var platformReason = $"插件声明的支持平台为 {string.Join("/", capabilities.SupportedPlatforms)}，当前平台 {DriverCapabilities.CurrentPlatform} 不受支持";
-                _failures.Add(new DriverPluginLoadFailure(path, platformReason));
+                _pluginIds.Remove(pluginId);
+                _failures.Add(new DriverPluginLoadFailure(path, platformReason, "driver.platform_unsupported"));
                 _log.LogWarning("拒绝注册驱动插件 {Name}（{File}）：{Reason}", provider.Name, path, platformReason);
                 continue;
             }
             if (_plugins.TryGetValue(provider.Protocol, out var existing))
             {
                 var reason = $"协议 {provider.Protocol} 已由 {existing.Provider.Name}（{existing.AssemblyPath}）提供，忽略 {provider.Name}（{path}）";
-                _failures.Add(new DriverPluginLoadFailure(path, reason));
+                _pluginIds.Remove(pluginId);
+                _failures.Add(new DriverPluginLoadFailure(path, reason, "driver.protocol_conflict"));
                 _log.LogWarning("驱动插件协议冲突：{Reason}", reason);
                 continue;
             }
 
-            _plugins[provider.Protocol] = new PluginEntry(provider, path);
+            _plugins[provider.Protocol] = new PluginEntry(provider, path, pluginId, sdkVersion, protocolVersion,
+                minimumRuntime, sha256, signatureVerified);
             _log.LogInformation("已加载驱动插件 {Name} {Version}（协议 {Protocol}，程序集 {File}）", provider.Name, provider.Version, provider.Protocol, path);
         }
     }

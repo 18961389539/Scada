@@ -21,6 +21,8 @@ public class AlarmEvent
     public long? EndTs { get; set; }
     public string? AckUser { get; set; }
     public long? AckTs { get; set; }
+    // 首次确认时填写的处理说明（严重报警必填）；后续补充说明走 AlarmActivity(comment)。
+    public string? AckNote { get; set; }
     public string Message { get; set; } = string.Empty;
     // 英文文案快照：界面按语言选择展示，规则删除后历史报警仍可读。
     public string? MessageEn { get; set; }
@@ -28,6 +30,24 @@ public class AlarmEvent
     public bool Shelved { get; set; }
     public bool Suppressed { get; set; }
     public string? SuppressReason { get; set; }
+    // 抑制来源：Condition（规则条件）/ Flood（报警洪水）/ Manual（人工抑制）/ Maintenance（设备维护自动屏蔽）。
+    public string? SuppressSource { get; set; }
+    public string? SuppressedBy { get; set; }
+    public long? SuppressedTs { get; set; }
+    // 人工抑制到期时间；为空表示需人工解除或随报警恢复结束。
+    public long? SuppressUntilTs { get; set; }
+    // 报警升级：未确认超时升级路由触发或人工升级后置位；确认后统一状态转为 Acknowledged。
+    public bool Escalated { get; set; }
+    public long? EscalatedTs { get; set; }
+    public int EscalationCount { get; set; }
+    // 因规则停用（OutOfService）结束的报警：统一状态为 OutOfService（确认后 Closed）。
+    public bool OutOfService { get; set; }
+    // 重复触发合并到同一条未关闭记录的次数（同一报警不会重复产生多条未关闭记录）。
+    public int MergedCount { get; set; }
+    // 报警洪水触发的系统级报警所属区域；普通测点/设备报警为空。
+    public int? FloodAreaId { get; set; }
+    // 触发/处理链路关联号：贯通报警活动、确认审计与通知投递追踪。
+    public string? CorrelationId { get; set; }
     public bool Chattering { get; set; }
     // 洪水片段首出：该片段内最早的一条应报警报警，用于快速定位根因。
     public bool FirstOut { get; set; }
@@ -48,6 +68,23 @@ public static class AlarmStates
     // 与 AlarmStateMachine.LifecycleOf 同一来源，避免状态字符串与状态转换表分叉。
     public static string Of(AlarmEvent alarm) => AlarmStateMachine.LifecycleOf(alarm).ToString();
 
+    // 统一报警状态（9 态）：Normal/Active/Acknowledged/Shelved/Suppressed/OutOfService/Returned/Escalated/Closed。
+    public static string Unified(AlarmEvent alarm) => AlarmStateMachine.StatusOf(alarm).ToString();
+
     // 是否需要向操作员报警（声光、外发）。
-    public static bool Annunciated(AlarmEvent alarm) => !alarm.Shelved && !alarm.Suppressed && !alarm.Chattering;
+    public static bool Annunciated(AlarmEvent alarm) => !alarm.OutOfService && !alarm.Shelved && !alarm.Suppressed && !alarm.Chattering;
+}
+
+// 统一报警状态名称常量，供接口、文档与状态机断言共用。
+public static class AlarmStatuses
+{
+    public const string Normal = "Normal";
+    public const string Active = "Active";
+    public const string Acknowledged = "Acknowledged";
+    public const string Shelved = "Shelved";
+    public const string Suppressed = "Suppressed";
+    public const string OutOfService = "OutOfService";
+    public const string Returned = "Returned";
+    public const string Escalated = "Escalated";
+    public const string Closed = "Closed";
 }

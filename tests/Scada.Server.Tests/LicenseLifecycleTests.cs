@@ -195,7 +195,9 @@ public sealed class LicenseLifecycleTests : IDisposable
         Assert.Equal("license_blocked", body.GetProperty("code").GetString());
         Assert.Equal(capability, body.GetProperty("capability").GetString());
         Assert.Equal("Denied", body.GetProperty("disposition").GetString());
-        Assert.Equal("Expired", body.GetProperty("status").GetString());
+        Assert.Equal(403, body.GetProperty("status").GetInt32());
+        Assert.Equal("Expired", body.GetProperty("details").GetProperty("status").GetString());
+        Assert.Equal("Expired", body.GetProperty("licenseStatus").GetString());
         Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("message").GetString()));
     }
 

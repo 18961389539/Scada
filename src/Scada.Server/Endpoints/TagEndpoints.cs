@@ -8,6 +8,9 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Services;
 using Scada.Server.Auth;
+using Scada.Server.Infrastructure.Authorization;
+using Scada.Server.Infrastructure.Paging;
+using Scada.Server.Infrastructure.Query;
 
 namespace Scada.Server.Endpoints;
 
@@ -98,9 +101,12 @@ public static class TagEndpoints
             CancellationToken cancellationToken) =>
         {
             var access = await http.GetAccessAsync();
+            var size = PageLimits.Resolve(access, take);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = await tags.QueryAsync(new TagQueryRequest(
                 deviceId, search, ParseIds(ids), ParseIds(deviceIds), quality, sort, order, skip, take,
                 includeAbnormal ?? true, state), access, cancellationToken);
+            sw.Stop();
             if (result.Paged)
             {
                 http.Response.Headers["X-Total-Count"] = result.Total.ToString();
@@ -109,6 +115,9 @@ public static class TagEndpoints
                 http.Response.Headers["X-Stale-Count"] = result.Stale.ToString();
                 http.Response.Headers["X-Missing-Count"] = result.Missing.ToString();
             }
+            PageGovernance.Apply(http, size, result.Items,
+                hasMore: result.Paged && result.Total > Math.Max(0, skip ?? 0) + result.Items.Count,
+                queryTimeMs: sw.Elapsed.TotalMilliseconds);
             return Results.Ok(result.Items);
         }).Produces<List<Tag>>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.For(AccessResource.Tag, AccessAction.List));
 
@@ -480,43 +489,78 @@ public static class TagEndpoints
             string? ids,
             string? deviceIds,
             string? quality,
+            bool? background,
             HttpContext http,
             IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
             IRealtimeCache cache,
             TagExcelService excel,
+            ExportJobService jobs,
             CancellationToken cancellationToken) =>
         {
             var access = await http.GetAccessAsync();
-            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            // 与列表相同的筛选（不含分页），再限制为当前用户有配置权限的区域。
-            var tagQuery = db.Tags.AsNoTracking();
-            if (deviceId is int exportDevice) tagQuery = tagQuery.Where(x => x.DeviceId == exportDevice);
+            // 权限条件直接下推到 SQL，只取当前用户有导出（配置）权限区域的测点。
+            var allowedDevices = TagVisibility.AllowedDeviceIds(access, Permission.Configure);
+            var globalExport = AreaVisibility.AllowedAreas(access, Permission.Configure) is null;
             var only = ParseIds(ids);
-            if (only is { Length: > 0 }) tagQuery = tagQuery.Where(x => only.Contains(x.Id));
             var deviceFilter = ParseIds(deviceIds);
-            if (deviceFilter is { Length: > 0 }) tagQuery = tagQuery.Where(x => x.DeviceId != null && deviceFilter.Contains(x.DeviceId.Value));
-            if (!string.IsNullOrWhiteSpace(search))
+            IQueryable<Tag> QueryFor(ConfigDbContext db)
             {
-                var keyword = search.Trim();
-                var namedDevices = await db.Devices.AsNoTracking().Where(x => x.Name.Contains(keyword)).Select(x => x.Id).ToListAsync(cancellationToken);
-                tagQuery = tagQuery.Where(x => x.Name.Contains(keyword) || (x.Description != null && x.Description.Contains(keyword))
-                    || (x.DeviceId != null && namedDevices.Contains(x.DeviceId.Value)));
+                IQueryable<Tag> tagQuery = db.Tags.AsNoTracking()
+                .Where(tag => tag.DeviceId != null && (globalExport || allowedDevices.Contains(tag.DeviceId.Value)));
+                if (deviceId is int exportDevice) tagQuery = tagQuery.Where(x => x.DeviceId == exportDevice);
+                if (only is { Length: > 0 }) tagQuery = tagQuery.Where(x => only.Contains(x.Id));
+                if (deviceFilter is { Length: > 0 }) tagQuery = tagQuery.Where(x => x.DeviceId != null && deviceFilter.Contains(x.DeviceId.Value));
+                if (!string.IsNullOrWhiteSpace(search))
+                {
+                    var keyword = search.Trim();
+                    var namedDevices = db.Devices.AsNoTracking().Where(x => x.Name.Contains(keyword)).Select(x => x.Id);
+                    tagQuery = tagQuery.Where(x => x.Name.Contains(keyword) || (x.Description != null && x.Description.Contains(keyword))
+                        || (x.DeviceId != null && namedDevices.Contains(x.DeviceId.Value)));
+                }
+                return tagQuery;
             }
-            var devices = (await db.Devices.AsNoTracking().ToListAsync(cancellationToken)).Where(x => access.Allows(AccessResource.Tag, AccessAction.Export, x.AreaId)).ToList();
-            var visible = devices.Select(x => x.Id).ToHashSet();
-            var tags = (await tagQuery.ToListAsync(cancellationToken)).Where(x => x.DeviceId is int d && visible.Contains(d)).ToList();
-            tags = quality switch
+            var maxRows = jobs.MaxExportRows;
+            var fileName = $"tags_{DateTime.Now:yyyyMMddHHmmss}.xlsx";
+            const string contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            int? estimated;
+            if (background == true) estimated = null;
+            else
             {
-                "good" => tags.Where(tag => cache.Get(tag.Id) is { Quality: TagQuality.Good }).ToList(),
-                "abnormal" => tags.Where(tag => cache.Get(tag.Id) is not { Quality: TagQuality.Good }).ToList(),
-                _ => tags
-            };
-            var usedDevices = devices.Where(d => tags.Any(tag => tag.DeviceId == d.Id)).ToList();
-            var bytes = excel.Export(usedDevices, tags);
-            return Results.File(
-                bytes,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                $"tags_{DateTime.Now:yyyyMMddHHmmss}.xlsx");
+                await using var countDb = await contextFactory.CreateDbContextAsync(cancellationToken);
+                estimated = await QueryFor(countDb).CountAsync(cancellationToken);
+            }
+
+            async Task<byte[]> BuildAsync(ExportJobContext ctx, CancellationToken token)
+            {
+                await using var exportDb = await contextFactory.CreateDbContextAsync(token);
+                var tagQuery = QueryFor(exportDb);
+                var tags = new List<Tag>();
+                var chunk = jobs.ChunkSize;
+                for (var offset = 0; offset < maxRows; offset += chunk)
+                {
+                    var rows = await tagQuery.OrderBy(tag => tag.Id).Skip(offset).Take(chunk).ToListAsync(token);
+                    if (rows.Count == 0) break;
+                    foreach (var tag in rows)
+                    {
+                        if (quality == "good" && cache.Get(tag.Id) is not { Quality: TagQuality.Good }) continue;
+                        if (quality == "abnormal" && cache.Get(tag.Id) is { Quality: TagQuality.Good }) continue;
+                        tags.Add(tag);
+                        if (tags.Count >= maxRows) break;
+                    }
+                    ctx.Report(tags.Count, estimated);
+                    if (tags.Count >= maxRows || rows.Count < chunk) break;
+                    // 分片之间让出线程，避免长事务与大结果集阻塞普通查询。
+                    await Task.Delay(5, token);
+                }
+                var usedDeviceIds = tags.Where(tag => tag.DeviceId is int).Select(tag => tag.DeviceId!.Value)
+                    .Distinct().Take(2000).ToArray();
+                var usedDevices = usedDeviceIds.Length == 0
+                    ? []
+                    : await exportDb.Devices.AsNoTracking().Where(d => usedDeviceIds.Contains(d.Id)).ToListAsync(token);
+                return await Task.Run(() => excel.Export(usedDevices, tags), token);
+            }
+
+            return await jobs.DispatchAsync(http, "tags", fileName, contentType, estimated, BuildAsync, background, cancellationToken);
         }).RequireAuthorization(AccessPolicies.For(AccessResource.Tag, AccessAction.Export));
 
         group.MapPost("/import/preview", async (

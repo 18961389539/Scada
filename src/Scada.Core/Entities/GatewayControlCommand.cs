@@ -19,13 +19,19 @@ public sealed class GatewayControlCommand
     public string State { get; set; } = "Queued";
     public int UserId { get; set; }
     public string UserName { get; set; } = "";
+    public string? IdempotencyKey { get; set; }
+    public long RequestedAt { get; set; }
+    public string? ExpectedDeviceState { get; set; }
+    public string? InterlockSnapshot { get; set; }
     [Sensitive]
     [JsonIgnore] public string? ProtectedExecutionToken { get; set; }
     [Sensitive]
     [JsonIgnore] public string? ExecutionTokenHash { get; set; }
     public string? ResultJson { get; set; }
     public string? ErrorCode { get; set; }
+    public string? ResultCode { get; set; }
     public string? CorrelationId { get; set; }
     [JsonIgnore] public string? ReceiptHash { get; set; }
+    public long? ExecutedAt { get; set; }
     public long? CompletedTs { get; set; }
 }

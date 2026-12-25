@@ -10,6 +10,7 @@ using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Server.Endpoints;
+using Scada.Server.Devices.Validators;
 using Scada.Server.Services;
 
 namespace Scada.Server.Tests;
@@ -319,13 +320,13 @@ public partial class GatewayCenterTests
         var paths = new MutablePaths();
         var primary = new Device { Id = 1, Name = "主", GatewayId = 10, AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, GatewayId = 20, Host = "10.0.0.8", Port = 502 }] };
         var onlyStandby = new Device { Id = 2, Name = "备", GatewayId = 11, AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, GatewayId = 10, Host = "10.0.0.9", Port = 502 }] };
-        var onPrimary = DeviceEndpoints.FilterByActiveGateway([primary, onlyStandby], paths, 10);
+        var onPrimary = DeviceRules.FilterByActiveGateway([primary, onlyStandby], paths, 10);
         Assert.Equal(primary.Id, Assert.Single(onPrimary).Id);
         Assert.False(onPrimary[0].ConfiguredStandby);
         Assert.Equal(10, onPrimary[0].ActiveGatewayId);
 
         paths.Path = AcquisitionPathKind.Standby;
-        var onStandby = DeviceEndpoints.FilterByActiveGateway([primary, onlyStandby], paths, 10);
+        var onStandby = DeviceRules.FilterByActiveGateway([primary, onlyStandby], paths, 10);
         var marked = Assert.Single(onStandby);
         Assert.Equal(onlyStandby.Id, marked.Id);
         Assert.True(marked.ConfiguredStandby);

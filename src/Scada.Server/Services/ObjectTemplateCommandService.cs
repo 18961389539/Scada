@@ -55,6 +55,7 @@ public sealed class ObjectTemplateCommandService
         var text = name?.Trim() ?? "";
         if (text.Length is 0 or > 100)
             return ObjectTemplateCommandResult.Failed(ObjectTemplateCommandError.InvalidName, InvalidNameMessage);
+        var migration = ObjectTemplateCodec.Migrate(document);
         var errors = ObjectTemplateValidator.Validate(document, false).ToArray();
         if (errors.Length > 0)
             return ObjectTemplateCommandResult.Failed(ObjectTemplateCommandError.InvalidDocument, InvalidDraftMessage, errors: errors);
@@ -79,7 +80,8 @@ public sealed class ObjectTemplateCommandService
         row.UpdatedTs = now;
         row.UpdatedBy = actorName;
         var action = creating ? $"创建对象模板 {row.Name}" : $"保存对象模板 {row.Name} r{row.Revision}";
-        AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, action, row.Id, now), creating ? () => row.Id : null);
+        AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, action, row.Id, now,
+            new { revision = row.Revision, schemaVersion = document.SchemaVersion, migration }), creating ? () => row.Id : null);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -101,11 +103,10 @@ public sealed class ObjectTemplateCommandService
         if (row.Revision != revision)
             return ObjectTemplateCommandResult.Failed(ObjectTemplateCommandError.Conflict, ConflictMessage, row);
 
-        ObjectTemplateDocument? document;
-        try { document = ObjectTemplateJson.Read<ObjectTemplateDocument>(row.DraftJson); }
-        catch (JsonException ex)
+        if (!ObjectTemplateCodec.TryParse(row.DraftJson, out var document, out var migration, out var parseError))
         {
-            return ObjectTemplateCommandResult.Failed(ObjectTemplateCommandError.InvalidDocument, "Stored draft cannot be parsed: " + ex.Message, row);
+            return ObjectTemplateCommandResult.Failed(ObjectTemplateCommandError.InvalidDocument,
+                "Stored draft cannot be parsed: " + (parseError ?? "invalid"), row);
         }
 
         var errors = ObjectTemplateValidator.Validate(document, true).ToList();
@@ -116,6 +117,8 @@ public sealed class ObjectTemplateCommandService
             return ObjectTemplateCommandResult.Failed(ObjectTemplateCommandError.InvalidDocument, InvalidPublishMessage, row, errors);
 
         var now = ScadaTime.NowMs();
+        if (migration.Changed)
+            row.DraftJson = ObjectTemplateJson.Write(document);
         row.LatestVersion++;
         row.Revision++;
         row.UpdatedTs = now;
@@ -125,7 +128,8 @@ public sealed class ObjectTemplateCommandService
             TemplateId = row.Id, Version = row.LatestVersion, DocumentJson = row.DraftJson,
             CreatedTs = now, CreatedBy = actorName
         });
-        AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, $"发布对象模板 {row.Name} v{row.LatestVersion}", row.Id, now));
+        AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, $"发布对象模板 {row.Name} v{row.LatestVersion}", row.Id, now,
+            new { version = row.LatestVersion, revision = row.Revision, schemaVersion = document?.SchemaVersion, migration }));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -138,10 +142,11 @@ public sealed class ObjectTemplateCommandService
         return ObjectTemplateCommandResult.Ok(row);
     }
 
-    private static OperationLog WriteAudit(string actorName, int? actorUserId, string action, int templateId, long ts) =>
+    private static OperationLog WriteAudit(string actorName, int? actorUserId, string action, int templateId, long ts, object? details = null) =>
         new()
         {
             UserId = actorUserId, UserName = actorName, Ts = ts, Action = action,
-            Result = "成功", TargetType = "DeviceObjectTemplate", TargetId = templateId == 0 ? null : templateId.ToString()
+            Result = "成功", TargetType = "DeviceObjectTemplate", TargetId = templateId == 0 ? null : templateId.ToString(),
+            Details = details is null ? null : JsonSerializer.Serialize(details, new JsonSerializerOptions(JsonSerializerDefaults.Web))
         };
 }

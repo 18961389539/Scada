@@ -1,0 +1,113 @@
+{
+  "TestName": "browser-end-to-end-latency",
+  "GeneratedAtUtc": "2026-12-25T18:10:22.595Z",
+  "PushIntervalMs": 100,
+  "PollIntervalMs": 100,
+  "Samples": {
+    "Frames": 120,
+    "DomEvents": 120,
+    "Paired": 119
+  },
+  "BusLatencyNote": "本报告只包含真实浏览器页面侧指标（推送/渲染/端到端延迟）。总线延迟（RealtimeBus 发布→UI 订阅端消费，不含 SignalR/浏览器/渲染）由 C# 耐力测试报告单独测量并归档，二者口径不同，不得互相替代。",
+  "Latencies": [
+    {
+      "Metric": "推送延迟",
+      "MeasurementScope": "服务端帧经同机 WebSocket 代理转发 → 页面 WebSocket 收到并回执（真实服务 + 真实浏览器，同机时钟；含代理转发与回执通道开销）",
+      "Target": "P95 < 200 ms",
+      "FullPeriod": {
+        "P50Ms": 1.54,
+        "P95Ms": 2.38,
+        "P99Ms": 3.74,
+        "MaxMs": 4.83,
+        "TotalSamples": 119,
+        "SampledSamples": 119
+      },
+      "Last5Minutes": {
+        "P50Ms": 1.54,
+        "P95Ms": 2.38,
+        "P99Ms": 3.74,
+        "MaxMs": 4.83,
+        "TotalSamples": 119,
+        "SampledSamples": 119
+      },
+      "HourlyTrend": [
+        {
+          "HourIndex": 0,
+          "StartSeconds": 0,
+          "EndSeconds": 12,
+          "TotalSamples": 119,
+          "P50Ms": 1.54,
+          "P95Ms": 2.38,
+          "P99Ms": 3.74,
+          "MaxMs": 4.83
+        }
+      ]
+    },
+    {
+      "Metric": "渲染延迟",
+      "MeasurementScope": "浏览器 WebSocket 收到 → 页面 DOM 更新（MutationObserver）",
+      "Target": "P95 < 100 ms",
+      "FullPeriod": {
+        "P50Ms": 1.7,
+        "P95Ms": 4.5,
+        "P99Ms": 16.2,
+        "MaxMs": 18.1,
+        "TotalSamples": 119,
+        "SampledSamples": 119
+      },
+      "Last5Minutes": {
+        "P50Ms": 1.7,
+        "P95Ms": 4.5,
+        "P99Ms": 16.2,
+        "MaxMs": 18.1,
+        "TotalSamples": 119,
+        "SampledSamples": 119
+      },
+      "HourlyTrend": [
+        {
+          "HourIndex": 0,
+          "StartSeconds": 0,
+          "EndSeconds": 12,
+          "TotalSamples": 119,
+          "P50Ms": 1.7,
+          "P95Ms": 4.5,
+          "P99Ms": 16.2,
+          "MaxMs": 18.1
+        }
+      ]
+    },
+    {
+      "Metric": "端到端延迟",
+      "MeasurementScope": "采集完成时间戳 → 页面 DOM 显示（经 SignalR 推送、浏览器与 Vue 更新）",
+      "Target": "P95 < 500 ms",
+      "FullPeriod": {
+        "P50Ms": 98.4,
+        "P95Ms": 114,
+        "P99Ms": 114.7,
+        "MaxMs": 115.3,
+        "TotalSamples": 119,
+        "SampledSamples": 119
+      },
+      "Last5Minutes": {
+        "P50Ms": 98.4,
+        "P95Ms": 114,
+        "P99Ms": 114.7,
+        "MaxMs": 115.3,
+        "TotalSamples": 119,
+        "SampledSamples": 119
+      },
+      "HourlyTrend": [
+        {
+          "HourIndex": 0,
+          "StartSeconds": 0,
+          "EndSeconds": 12,
+          "TotalSamples": 119,
+          "P50Ms": 98.4,
+          "P95Ms": 114,
+          "P99Ms": 114.7,
+          "MaxMs": 115.3
+        }
+      ]
+    }
+  ]
+}

@@ -15,32 +15,25 @@
     <el-alert v-if="librariesError" :title="librariesError" type="warning" :closable="false" show-icon data-test="calc-job-libraries-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="calc-job-action-error" />
     <p class="page-desc">{{ $t('calcJobsView.accumulatorsEquipmentRunningHoursEnergy') }}</p>
-    <el-table :data="filtered" v-loading="loading" row-key="job.id" :empty-text="readError && !filtered.length ? readError : $t('calcJobsView.noCalculationJobsYet')" data-test="calc-job-table">
-      <el-table-column :label="$t('calcJobsView.job')" min-width="170" show-overflow-tooltip><template #default="{ row }"><strong>#{{ row.job.id }} · {{ row.job.name }}</strong>
-        <div class="tiny" :class="row.subtitle.warn ? 'warn' : 'muted'" data-test="calc-job-version">{{ row.subtitle.text }}</div></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.inputPeriod')" min-width="160" show-overflow-tooltip><template #default="{ row }">
-        <span v-if="!isScript(row.job.kind)">#{{ row.job.inputTagId }} {{ tagName(row.job.inputTagId) }}</span><span v-else>{{ $t('calcJobsView.readWrite', [describeTags(row.job.readTags) || $t('calcJobsView.none'), describeTags(row.job.writeTags) || $t('calcJobsView.none')]) }}</span>
-        <div class="tiny muted">{{ $t('calcJobsView.msReset', [row.job.enabled ? $t('calcJobsView.enable') : $t('calcJobsView.disable'), row.job.intervalMs, resetLabels[row.job.resetPeriod as CalcResetPeriod]]) }}</div></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.currentResult')" min-width="260" show-overflow-tooltip><template #default="{ row }">
-        <div v-for="output in row.outputs" :key="output.tagId" class="tiny"><code>{{ output.name }}</code> = <strong>{{ value(row, output.name) }}</strong> <span class="muted">#{{ output.tagId }}</span></div>
-        <template v-if="row.quality"><el-tag :type="row.quality.type" size="small" effect="plain" data-test="calc-job-quality">{{ row.quality.text }}</el-tag>
-          <div v-if="row.quality.lastTs" class="tiny muted" data-test="calc-job-last-input">{{ $t('calcJobsView.lastGoodInput', [formatTime(row.quality.lastTs)]) }}</div></template>
-        <el-tag v-if="row.status?.values?.maintenanceDue === 1" type="danger" size="small">{{ $t('calcJobsView.maintenanceDue') }}</el-tag></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.periodHint')" min-width="200" show-overflow-tooltip><template #default="{ row }"><div class="tiny">{{ row.status?.periodKey || '--' }}</div>
-        <el-tag v-if="row.status?.isRunning" type="warning" size="small">{{ $t('calcJobsView.scriptRunning') }}</el-tag>
-        <div class="tiny" :class="row.status?.lastError ? 'danger' : 'muted'">{{ row.status?.lastError || row.status?.lastEvent || '' }}</div>
-        <div v-if="row.status?.lastScriptMs != null" class="tiny muted">{{ row.job.kind === 'CSharp' ? `${row.status.lastScriptMs.toFixed(2)} ms` : $t('calcJobsView.scriptStepsMs', [row.status.lastScriptSteps, row.status.lastScriptMs.toFixed(2)]) }}</div></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.actions')" width="400"><template #default="{ row }">
-        <el-button v-if="row.outputs.length" link type="primary" data-test="calc-job-explain" @click="router.push({ path: '/calculations/explain', query: { tagId: row.outputs[0].tagId } })">{{ $t('calculationExplain.open') }}</el-button>
-        <el-button v-if="row.job.kind === 'CSharp'" link data-test="calc-job-executions" @click="openExecutions(row)">{{ $t('designReview2.scriptExecutions') }}</el-button>
-        <el-button link data-test="calc-job-settlement" @click="openSettlements(row)">{{ $t('shiftSettlement.open') }}</el-button>
-        <el-button v-if="canEditArea(row.job.areaId)" link type="primary" @click="open(row.job)">{{ $t('calcJobsView.edit') }}</el-button>
-        <el-button link @click="showSnapshots(row.job)">{{ $t('calcJobsView.snapshot') }}</el-button>
-        <el-button v-if="canControlArea(row.job.areaId) && !isScript(row.job.kind)" link @click="reset(row)">{{ $t('calcJobsView.reset') }}</el-button>
-        <el-button v-if="canControlArea(row.job.areaId) && Object.keys(row.status?.pendingWrites ?? {}).length" link type="warning" :disabled="row.status?.isRunning" data-test="calc-job-acknowledge" @click="acknowledge(row.job)">{{ $t('calcJobsView.acknowledgeWrites') }}</el-button>
-        <el-button v-if="canControlArea(row.job.areaId) && row.job.kind === 'RunHours'" link @click="maintenance(row.job)">{{ $t('calcJobsView.maintenanceDone') }}</el-button>
-        <el-button v-if="canEditArea(row.job.areaId)" link type="danger" @click="remove(row.job)">{{ $t('calcJobsView.delete') }}</el-button></template></el-table-column>
-    </el-table>
+    <CalcJobTable
+      :rows="filtered"
+      :loading="loading"
+      :read-error="readError"
+      :tag-name="tagName"
+      :describe-tags="describeTags"
+      :can-edit-area="canEditArea"
+      :can-control-area="canControlArea"
+      :value="value"
+      @explain="openExplain"
+      @executions="openExecutions"
+      @settlements="openSettlements"
+      @edit="open"
+      @snapshots="showSnapshots"
+      @reset="reset"
+      @acknowledge="acknowledge"
+      @maintenance="maintenance"
+      @remove="remove"
+    />
   </div>
 
   <el-dialog
@@ -511,44 +504,78 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, VideoPlay } from '@element-plus/icons-vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { calculationInsightApi, type CalculationCompareResult, type ShiftSettlement, type ShiftSettlementCompareResult, type ShiftSettlementRecomputeResult } from '../api/calculationInsight'
-import { calcJobApi, type CalcJob, type CalcJobExecution, type CalcJobInfo, type CalcJobInput, type CalcJobKind, type CalcJobPublication, type CalcJobSnapshot, type CalcResetPeriod, type CalcTrigger, type CSharpScriptCapabilities, type CSharpScriptCheck, type ScriptDiagnosticSpan, type ScriptJobReference, type ScriptLibrary, type ScriptPreviewSample, type ScriptReferenceList } from '../api/calcJobs'
+import { calcJobApi, type CalcJob, type CalcJobExecution, type CalcJobInfo, type CalcJobInput, type CalcJobKind, type CalcJobPublication, type CalcJobSnapshot, type CSharpScriptCheck, type ScriptDiagnosticSpan, type ScriptJobReference, type ScriptLibrary, type ScriptPreviewSample, type ScriptReferenceList } from '../api/calcJobs'
 import { scriptSnippets } from '../components/scriptSnippets'
-import { areaApi, deviceApi, tagApi } from '../api'
 import { errorMessage } from '../api/http'
 import TagSelect from '../components/TagSelect.vue'
 import { formatTime, formatValue } from '../utils'
 import { can } from '../access/policies'
-import { usePolling } from '../composables/usePolling'
 import { useAuthStore } from '../stores/auth'
-import type { Area, Device, Tag } from '../types'
 import { tr } from '../i18n'
+import CalcJobTable from './calcjobs/CalcJobTable.vue'
+import {
+  bandLabels,
+  createEmptyCalcJobInput,
+  hasScriptDrift,
+  kindHelp,
+  kindLabels,
+  libraryFunctionHints,
+  lineDiff,
+  localFunctions,
+  nameSet,
+  parseCheckValues as parseValues,
+  previewQualities,
+  publishedLibraryBundle,
+  resetLabels,
+  scriptLimits,
+  snapshotText,
+  tagIdsFromText,
+  tokenFor as tokenForTag,
+  tokenSet,
+  triggerLabel,
+  triggerOptions
+} from './calcjobs/calcJobs.mapper'
+import { useCalcJobsQuery } from './calcjobs/useCalcJobsQuery'
 
 const auth = useAuthStore()
 const router = useRouter()
 const ScriptCodeEditor = defineAsyncComponent(() => import('../components/ScriptCodeEditor.vue'))
-const isScript = (kind: CalcJobKind) => kind === 'Script' || kind === 'CSharp'
 const canEditArea = (areaId: number) => can(auth.user, 'Configure', areaId)
 const canControlArea = (areaId: number) => can(auth.user, 'Control', areaId)
+const saving = ref(false), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
+const {
+  tags,
+  devices,
+  areas,
+  search,
+  automatic,
+  libraries,
+  capabilities,
+  capabilitiesError,
+  loading,
+  readError,
+  areasError,
+  devicesError,
+  actionError,
+  librariesError,
+  filtered,
+  tagName,
+  describeTags,
+  resolve,
+  loadCatalog,
+  refresh
+} = useCalcJobsQuery({ isEditorOpen: () => editor.value })
+const isScript = (kind: CalcJobKind) => kind === 'Script' || kind === 'CSharp'
+const limits = scriptLimits
+const help = kindHelp
 const configurableAreas = computed(() => areas.value.filter((a) => canEditArea(a.id)))
-const kindLabels: Record<CalcJobKind, string> = { Accumulator: tr('calcJobsView.accumulator'), RunHours: tr('calcJobsView.runningHours'), Energy: tr('calcJobsView.energyIntegration'), Script: tr('calcJobsView.restrictedScript'), CSharp: tr('calcJobsView.csharpKind') }
 const availableKinds = computed(() => Object.entries(kindLabels).filter(([kind]) => kind !== 'Script' || editing.value !== null))
-const resetLabels: Record<CalcResetPeriod, string> = { None: tr('calcJobsView.noReset'), Shift: tr('calcJobsView.perShift'), Day: tr('calcJobsView.daily'), Month: tr('calcJobsView.monthly') }
-const bandLabels: Record<string, string> = { sharp: tr('calcJobsView.peak'), peak: tr('calcJobsView.high'), flat: tr('calcJobsView.flat'), valley: tr('calcJobsView.valley') }
-const help: Record<CalcJobKind, string> = {
-  Accumulator: tr('calcJobsView.pulseAccumulatesCountDifferencesWraps'),
-  RunHours: tr('calcJobsView.inputAboveThresholdCountsAs'),
-  Energy: tr('calcJobsView.powerIntegratedTrapezoidallyIntoEnergy'),
-  Script: '', CSharp: ''
-}
-const limits = tr('calcJobsView.text100kSteps50Ms')
-const rows = ref<CalcJobInfo[]>([]), tags = ref<Tag[]>([]), devices = ref<Device[]>([]), areas = ref<Area[]>([]), search = ref(''), automatic = ref(true)
-const libraries = ref<ScriptLibrary[]>([]), libraryUsersById = ref<Record<number, ScriptJobReference[]>>({}), libraryDialog = ref(false), librarySaving = ref(false), libraryError = ref('')
+const libraryUsersById = ref<Record<number, ScriptJobReference[]>>({}), libraryDialog = ref(false), librarySaving = ref(false), libraryError = ref('')
 const libraryForm = ref<{ id: number | null; name: string; source: string; revision: number }>({ id: null, name: '', source: '', revision: 0 })
 const references = ref<ScriptReferenceList | null>(null)
-const referencesError = ref(''), referencesJobId = ref<number | null>(null), librariesError = ref(''), devicesError = ref('')
+const referencesError = ref(''), referencesJobId = ref<number | null>(null)
 const rollbackDialog = ref(false), rollbackHistory = ref<CalcJobPublication[]>([])
 const executionsDialog = ref(false), executions = ref<CalcJobExecution[]>([]), executionsJob = ref<CalcJobInfo | null>(null), executionsError = ref('')
-const loading = ref(false), saving = ref(false), readError = ref(''), areasError = ref(''), actionError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
 const snapshotDialog = ref(false), snapshots = ref<CalcJobSnapshot[]>([]), snapshotJob = ref<CalcJob | null>(null), snapshotError = ref('')
 // 复位影响预览：复位只清本周期量（键名以 period 开头的输出），终身累计保持不变。
 const resetDialog = ref(false), resetting = ref(false), resetRow = ref<CalcJobInfo | null>(null)
@@ -561,7 +588,6 @@ const resetImpact = computed(() => {
   return { periodKey: resetRow.value?.status?.periodKey ?? '', zeroed, kept }
 })
 const tou = ref<{ band: string; start: string; end: string }[]>([])
-const capabilities = ref<CSharpScriptCapabilities | null>(null), capabilitiesError = ref('')
 const checking = ref<'compile' | 'preview' | null>(null), checkResult = ref<CSharpScriptCheck | null>(null), diagnostics = ref<string[]>([]), spans = ref<ScriptDiagnosticSpan[]>([]), previewResult = ref(false)
 const scriptEditor = ref<{ reveal: (line: number, column: number) => void; insertSnippet: (snippet: string) => void } | null>(null)
 const libraryEditor = ref<{ reveal: (line: number, column: number) => void } | null>(null)
@@ -574,7 +600,6 @@ const libraryPassed = ref(false)
 const diffDialog = ref(false)
 const sourcePreview = ref<CalcJobPublication | null>(null)
 const scriptSetup = ref<string[]>([])
-const previewQualities = ['Good', 'Bad', 'Uncertain', 'CommFailure', 'Stale']
 let checkController: AbortController | undefined
 let libraryController: AbortController | undefined
 let compileTimer = 0
@@ -596,76 +621,12 @@ const libraryDraftDiffers = computed(() => {
   return !!current && current.publishedRevision > 0 && libraryForm.value.source !== current.publishedSource
 })
 const csharpBlocked = computed(() => form.kind === 'CSharp' && (!capabilities.value?.enabled || capabilities.value?.licensed === false))
-function tokenSet(text: string): string {
-  return text.split(/[,;\s]+/).map(item => item.trim()).filter(Boolean).map(token => {
-    const id = resolveToken(token)
-    return id == null ? token : `#${id}`
-  }).sort().join(',')
-}
-function nameSet(text: string): string {
-  return text.split(/[,;\s]+/).map(item => item.trim()).filter(Boolean).sort().join(',')
-}
-// 草稿与已发布副本是否不一致。列表与编辑器共用同一套字段比较，避免两处漂移口径不同。
-// 参数只取比较用到的字段，草稿表单（CalcJobInput）与列表行（CalcJob）都能传入。
-type ScriptReleaseFields = Pick<CalcJob,
-  'script' | 'publishedScript' | 'readTags' | 'publishedReadTags' | 'writeTags' | 'publishedWriteTags'
-  | 'historyWindowSec' | 'publishedHistoryWindowSec' | 'alarmSnapshot' | 'publishedAlarmSnapshot'
-  | 'libraries' | 'publishedLibraries' | 'trigger' | 'publishedTrigger'
-  | 'intervalMs' | 'publishedIntervalMs' | 'changeDeadband' | 'publishedChangeDeadband'
-  | 'changeCooldownMs' | 'publishedChangeCooldownMs' | 'alarmMinLevel' | 'publishedAlarmMinLevel'
-  | 'alarmOnRaise' | 'publishedAlarmOnRaise' | 'alarmOnAck' | 'publishedAlarmOnAck'
-  | 'alarmOnRecover' | 'publishedAlarmOnRecover' | 'publishedRevision'>
-function hasScriptDrift(job: ScriptReleaseFields): boolean {
-  return job.publishedRevision > 0 && (
-    job.script !== job.publishedScript
-    || tokenSet(job.readTags) !== tokenSet(job.publishedReadTags)
-    || tokenSet(job.writeTags) !== tokenSet(job.publishedWriteTags)
-    || job.historyWindowSec !== job.publishedHistoryWindowSec
-    || job.alarmSnapshot !== job.publishedAlarmSnapshot
-    || nameSet(job.libraries) !== nameSet(job.publishedLibraries)
-    || job.trigger !== job.publishedTrigger
-    || job.intervalMs !== job.publishedIntervalMs
-    || job.changeDeadband !== job.publishedChangeDeadband
-    || job.changeCooldownMs !== job.publishedChangeCooldownMs
-    || job.alarmMinLevel !== job.publishedAlarmMinLevel
-    || job.alarmOnRaise !== job.publishedAlarmOnRaise
-    || job.alarmOnAck !== job.publishedAlarmOnAck
-    || job.alarmOnRecover !== job.publishedAlarmOnRecover)
-}
-// 列表副标题：脚本类优先说明现场实际运行的版本（已发布副本），草稿未发布时明确标注。
-// 非脚本任务没有发布机制，运行的就是当前定义，直接显示定义版本号。
-function jobSubtitle(job: CalcJob): { text: string; warn: boolean } {
-  const kind = kindLabels[job.kind]
-  const area = areaName(job.areaId)
-  if (!isScript(job.kind)) return { text: tr('calcJobsView.revision', [kind, area, job.revision]), warn: false }
-  if (!job.publishedRevision) return { text: tr('calcJobsView.versionUnpublished', [kind, area]), warn: true }
-  if (hasScriptDrift(job)) return { text: tr('calcJobsView.versionRunningDraft', [kind, area, job.publishedRevision, job.revision]), warn: true }
-  return { text: tr('calcJobsView.versionRunning', [kind, area, job.publishedRevision]), warn: false }
-}
-// 累计值的数据来源标注：本周期是否含估算（保持/按零）或跳过，并给出最后有效输入时间。脚本任务的值由脚本决定，不标注。
-function durationText(sec: number): string {
-  if (sec < 60) return `${Math.round(sec)}s`
-  if (sec < 3600) return `${Math.round(sec / 60)}min`
-  return `${(sec / 3600).toFixed(1)}h`
-}
-function qualityNote(row: CalcJobInfo): { text: string; type: 'success' | 'warning' | 'danger'; lastTs: number | null } | null {
-  const status = row.status
-  if (!status || isScript(row.job.kind)) return null
-  const hold = status.holdSec ?? 0, zero = status.zeroSec ?? 0, skip = status.skipSec ?? 0
-  const lastTs = status.lastGoodInputTs ?? null
-  if (hold <= 0 && zero <= 0 && skip <= 0) return { text: tr('calcJobsView.measured'), type: 'success', lastTs }
-  const parts: string[] = []
-  if (hold > 0) parts.push(tr('calcJobsView.heldFor', [durationText(hold)]))
-  if (zero > 0) parts.push(tr('calcJobsView.zeroedFor', [durationText(zero)]))
-  if (skip > 0) parts.push(tr('calcJobsView.skippedFor', [durationText(skip)]))
-  return { text: parts.join(' · '), type: skip > 0 ? 'danger' : 'warning', lastTs }
-}
-const publishedDrift = computed(() => hasScriptDrift(form))
+const publishedDrift = computed(() => hasScriptDrift(form, resolve))
 const scriptDiffLines = computed(() => diffDialog.value ? lineDiff(form.publishedScript || '', form.script || '') : [])
 const driftNotes = computed(() => {
   const notes: string[] = []
-  if (tokenSet(form.readTags) !== tokenSet(form.publishedReadTags)) notes.push(tr('calcJobsView.readableTags'))
-  if (tokenSet(form.writeTags) !== tokenSet(form.publishedWriteTags)) notes.push(tr('calcJobsView.writableTags'))
+  if (tokenSet(form.readTags, resolve) !== tokenSet(form.publishedReadTags, resolve)) notes.push(tr('calcJobsView.readableTags'))
+  if (tokenSet(form.writeTags, resolve) !== tokenSet(form.publishedWriteTags, resolve)) notes.push(tr('calcJobsView.writableTags'))
   if (form.trigger !== form.publishedTrigger) notes.push(tr('designReview2.scriptTrigger'))
   if (form.intervalMs !== form.publishedIntervalMs) notes.push(tr('calcJobsView.periodMs'))
   if (form.historyWindowSec !== form.publishedHistoryWindowSec) notes.push(tr('designReview2.scriptHistory'))
@@ -678,46 +639,19 @@ const driftNotes = computed(() => {
 })
 const libraryBundleDrift = computed(() => {
   if (form.kind !== 'CSharp' || !form.publishedRevision) return false
-  const names = form.publishedLibraries.split(/[,;\s]+/).map(item => item.trim()).filter(Boolean)
-  const bundle = names.map(name => libraries.value.find(item => item.name === name)?.publishedSource ?? '\0').join('\n')
-  return bundle !== form.publishedLibrarySource
+  return publishedLibraryBundle(form, libraries.value) !== form.publishedLibrarySource
 })
 const staleCalls = computed(() => {
   if (!isScript(form.kind)) return []
   const code = form.script.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
   const found = new Set<string>()
   for (const match of code.matchAll(/context\s*\.\s*(?:ReadSample|History|Read|Write)\s*\(\s*"([^"\\]*)"/g)) found.add(match[1])
-  return [...found].filter(token => resolveToken(token) == null)
+  return [...found].filter(token => resolve(token) == null)
 })
-function resolveToken(token: string): number | null {
-  const text = token.trim()
-  if (!text) return null
-  if (text.includes('/')) {
-    const slash = text.indexOf('/')
-    const device = devices.value.find(item => item.name === text.slice(0, slash))
-    return tags.value.find(item => item.name === text.slice(slash + 1) && item.deviceId === device?.id)?.id ?? null
-  }
-  const numeric = text.startsWith('#') ? text.slice(1) : text
-  if (/^\d+$/.test(numeric)) {
-    const id = Number(numeric)
-    if (tags.value.some(item => item.id === id)) return id
-    if (!text.startsWith('#')) { const named = tags.value.filter(item => item.name === text); if (named.length === 1) return named[0].id }
-    return null
-  }
-  if (text.startsWith('@')) return tags.value.find(item => item.deviceId == null && item.name === text.slice(1))?.id ?? null
-  const named = tags.value.filter(item => item.name === text)
-  return named.length === 1 ? named[0].id : null
-}
-function tokenFor(id: number): string {
-  const tag = tags.value.find(item => item.id === id)
-  if (!tag) return `#${id}`
-  if (tags.value.filter(item => item.name === tag.name).length === 1) return tag.name
-  const device = devices.value.find(item => item.id === tag.deviceId)
-  return device ? `${device.name}/${tag.name}` : `#${tag.id}`
-}
-function tagIds(text: string): number[] { return text.split(/[,;\s]+/).map(resolveToken).filter((id): id is number => id != null) }
+const tokenFor = (id: number): string => tokenForTag(id, tags.value, devices.value)
+const tagIds = (text: string): number[] => tagIdsFromText(text, tags.value, devices.value)
 function knownTag(token: string, list: 'read' | 'write'): boolean {
-  const id = resolveToken(token)
+  const id = resolve(token)
   return id != null && tagIds(list === 'read' ? form.readTags : form.writeTags).includes(id)
 }
 function acceptTag(token: string, list: 'read' | 'write'): void {
@@ -729,46 +663,8 @@ function insertScriptSnippet(snippet: string): void { scriptEditor.value?.insert
 function onEditorSaveKey(): void { if (libraryDialog.value || !isScript(form.kind) || saving.value) return; void save() }
 function onPreviewKey(): void { if (libraryDialog.value || form.kind !== 'CSharp' || csharpBlocked.value || checking.value) return; void checkScript(true) }
 function onLibrarySaveKey(): void { if (!libraryDialog.value || librarySaving.value) return; void saveLibrary(false) }
-function lineDiff(before: string, after: string): { kind: 'eq' | 'del' | 'add'; text: string }[] {
-  const left = before.split('\n')
-  const right = after.split('\n')
-  if (left.length * right.length > 250_000) return [...left.map(text => ({ kind: 'del' as const, text })), ...right.map(text => ({ kind: 'add' as const, text }))]
-  const scores = Array.from({ length: left.length + 1 }, () => new Array<number>(right.length + 1).fill(0))
-  for (let row = left.length - 1; row >= 0; row--) for (let column = right.length - 1; column >= 0; column--)
-    scores[row][column] = left[row] === right[column] ? scores[row + 1][column + 1] + 1 : Math.max(scores[row + 1][column], scores[row][column + 1])
-  const lines: { kind: 'eq' | 'del' | 'add'; text: string }[] = []
-  let row = 0, column = 0
-  while (row < left.length && column < right.length) {
-    if (left[row] === right[column]) { lines.push({ kind: 'eq', text: left[row] }); row++; column++ }
-    else if (scores[row + 1][column] >= scores[row][column + 1]) lines.push({ kind: 'del', text: left[row++] })
-    else lines.push({ kind: 'add', text: right[column++] })
-  }
-  while (row < left.length) lines.push({ kind: 'del', text: left[row++] })
-  while (column < right.length) lines.push({ kind: 'add', text: right[column++] })
-  return lines
-}
-function localFunctions(source: string): { name: string; signature: string }[] {
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, '').replace(/"(?:\\.|[^"\\])*"/g, '""')
-  const skip = new Set(['if', 'while', 'for', 'foreach', 'switch', 'catch', 'using', 'lock', 'fixed', 'when'])
-  const result: { name: string; signature: string }[] = []
-  for (const match of code.matchAll(/(?:^|[\n;{}])\s*(?:async\s+)?(?:[\w.?\[\],<>]+\s+)+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?:=>|\{)/g)) {
-    const name = match[1]
-    if (!name || skip.has(name) || result.some(item => item.name === name)) continue
-    result.push({ name, signature: `${name}(${match[2].trim()})` })
-    if (result.length >= 40) break
-  }
-  return result
-}
-function libraryFunctionHints(items: { name: string; source: string }[]): { name: string; detail: string }[] {
-  const result: { name: string; detail: string }[] = []
-  for (const item of items) for (const fn of localFunctions(item.source)) {
-    if (result.some(existing => existing.name === fn.name)) continue
-    result.push({ name: fn.name, detail: `${item.name}: ${fn.signature}` })
-  }
-  return result
-}
 function setTagIds(field: 'readTags' | 'writeTags', ids: number[]): void {
-  const unresolved = form[field].split(/[,;\s]+/).map(item => item.trim()).filter(item => item && resolveToken(item) == null)
+  const unresolved = form[field].split(/[,;\s]+/).map(item => item.trim()).filter(item => item && resolve(item) == null)
   form[field] = [...ids.map(tokenFor), ...unresolved].join(', ')
 }
 async function openLibraries(): Promise<void> {
@@ -798,14 +694,7 @@ async function removeLibrary(item: ScriptLibrary): Promise<void> {
   try { await calcJobApi.removeLibrary(item.id, item.revision); if (libraryForm.value.id === item.id) libraryForm.value = { id: null, name: '', source: '', revision: 0 }; ElMessage.success(tr('designReview2.scriptLibraryRemoved')); await openLibraries() }
   catch (error) { libraryError.value = errorMessage(error, tr('calcJobsView.saveFailed')) }
 }
-const triggerOptions: CalcTrigger[] = ['Periodic', 'OnChange', 'OnAlarm', 'OnStartup']
-const triggerLabel = (item: CalcTrigger) => tr(`designReview2.scriptTrigger${item}`)
-const empty = (): CalcJobInput => ({ name: '', kind: 'Accumulator', enabled: true, areaId: 1, intervalMs: 1000, revision: 0, inputTagId: null, mode: 'Pulse', factor: 1, counterMax: null, maxDelta: null,
-  badQuality: 'Hold', maxGapSec: 60, runThreshold: 0.5, maintenanceHours: null, resetPeriod: 'Day', shiftStarts: '08:00,20:00', touJson: '[]', script: '', readTags: '', writeTags: '', unit: '',
-  trigger: 'Periodic', changeDeadband: 0, changeCooldownMs: 1000, alarmMinLevel: 'Info', alarmOnRaise: true, alarmOnAck: false, alarmOnRecover: false,
-  historyWindowSec: 0, alarmSnapshot: false, libraries: '', publishedLibraries: '', publishedLibrarySource: '', publishedScript: '', publishedReadTags: '', publishedWriteTags: '', publishedHistoryWindowSec: 0, publishedAlarmSnapshot: false, publishedRevision: 0,
-  publishedTrigger: 'Periodic', publishedIntervalMs: 1000, publishedChangeDeadband: 0, publishedChangeCooldownMs: 1000, publishedAlarmMinLevel: 'Info', publishedAlarmOnRaise: true, publishedAlarmOnAck: false, publishedAlarmOnRecover: false })
-const form = reactive<CalcJobInput>(empty())
+const form = reactive<CalcJobInput>(createEmptyCalcJobInput())
 const fingerprint = () => JSON.stringify([form, tou.value])
 const dirty = () => editor.value && fingerprint() !== baseline
 watch(() => form.kind, kind => {
@@ -814,54 +703,15 @@ watch(() => form.kind, kind => {
 watch(fingerprint, () => { checkController?.abort(); checking.value = null; checkResult.value = null })
 watch(editor, visible => { if (!visible) checkController?.abort() })
 const inputLabel = computed(() => form.kind === 'RunHours' ? tr('calcJobsView.runningStateTag') : form.kind === 'Energy' ? tr('calcJobsView.powerTag') : form.mode === 'Pulse' ? tr('calcJobsView.pulseCountTag') : tr('calcJobsView.instantaneousFlowTag'))
-const filtered = computed(() => rows.value
-  .map(row => ({ ...row, subtitle: jobSubtitle(row.job), quality: qualityNote(row) }))
-  .filter(x => `${x.job.id} ${x.job.name} ${kindLabels[x.job.kind]}`.toLowerCase().includes(search.value.trim().toLowerCase())))
-const areaName = (id: number) => areas.value.find(a => a.id === id)?.name ?? tr('calcJobsView.area2', [id])
-const tagName = (id: number | null) => tags.value.find(t => t.id === id)?.name ?? ''
-const tagToken = (id: number) => {
-  const tag = tags.value.find(t => t.id === id)
-  if (!tag) return String(id)
-  return tags.value.some(t => t.id !== id && t.name === tag.name) ? `#${id}` : tag.name
-}
-const describeTags = (ids: string) => ids.split(',').map(part => part.trim()).filter(Boolean).map(part => (/^\d+$/.test(part) ? tagToken(Number(part)) : part)).join(', ')
 const value = (row: CalcJobInfo, name: string) => { const v = row.status?.values?.[name]; return v === undefined ? '--' : formatValue(v) }
-const snapshotText = (json: string) => { try { return Object.entries(JSON.parse(json) as Record<string, number>).map(([k, v]) => `${k}=${formatValue(v)}`).join('  ') } catch { return json } }
 
 let alive = true
-let refreshing = false
-// 测点/设备/区域/脚本能力/库都是慢变化的目录，3 秒轮询没必要反复全量拉取。
-// 只在首屏、手动刷新与写操作后加载；打开脚本库弹窗时 openLibraries() 会单独取最新列表。
-async function loadCatalog(): Promise<void> {
-  const [tagList, deviceList, areaList, scriptCapabilities, libraryList] = await Promise.all([
-    tagApi.list(), deviceApi.list().then(list => { devicesError.value = ''; return list }).catch((error) => { devicesError.value = errorMessage(error, tr('calcJobsView.devicesLoadFailed')); return devices.value }),
-    areaApi.list().then(list => { areasError.value = ''; return list }).catch((error) => { areasError.value = errorMessage(error, tr('calcJobsView.areasLoadFailed')); return areas.value }),
-    calcJobApi.capabilities().then(result => { capabilitiesError.value = ''; return result }).catch(error => { capabilitiesError.value = errorMessage(error, tr('calcJobsView.csharpDisabled')); return null }),
-    calcJobApi.libraries().then(list => { librariesError.value = ''; return list }).catch((error) => { librariesError.value = errorMessage(error, tr('calcJobsView.librariesLoadFailed')); return libraries.value })
-  ])
-  if (!alive) return
-  tags.value = tagList; devices.value = deviceList; areas.value = areaList
-  capabilities.value = scriptCapabilities; libraries.value = libraryList
-}
-// background=true 表示 3 秒定时轮询：只取任务行，不点亮全表 loading 遮罩
-async function refresh(background = false): Promise<void> {
-  if (background && refreshing) return
-  refreshing = true
-  if (!background) loading.value = true
-  try {
-    const catalog = background ? Promise.resolve() : loadCatalog()
-    const [list] = await Promise.all([calcJobApi.list(), catalog])
-    if (!alive) return
-    rows.value = list; readError.value = ''
-  } catch (e) { readError.value = errorMessage(e, tr('calcJobsView.failedReadCalculationJobs')) }
-  finally { refreshing = false; if (!background) loading.value = false }
-}
 function open(job: CalcJob | null): void {
   const areaId = configurableAreas.value[0]?.id
   if (!job && areaId == null) return
   editing.value = job?.id ?? null
   const unit = job ? (tags.value.find(t => t.jobId === job.id && !['hours', 'periodHours', 'sinceMaintenance', 'starts', 'periodStarts', 'maintenanceDue'].includes(t.jobOutput ?? ''))?.unit ?? '') : ''
-  Object.assign(form, job ? { ...empty(), ...job, unit } : { ...empty(), areaId })
+  Object.assign(form, job ? { ...createEmptyCalcJobInput(), ...job, unit } : { ...createEmptyCalcJobInput(), areaId })
   if (job && isScript(job.kind)) { form.readTags = describeTags(job.readTags); form.writeTags = describeTags(job.writeTags) }
   try { tou.value = JSON.parse(form.touJson || '[]') } catch { tou.value = [] }
   checkResult.value = null; diagnostics.value = []; spans.value = []; checking.value = null
@@ -923,9 +773,6 @@ onBeforeRouteLeave(async () => {
   try { await ElMessageBox.confirm(tr('calcJobsView.discardDraft'), tr('calcJobsView.unsavedDraft'), { type: 'warning' }); return true } catch { return false }
 })
 function beforeUnload(event: BeforeUnloadEvent): void { if (dirty()) { event.preventDefault(); event.returnValue = '' } }
-function parseValues(json: string): Record<string, number> {
-  try { return JSON.parse(json) as Record<string, number> } catch { return {} }
-}
 async function compareJob(): Promise<void> {
   if (comparing.value) return
   comparing.value = true; compareError.value = ''; compareResult.value = null
@@ -973,7 +820,7 @@ async function save(): Promise<void> {
 }
 function applySaved(job: CalcJob, unit: string): void {
   editing.value = job.id
-  Object.assign(form, { ...empty(), ...job, unit })
+  Object.assign(form, { ...createEmptyCalcJobInput(), ...job, unit })
   if (isScript(job.kind)) { form.readTags = describeTags(job.readTags); form.writeTags = describeTags(job.writeTags) }
   baseline = fingerprint()
 }
@@ -1053,11 +900,11 @@ async function showSnapshots(job: CalcJob): Promise<void> {
   snapshotJob.value = job; snapshots.value = []; snapshotError.value = ''; snapshotDialog.value = true
   try { snapshots.value = await calcJobApi.snapshots(job.id); snapshotError.value = '' } catch (e) { snapshotError.value = errorMessage(e, tr('calcJobsView.failedReadSnapshot')) }
 }
-// 编辑器打开或正在加载时跳过本轮，避免盖掉未保存的改动
-const jobsPolling = usePolling(() => refresh(true), 3000, { enabled: () => automatic.value && !editor.value && !loading.value })
-// 打开自动刷新时立刻补一次，不必等下一个 3s 节拍
-watch(automatic, on => { if (on) void jobsPolling.run() })
-onMounted(async () => { window.addEventListener('beforeunload', beforeUnload); await refresh() })
+function openExplain(row: CalcJobInfo): void {
+  const first = row.outputs[0]
+  if (first) void router.push({ path: '/calculations/explain', query: { tagId: first.tagId } })
+}
+onMounted(() => { window.addEventListener('beforeunload', beforeUnload) })
 watch(() => [editor.value, form.kind, form.script, form.libraries, csharpBlocked.value] as const, () => {
   window.clearTimeout(compileTimer)
   if (!editor.value || form.kind !== 'CSharp' || csharpBlocked.value || !form.script.trim()) {

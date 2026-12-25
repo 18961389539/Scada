@@ -1,0 +1,11 @@
+{
+  "name": "@scada/external-rest-client",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./scada-client.mjs",
+  "types": "./scada-client.d.ts",
+  "scripts": {
+    "test": "node --test scada-client.test.mjs"
+  }
+}

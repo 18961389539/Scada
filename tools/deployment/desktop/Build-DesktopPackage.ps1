@@ -32,17 +32,19 @@ Copy-Item (Join-Path $PSScriptRoot '*.ps1') $OutputPath -Force
   allowDownloads = $false
 } | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $OutputPath 'client.sample.json') -Encoding utf8
 
-$manifestScript = Join-Path $repo 'tools\deployment\package-manifest.mjs'
-node $manifestScript $OutputPath --product Scada.Desktop `
-  --require 'Scada.Desktop.exe,Microsoft.Web.WebView2.Core.dll,WebView2Loader.dll' --version $Version
-if ($LASTEXITCODE -ne 0) { throw '生成 release-manifest.json 失败' }
-if ($SigningKeyPath) {
-  & (Join-Path $PSScriptRoot 'Sign-ReleaseManifest.ps1') -PackagePath $OutputPath -PrivateKeyPath $SigningKeyPath
-}
-
+$commit = if ($env:SCADA_COMMIT) { $env:SCADA_COMMIT } else { (git -C $repo rev-parse HEAD).Trim() }
+if ($LASTEXITCODE -ne 0 -or -not $commit) { throw '无法解析构建提交号；请设置 SCADA_COMMIT 或在 Git 工作树内执行' }
+$build = if ($env:SCADA_BUILD) { $env:SCADA_BUILD } elseif ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { 'local' }
+Copy-Item -LiteralPath (Join-Path $repo 'tools\release\verify-release-package.mjs') -Destination (Join-Path $OutputPath 'verify-release-package.mjs') -Force
 $zip = "$OutputPath.zip"
-if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $OutputPath '*') -DestinationPath $zip -Force
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-Set-Content -Path "$zip.sha256" -Value $hash -Encoding ascii
+$finalizeArgs = @(
+  (Join-Path $repo 'tools\release\finalize-package.mjs'), $OutputPath,
+  '--product', 'Scada.Desktop', '--version', $Version, '--commit', $commit,
+  '--runtime', $Runtime, '--build', $build,
+  '--require', 'Scada.Desktop.exe,Microsoft.Web.WebView2.Core.dll,WebView2Loader.dll,Install-DesktopClient.ps1,Upgrade-DesktopClient.ps1,Rollback-DesktopClient.ps1,verify-release-package.mjs',
+  '--zip', $zip
+)
+if ($SigningKeyPath) { $finalizeArgs += @('--private-key', $SigningKeyPath) }
+node @finalizeArgs
+if ($LASTEXITCODE -ne 0) { throw '桌面客户端包收口失败' }
 Write-Host "桌面客户端包：$zip"

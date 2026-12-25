@@ -14,10 +14,10 @@ public sealed class EnduranceReportIntegrityTests
     private const string ScenarioB = "ScenarioB";
 
     [Fact]
-    public void ScenarioCatalogListsAllFourteenFormalEnduranceScenarios()
+    public void ScenarioCatalogListsAllSixteenFormalEnduranceScenarios()
     {
         var names = EnduranceScenarioCatalog.RequiredScenarioNames;
-        Assert.Equal(14, names.Count);
+        Assert.Equal(16, names.Count);
         Assert.Equal(names.Count, names.Distinct(StringComparer.Ordinal).Count());
         Assert.Contains(nameof(LongRunningAcquisitionTests.ContinuousAcquisitionStaysStableWithNoLossAndBoundedResources), names);
         Assert.Contains("RestartRecoversPersistedLeaseAndReleasesExactlyOnce", names);
@@ -25,6 +25,8 @@ public sealed class EnduranceReportIntegrityTests
         Assert.Contains(nameof(StorageFaultTests.HistoryDatabaseLockSpoolsUntilUnlocked), names);
         Assert.Contains(nameof(StorageFaultTests.DiskFullRaisesAlarmAndDegradesInControlledFashion), names);
         Assert.Contains(nameof(AlarmFloodEnduranceTests.ThousandAlarmsWithinTenSeconds_AreAllTraceableAndSurviveFloodAnalysis), names);
+        Assert.Contains(nameof(BackupEnduranceTests.BackupAndRestoreStayVerifiableDuringContinuousHistoryWrites), names);
+        Assert.Contains(nameof(HaHeartbeatEnduranceTests.HeartbeatLeasePreventsDualPrimaryAcrossRepeatedFailovers), names);
     }
 
     [Fact]

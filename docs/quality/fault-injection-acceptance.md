@@ -74,3 +74,20 @@
 - 故障注入用例中新增的三个耐力场景（`PowerLossFaultTests.PlcPowerLossIsolatesFaultyDeviceWhileOtherDevicesContinue`、`StorageFaultTests.HistoryDatabaseLockSpoolsUntilUnlocked`、`StorageFaultTests.DiskFullRaisesAlarmAndDegradesInControlledFashion`）已登记到 `endurance-scenarios.json`，正式耐力场景清单由 10 个增至 14 个（另含 10 秒内 1000 条报警洪水可追踪性场景 `AlarmFloodEnduranceTests.ThousandAlarmsWithinTenSeconds_AreAllTraceableAndSurviveFloodAnalysis`）；`verify-endurance-report.ps1` 与 `EnduranceReportIntegrityTests` 同步校验 14 个场景齐全。
 - `web/tests/browser-crash-recovery.spec.ts`、`ConfigSnapshotCorruptionTests`、`AiInterfaceFailureTests` 在普通测试项目/浏览器 E2E 中随常规回归执行，不进入耐力报告清单。
 - 正式 `small`（8h）/`medium`（72h）/`large`（168h）运行仍需在固定测试机上完成标定并回填 `docs/quality/baseline-2026-12.md`；固定测试机到位前，基准阈值作为统一验收目标使用，不宣称已达成正式性能标准。
+
+## 5. SQLite 历史库专项故障注入补充（P1-7）
+
+在既有 12 类故障矩阵之外，P1-7 针对 SQLite 历史库新增 `tests/Scada.Engine.Tests/HistoryFaultInjectionTests.cs`（10/10 通过，99 个历史/聚合/备份定向回归 99/99 通过，证据见 [P1-7 验收记录](p1-7-sqlite-history-fault-injection-acceptance-2026-12-25.md)），补充矩阵如下：
+
+| # | 故障场景 | 验收要求 | 注入方式 | 验收用例（自动化） |
+|---:|---|---|---|---|
+| 1 | 磁盘空间不足 | 明确告警、内存有界、损失量化、可恢复 | 注入 `SQLITE_FULL(13)` + spool 空间探针 64KB < 拒收门槛 1MB，内存上限 3 条 | `HistoryFaultInjectionTests.DiskFullRaisesCriticalAlarmQuantifiesLossAndRecovers`（`history_disk_full` critical、`Stored+Lost=Accepted`、`Unaccounted=0`） |
+| 2 | 数据库文件被占用 | 暂存补传且恢复可追踪 | 注入 `SQLITE_BUSY(5)` | `BusyDatabaseSpoolsReplaysAndRecoveryIsTraceable`（`DatabaseFailure(Pending)→RecoveryCompleted`、`Recoveries/LastRecoveredTs/LastRecoveryDurationMs`） |
+| 3 | SQLite 文件损坏 | 明确告警、保留数据、修复后自动恢复 | 写入非 SQLite 内容的真实月库文件触发 `SQLITE_NOTADB(26)` | `CorruptSqliteMonthFileRaisesAlarmSpoolsAndRecoversAfterRemoval`（`history_db_corrupt` critical、移走损坏库后自动建库补传） |
+| 4 | 进程突然终止 | 重启恢复未写入数据且不重复 | `PhaseAfterDbWrite` 抛 `HistorySpoolCrashException`，丢弃内存对象后全新依赖重启 | `SuddenTerminationDuringReplayRecoversCommittedAndUnwrittenBatchesWithoutDuplicates`（`SkippedAppliedBatches=1`、6 点无丢失无重复） |
+| 5 | spool 文件被截断 | 不静默丢数据、可追踪 | 截断 v2 分段末行尾部 12 字节 | `TruncatedSpoolFileQuarantinesTailAndKeepsValidBatchesRecoverable`（`truncated_tail` 隔离记录/原始坏内容/损失日志 `[q:id]`，重启不重复隔离） |
+| 6 | spool 文件校验失败 | 不静默丢弃、损失范围量化、可修复 | 合法 JSON 内篡改样本值 / 删除 `sha256` | `ChecksumMismatchQuarantinesTamperedBatchesQuantifiesSamplesAndAllowsRepairReimport`（`checksum_mismatch`、`MissingSamples=3/2`、修复数组重导入后补传） |
+| 7 | 机器时间回拨 | 重试不卡死并告警 | 可控时钟回拨 1 小时且数据库恢复时原始时钟仍落后 | `ClockRollbackKeepsRetriesMonotonicRaisesWarningAndRecoversWhileClockStillBehind`（`history_clock_rollback`、`MaxClockRollbackMs=3,600,000`、<3s 恢复） |
+| 8 | 月库切换失败 | 已提交月不重复、失败月保留补写 | 目标 `raw_202611.db` 被同名目录占据 | `MonthRolloverFailureKeepsFailedMonthQueuedAndReplayIsIdempotent`（`SkippedAppliedBatches=1`，两月各 2 点） |
+| 9 | 聚合任务中途退出 | 未确认窗口保留并在重启回补 | 首个 5 分钟聚合提交后抛取消异常 | `AggregationTaskExitMidRunLeavesPendingWindowsAndRestartBackfillsWithoutDuplicates`（待办保留，重启后 5 分钟/小时聚合完整且不重复） |
+| 10 | 备份过程中写入数据 | 备份可校验、可恢复、数据一致 | 持续写真实历史库与 spool 同时执行真实备份 | `BackupWhileHistoryAndSpoolAreWrittenVerifiesAndRestoresConsistentData`（校验通过、恢复 `Ok`、`integrity_check=ok`、恢复 spool 补传成功） |

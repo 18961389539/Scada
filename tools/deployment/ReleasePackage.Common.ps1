@@ -5,7 +5,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $script:ReleasePackageMetadata = [System.Collections.Generic.HashSet[string]]::new(
-    [string[]]@('release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt'),
+    [string[]]@('release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt', 'checksums.txt'),
     [StringComparer]::OrdinalIgnoreCase)
 
 function Test-ReleasePackageSignature {
@@ -68,6 +68,24 @@ function Test-ReleasePackage {
     if ($RequireMetadata -and (-not $manifest['sbom'] -or $manifest['sbom']['file'] -ne 'sbom.cdx.json')) {
         throw '发布包清单缺少 SBOM 引用，已拒绝安装。'
     }
+    if ($RequireMetadata) {
+        foreach ($metadataFile in @('build-info.json', 'release-notes.md', 'sbom.spdx.json', 'migration-report.json')) {
+            if (-not $manifest['files'].Contains($metadataFile)) {
+                throw "发布包缺少必需元数据 $metadataFile，已拒绝安装。"
+            }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $root 'checksums.txt') -PathType Leaf)) {
+            throw '发布包缺少 checksums.txt，已拒绝安装。'
+        }
+        try { $buildInfo = Get-Content -LiteralPath (Join-Path $root 'build-info.json') -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable }
+        catch { throw "build-info.json 无法解析：$($_.Exception.Message)，已拒绝安装。" }
+        if ([string]$buildInfo['version'] -cne $version) {
+            throw "build-info.json 版本 $($buildInfo['version']) 与发布包版本 $version 不一致，已拒绝安装。"
+        }
+        if (-not $commit.StartsWith([string]$buildInfo['commit'], [StringComparison]::OrdinalIgnoreCase)) {
+            throw "build-info.json 提交号 $($buildInfo['commit']) 与发布提交 $commit 不一致，已拒绝安装。"
+        }
+    }
     if ($manifest['algorithm'] -ne 'SHA256') { throw "发布包清单哈希算法不受支持（$($manifest['algorithm'])），已拒绝安装。" }
 
     if ($RequireSignature) {
@@ -106,16 +124,18 @@ function Test-ReleasePackage {
         if ($script:ReleasePackageMetadata.Contains($relative)) { continue }
         if (-not $listed.Contains($relative)) { throw "发布包包含清单外文件 $relative，已拒绝安装。" }
     }
-    if (Test-Path -LiteralPath (Join-Path $root 'SHA256SUMS.txt') -PathType Leaf) {
-        $sums = Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS.txt') -Encoding ascii
+    foreach ($sumsName in @('SHA256SUMS.txt', 'checksums.txt')) {
+        $sumsFile = Join-Path $root $sumsName
+        if (-not (Test-Path -LiteralPath $sumsFile -PathType Leaf)) { continue }
+        $sums = Get-Content -LiteralPath $sumsFile -Encoding ascii
         foreach ($line in $sums) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             $match = [regex]::Match($line, '^([0-9a-fA-F]{64}) {2}(.+)$')
-            if (-not $match.Success) { throw "SHA256SUMS.txt 存在无法解析的行，已拒绝安装。" }
+            if (-not $match.Success) { throw "$sumsName 存在无法解析的行，已拒绝安装。" }
             $path = Join-Path $root $match.Groups[2].Value.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "SHA256SUMS.txt 引用文件缺失：$($match.Groups[2].Value)，已拒绝安装。" }
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "$sumsName 引用文件缺失：$($match.Groups[2].Value)，已拒绝安装。" }
             $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($actual -ne $match.Groups[1].Value.ToLowerInvariant()) { throw "SHA256SUMS.txt 摘要不匹配：$($match.Groups[2].Value)，已拒绝安装。" }
+            if ($actual -ne $match.Groups[1].Value.ToLowerInvariant()) { throw "$sumsName 摘要不匹配：$($match.Groups[2].Value)，已拒绝安装。" }
         }
     }
     return $manifest

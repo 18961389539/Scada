@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -100,8 +101,9 @@ public sealed class HistorySpool
         DiscoverState();
     }
 
-    private sealed record SpoolEnvelope(int V, string Id, HistoryValue[] Samples);
-    private sealed record ParsedSpoolLine(string BatchId, HistoryValue[]? Samples, string? ErrorType, string? ErrorDetail);
+    private sealed record SpoolEnvelope(int V, string Id, HistoryValue[] Samples, string? Sha256 = null);
+    private sealed record ParsedSpoolLine(string BatchId, HistoryValue[]? Samples, string? ErrorType, string? ErrorDetail,
+        int PendingSamples = 1, int? KnownSamples = null);
 
     // 兼容旧测试：指向遗留单文件路径（可能不存在）；运行时以分段为准。
     public string FilePath => Path.Combine(_directory, LegacyFileName);
@@ -549,8 +551,46 @@ public sealed class HistorySpool
         return false;
     }
 
-    private static string SerializeEnvelope(string batchId, IReadOnlyCollection<HistoryValue> batch) =>
-        JsonSerializer.Serialize(new SpoolEnvelope(1, batchId, batch.ToArray()), Json);
+    private const int EnvelopeVersion = 2;
+    private const int ChecksumHexLength = 64;
+
+    private static string SerializeEnvelope(string batchId, IReadOnlyCollection<HistoryValue> batch)
+    {
+        var samples = batch as HistoryValue[] ?? batch.ToArray();
+        var checksum = ComputeChecksum(batchId, samples);
+        return JsonSerializer.Serialize(new SpoolEnvelope(EnvelopeVersion, batchId, samples, checksum), Json);
+    }
+
+    /// <summary>
+    /// 暂存批次内容校验和（P1-7）：对批次 ID 与每个样本的固定二进制字段做 SHA-256，不依赖 JSON 属性顺序/空白/大小写。
+    /// 新版信封 v=2 写入 sha256；解析时重算不一致即整行隔离，绝不当作有效样本补传。
+    /// </summary>
+    internal static string ComputeChecksum(string batchId, IReadOnlyList<HistoryValue> samples)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var scratch = new byte[8];
+        void AppendInt(int value) { BinaryPrimitives.WriteInt32LittleEndian(scratch[..4], value); hash.AppendData(scratch[..4]); }
+        void AppendLong(long value) { BinaryPrimitives.WriteInt64LittleEndian(scratch, value); hash.AppendData(scratch); }
+        void AppendText(string? value)
+        {
+            if (value is null) { AppendInt(-1); return; }
+            var bytes = Encoding.UTF8.GetBytes(value);
+            AppendInt(bytes.Length);
+            hash.AppendData(bytes);
+        }
+        AppendText(batchId);
+        AppendInt(samples.Count);
+        foreach (var sample in samples)
+        {
+            AppendInt(sample.TagId);
+            AppendLong(sample.Ts);
+            AppendLong(BitConverter.DoubleToInt64Bits(sample.Value));
+            AppendInt((int)sample.Quality);
+            AppendText(sample.Text);
+            hash.AppendData([sample.Simulated ? (byte)1 : (byte)0]);
+        }
+        return Convert.ToHexStringLower(hash.GetCurrentHash());
+    }
 
     // 旧版原始数组行没有显式批次编号：按行内容派生确定性编号，保证重读/重启后仍能命中数据库账本。
     // 同一行内容重复出现视为同一批次重放；同测点同时间的合法新采样位于不同批次行，编号不同，不会被误判。
@@ -597,6 +637,31 @@ public sealed class HistorySpool
                               !string.IsNullOrWhiteSpace(idElement.GetString())
                     ? idElement.GetString()!
                     : LegacyBatchId(bytes);
+                var version = 1;
+                if (TryGetPropertyIgnoreCase(root, "v", out var versionElement) && versionElement.TryGetInt32(out var parsedVersion))
+                    version = parsedVersion;
+                if (version >= 2)
+                {
+                    var hasId = TryGetPropertyIgnoreCase(root, "id", out var idElement2) &&
+                                idElement2.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(idElement2.GetString());
+                    var storedChecksum = TryGetPropertyIgnoreCase(root, "sha256", out var shaElement) && shaElement.ValueKind == JsonValueKind.String
+                        ? shaElement.GetString()
+                        : null;
+                    var actualChecksum = hasId && storedChecksum is { Length: ChecksumHexLength }
+                        ? ComputeChecksum(batchId, samples!)
+                        : null;
+                    if (actualChecksum is null || !string.Equals(actualChecksum, storedChecksum, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new ParsedSpoolLine(
+                            LegacyBatchId(bytes),
+                            null,
+                            HistoryQuarantineErrorTypes.ChecksumMismatch,
+                            $"暂存批次校验和失败（v={version}，声明样本 {samples!.Length} 条；" +
+                            $"{(storedChecksum is { Length: ChecksumHexLength } ? "内容被修改或损坏" : "缺少有效校验和")}），整行隔离不补传",
+                            PendingSamples: samples.Length,
+                            KnownSamples: samples.Length);
+                    }
+                }
                 return new ParsedSpoolLine(batchId, samples, null, null);
             }
 
@@ -880,6 +945,7 @@ public sealed class HistorySpool
         cancellationToken.ThrowIfCancellationRequested();
         var state = new DrainCheckpoint(this, path, resumed, startOffset, startLine);
         var pendingCorrupt = new List<HistorySpoolLine>();
+        long pendingCorruptSamples = 0;
         string? pendingErrorType = null;
         string? pendingErrorDetail = null;
 
@@ -890,6 +956,8 @@ public sealed class HistorySpool
             if (pendingCorrupt.Count == 0) return true;
             var group = pendingCorrupt.ToArray();
             pendingCorrupt.Clear();
+            var corruptSamples = pendingCorruptSamples;
+            pendingCorruptSamples = 0;
             var errorType = pendingErrorType ?? HistoryQuarantineErrorTypes.InvalidJson;
             var errorDetail = pendingErrorDetail;
             pendingErrorType = null;
@@ -897,7 +965,8 @@ public sealed class HistorySpool
             var first = group[0];
             var rawGroup = string.Join("\n", group.Select(x => x.GetText()));
             var record = HistoryQuarantineStore.CreateRecord(
-                path, first.Offset, first.LineNumber, group.Length, _clock(), errorType, errorDetail, rawGroup);
+                path, first.Offset, first.LineNumber, group.Length, _clock(), errorType, errorDetail, rawGroup,
+                missingSamples: errorType == HistoryQuarantineErrorTypes.ChecksumMismatch ? corruptSamples : null);
             try
             {
                 var saved = _quarantine.Save(record);
@@ -910,7 +979,9 @@ public sealed class HistorySpool
                     return false;
                 }
                 Interlocked.Add(ref _corrupt, group.Length);
-                AdjustPendingSamples(-group.Length);
+                // PendingSamples 估算在 InspectPendingLine 中按信封 samples 数计；校验和失败行也按声明样本数扣减，
+                // 避免隔离后待补传计数残留虚假积压。旧式损坏行按每行 1 条估算。
+                AdjustPendingSamples(-Math.Max(1, corruptSamples));
                 return true;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException and not HistorySpoolCrashException)
@@ -1031,6 +1102,7 @@ public sealed class HistorySpool
                     pendingErrorType ??= errorType;
                     pendingErrorDetail ??= parsed.ErrorDetail;
                     pendingCorrupt.Add(line);
+                    pendingCorruptSamples += parsed.PendingSamples;
                     continue;
                 }
 
@@ -1144,17 +1216,20 @@ public sealed class HistorySpool
         var linesText = record.LineCount > 1
             ? string.Create(CultureInfo.InvariantCulture, $"第 {record.LineNumber}–{record.LineNumber + record.LineCount - 1} 行（{record.LineCount} 行）")
             : string.Create(CultureInfo.InvariantCulture, $"第 {record.LineNumber} 行");
-        var detail = $"[q:{record.Id}] 历史暂存 {record.SourceFile} {linesText} 损坏已隔离（{record.ErrorType}），丢失样本数未知；隔离记录见 {record.PayloadFile}";
+        var knownSamples = record.MissingSamples;
+        var detail = knownSamples is long count
+            ? $"[q:{record.Id}] 历史暂存 {record.SourceFile} {linesText} 损坏已隔离（{record.ErrorType}），隔离样本 {count} 条（按批次声明值，待人工核查/修复后可重新导入）；隔离记录见 {record.PayloadFile}"
+            : $"[q:{record.Id}] 历史暂存 {record.SourceFile} {linesText} 损坏已隔离（{record.ErrorType}），丢失样本数未知；隔离记录见 {record.PayloadFile}";
         if (detail.Length > 480) detail = detail[..480];
         if (record.TagIds.Length > 0)
         {
             foreach (var tagId in record.TagIds)
-                _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, tagId, detail, count: null,
+                _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, tagId, detail, count: knownSamples,
                     eventId: $"quarantine:{record.Id}", rangeConfidence: HistoryGapRangeConfidence.Estimated);
         }
         else
         {
-            _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, null, detail, count: null,
+            _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, null, detail, count: knownSamples,
                 eventId: $"quarantine:{record.Id}", rangeConfidence: HistoryGapRangeConfidence.Estimated);
         }
     }

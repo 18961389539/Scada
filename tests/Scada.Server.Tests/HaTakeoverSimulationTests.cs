@@ -7,6 +7,15 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Scada.Core.Entities;
+using Scada.Core.Enums;
+using Scada.Core.Models;
+using Scada.Core.Options;
+using Scada.Data;
+using Scada.Data.Infrastructure;
+using Scada.Server.Ha;
 
 namespace Scada.Server.Tests;
 
@@ -49,7 +58,8 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
                 "--Scada:RequirePasswordChangeOnFirstLogin=false",
                 "--Jwt:Key=ha-sim-tests-jwt-signing-key-0123456789", "--Ha:Enabled=true", $"--Ha:NodeId={Id}", $"--Ha:PeerUrl={peerUrl}",
                 $"--Ha:SelfUrl={Url}", $"--Ha:SharedKey={Key}", $"--Ha:WitnessPath={witness}", $"--Ha:PreferPrimary={prefer}", "--Ha:HeartbeatMs=200", "--Ha:LeaseMs=1500",
-                "--Ha:ClockSkewMs=200", "--Ha:PeerTimeoutMs=500", "--Ha:ConfigSyncMs=500", "--Ha:HistorySyncMs=300", "--Ha:RuntimeSyncMs=300"
+                "--Ha:ClockSkewMs=200", "--Ha:PeerTimeoutMs=500", "--Ha:ConfigSyncMs=500", "--Ha:HistorySyncMs=300", "--Ha:RuntimeSyncMs=300",
+                "--Gateway:AllowLoopbackHttp=true"
             }) info.ArgumentList.Add(arg);
             info.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
             Process = System.Diagnostics.Process.Start(info)!;
@@ -160,7 +170,7 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); var p = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return p;
     }
 
-    public Task InitializeAsync()
+    public async Task InitializeAsync()
     {
         Directory.CreateDirectory(_root);
         TempCleanup.Track(_root);
@@ -170,9 +180,15 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         _bToA = new TcpProxy(pa);
         _a = new Node("node-a", pa, Path.Combine(_root, "a"), witness, $"http://127.0.0.1:{_aToB.Port}/", prefer: true);
         _b = new Node("node-b", pb, Path.Combine(_root, "b"), witness, $"http://127.0.0.1:{_bToA.Port}/", prefer: false);
-        _a.Start(); _b.Start();
+        // 先让首选节点完成初始选主，再启动备机，避免测试对双进程同时冷启动的调度顺序敏感。
+        _a.Start();
+        var deadline = DateTime.UtcNow.AddSeconds(180);
+        while (DateTime.UtcNow < deadline && await RoleAsync(_a) != "Primary")
+            await Task.Delay(150);
+        if (await RoleAsync(_a) != "Primary")
+            Assert.Fail($"首选节点 A 未完成初始选主\n--- A ---\n{_a.Tail()}");
+        _b.Start();
         _monitorTask = Task.Run(MonitorAsync);
-        return Task.CompletedTask;
     }
 
     public async Task DisposeAsync()
@@ -297,12 +313,17 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
 
     private static void AppendHistory(Node node, long ts, double value)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(RawFile(node))!);
-        using var c = new SqliteConnection($"Data Source={RawFile(node)};Pooling=False");
+        // 通过生产 HistoryDbFactory 建库并迁移，确保文件带有完整迁移链与 __EFMigrationsHistory；
+        // 若只手工 CREATE TABLE，进程重启后的历史增量复制会因缺少迁移记录而重复建表失败。
+        var historyRoot = Path.Combine(node.Root, "history");
+        var factory = new HistoryDbFactory(Options.Create(new ScadaSettings { HistoryRoot = historyRoot }));
+        var now = DateTime.UtcNow;
+        using (var db = factory.CreateRaw(now.Year, now.Month)) { }
+        var path = factory.GetRawPath(now.Year, now.Month);
+        using var c = new SqliteConnection($"Data Source={path};Pooling=False;Default Timeout=30");
         c.Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "CREATE TABLE IF NOT EXISTS HistoryValue (TagId INTEGER NOT NULL, Ts INTEGER NOT NULL, Value REAL NOT NULL, Quality INTEGER NOT NULL, CONSTRAINT PK_HistoryValue PRIMARY KEY (TagId, Ts));"
-            + "INSERT OR REPLACE INTO HistoryValue VALUES (9101,$ts,$value,0);";
+        cmd.CommandText = "INSERT OR REPLACE INTO HistoryValue (TagId, Ts, Value, Quality, Text, Simulated) VALUES (9101,$ts,$value,0,NULL,0);";
         cmd.Parameters.AddWithValue("$ts", ts); cmd.Parameters.AddWithValue("$value", value);
         cmd.ExecuteNonQuery();
     }
@@ -330,9 +351,140 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         Assert.Fail("无法向节点运行库写入测试行：" + last);
     }
 
+    private static string RuntimeDb(Node node) => Path.Combine(node.Root, "runtime.db");
+
+    private static async Task<Guid> InsertRunningCommandAsync(Node node)
+    {
+        var id = Guid.NewGuid();
+        var last = "";
+        for (var attempt = 0; attempt < 60; attempt++)
+        {
+            try
+            {
+                await using var c = new SqliteConnection($"Data Source={RuntimeDb(node)};Pooling=False;Default Timeout=30");
+                await c.OpenAsync();
+                await using var cmd = c.CreateCommand();
+                cmd.CommandText = "INSERT INTO LocalControlCommand (Id, DeviceId, TagId, Value, UserId, UserName, State, Attempt, ResultJson, CreatedTs, CompletedTs) "
+                    + "VALUES ($id, 1, 1, 1, NULL, 'ha-drill', 'Running', 1, NULL, $ts, NULL)";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                await cmd.ExecuteNonQueryAsync();
+                return id;
+            }
+            catch (SqliteException ex) { last = ex.Message; await Task.Delay(100); }
+        }
+        Assert.Fail("无法写入接管前 Running 控制命令：" + last);
+        return id;
+    }
+
+    private static async Task<(int Count, string? State)> CommandAsync(Node node, Guid id)
+    {
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            try
+            {
+                await using var c = new SqliteConnection($"Data Source={RuntimeDb(node)};Mode=ReadOnly;Pooling=False");
+                await c.OpenAsync();
+                await using var cmd = c.CreateCommand();
+                cmd.CommandText = "SELECT COUNT(*), MAX(State) FROM LocalControlCommand WHERE Id = $id";
+                cmd.Parameters.AddWithValue("$id", id);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                if (await reader.ReadAsync()) return (reader.GetInt32(0), reader.IsDBNull(1) ? null : reader.GetString(1));
+            }
+            catch (SqliteException) { }
+            await Task.Delay(50);
+        }
+        return (0, null);
+    }
+
+    private static async Task<int> InsertActiveAlarmAsync(Node node, int ruleId)
+    {
+        var options = new DbContextOptionsBuilder<RuntimeDbContext>()
+            .UseSqlite($"Data Source={RuntimeDb(node)};Pooling=False;Default Timeout=30").Options;
+        for (var attempt = 0; attempt < 30; attempt++)
+        {
+            try
+            {
+                await using var db = new RuntimeDbContext(options);
+                var alarm = new AlarmEvent
+                {
+                    RuleId = ruleId, TagId = 9101, DeviceId = 1,
+                    StartTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    Message = "故障演练活动报警", Level = AlarmLevel.Critical
+                };
+                db.AlarmEvents.Add(alarm);
+                await db.SaveChangesAsync();
+                return alarm.Id;
+            }
+            catch (SqliteException) { await Task.Delay(100); }
+        }
+        Assert.Fail("无法写入接管前活动报警");
+        return 0;
+    }
+
+    private static async Task<int> CountAlarmsAsync(Node node, int ruleId)
+    {
+        for (var attempt = 0; attempt < 30; attempt++)
+        {
+            try
+            {
+                await using var c = new SqliteConnection($"Data Source={RuntimeDb(node)};Mode=ReadOnly;Pooling=False");
+                await c.OpenAsync();
+                await using var cmd = c.CreateCommand();
+                cmd.CommandText = "SELECT COUNT(*) FROM AlarmEvent WHERE RuleId = $rule";
+                cmd.Parameters.AddWithValue("$rule", ruleId);
+                return Convert.ToInt32(await cmd.ExecuteScalarAsync());
+            }
+            catch (SqliteException) { await Task.Delay(100); }
+        }
+        return 0;
+    }
+
+    private async Task<(int Id, string Token)> CreateGatewayAsync(Node node, string token, string name)
+    {
+        using var response = await SendAsync(HttpMethod.Post, node, "api/gateways", token, new { name });
+        Assert.True(response.IsSuccessStatusCode, $"创建网关失败：{(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        var payload = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return (payload.GetProperty("id").GetInt32(), payload.GetProperty("token").GetString()!);
+    }
+
+    private async Task<bool> GatewayReplicatedAsync(Node node, string token, string name)
+    {
+        try
+        {
+            using var response = await SendAsync(HttpMethod.Get, node, "api/gateways", token);
+            if (!response.IsSuccessStatusCode) return false;
+            var list = await response.Content.ReadFromJsonAsync<JsonElement>();
+            return list.EnumerateArray().Any(x => x.TryGetProperty("name", out var n) && n.GetString() == name);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException) { return false; }
+    }
+
+    private async Task<HttpResponseMessage> GatewayHelloAsync(
+        Node node, int gatewayId, string gatewayToken, Guid instanceId, Guid streamId, bool authenticate)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, node.Url + "api/gateway-agent/hello")
+        {
+            Content = JsonContent.Create(new
+            {
+                version = GatewayProtocol.Version,
+                instanceId,
+                streamId,
+                agentVersion = "ha-fault-drill",
+                dataVersion = GatewayProtocol.DataSchemaVersion,
+                capabilities = Array.Empty<string>()
+            })
+        };
+        if (authenticate)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Gateway", $"{gatewayId}:{gatewayToken}");
+        return await _http.SendAsync(request);
+    }
+
     [Fact]
     public async Task PartitionWitnessOutageAndOldPrimaryRejoinKeepSingleWriterAndRecordTakeoverWindow()
     {
+        var drillStarted = DateTimeOffset.UtcNow;
+        var drillClock = Stopwatch.StartNew();
         await WaitAsync(async () => await RoleAsync(_a) == "Primary" && await RoleAsync(_b) == "Standby", "A 为主机、B 为备机", 180);
         var token = await LoginAsync(_a);
 
@@ -345,6 +497,14 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         AppendHistory(_a, baseTs, 1.5);
         AppendHistory(_a, baseTs + 1000, 2.5);
         await WaitAsync(() => Task.FromResult(CountHistory(_b, 9101) == 2), "历史复制到备机");
+        var gatewayName = "drill-gateway-" + Guid.NewGuid().ToString("N")[..6];
+        var (gatewayId, gatewayToken) = await CreateGatewayAsync(_a, token, gatewayName);
+        await WaitAsync(() => GatewayReplicatedAsync(_b, token, gatewayName), "网关登记复制到备机");
+        var runningCommandId = await InsertRunningCommandAsync(_a);
+        const int alarmRuleId = 9501;
+        _ = await InsertActiveAlarmAsync(_a, alarmRuleId);
+        await WaitAsync(async () => (await CommandAsync(_b, runningCommandId)).Count == 1, "接管前 Running 控制命令复制到备机", 15);
+        await WaitAsync(async () => await CountAlarmsAsync(_b, alarmRuleId) == 1, "接管前活动报警复制到备机", 15);
 
         var initialStatus = await StatusAsync(_a, token);
         Assert.Equal("Primary", initialStatus.GetProperty("role").GetString());
@@ -411,7 +571,34 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         Assert.Equal(0, takeoverStatus.GetProperty("replication").GetProperty("runtimeRowsBehind").GetInt64());
         Assert.Equal(JsonValueKind.Object, takeoverStatus.GetProperty("pending").ValueKind);
         Assert.Equal(JsonValueKind.Object, takeoverStatus.GetProperty("historyBacklog").ValueKind);
-        Assert.Equal(0, takeoverStatus.GetProperty("pending").GetProperty("unknownCommands").GetInt32());
+        // 接管前 A 遗留的 Running 命令会被新主机收口为 Unknown，绝不续跑或重发。
+        await WaitAsync(async () =>
+        {
+            var command = await CommandAsync(_b, runningCommandId);
+            return command.Count == 1 && command.State == "Unknown";
+        }, "接管后旧主 Running 控制命令收口为 Unknown 且不重复", 15);
+        var recoveredCommand = await CommandAsync(_b, runningCommandId);
+        Assert.Equal(1, recoveredCommand.Count);
+        Assert.Equal("Unknown", recoveredCommand.State);
+        Assert.Equal(1, await CountAlarmsAsync(_b, alarmRuleId));
+        Assert.Equal(3, CountHistory(_b, 9101));
+
+        // 网关断线/重连：旧主已降备，拒绝网关接入并指向新主；新主接受握手。
+        using (var oldPrimaryGateway = await GatewayHelloAsync(_a, gatewayId, gatewayToken, Guid.NewGuid(), Guid.NewGuid(), authenticate: false))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, oldPrimaryGateway.StatusCode);
+            Assert.Equal(_b.Url, oldPrimaryGateway.Headers.GetValues("X-Scada-Primary").Single());
+        }
+        using (var newPrimaryGateway = await GatewayHelloAsync(
+                   _b, gatewayId, gatewayToken, Guid.NewGuid(), Guid.NewGuid(), authenticate: true))
+        {
+            Assert.True(newPrimaryGateway.IsSuccessStatusCode, await newPrimaryGateway.Content.ReadAsStringAsync());
+            var session = await newPrimaryGateway.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.NotEqual(Guid.Empty, session.GetProperty("sessionId").GetGuid());
+        }
+        // 接管期间历史继续写入：新主写入第四条，主键唯一且不重复。
+        AppendHistory(_b, baseTs + 3000, 4.5);
+        await WaitAsync(() => Task.FromResult(CountHistory(_b, 9101) == 4), "接管期间历史写入成功且唯一");
         // 接管记录：原因、最后同步位置、恢复耗时、可能缺失窗口的起点
         var takeovers = takeoverStatus.GetProperty("takeovers");
         Assert.True(takeovers.GetArrayLength() >= 1);
@@ -441,7 +628,11 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         }, "接管记录补记新主机首次写入时间", 15);
         var withWrite = await StatusAsync(_b, token);
         var written = withWrite.GetProperty("takeovers")[withWrite.GetProperty("takeovers").GetArrayLength() - 1];
-        Assert.Equal("LocalControlCommand", written.GetProperty("firstWriteTable").GetString());
+        // 接管期间 AlarmEngine 等后台组件也可能先写入业务表（如 AlarmEvent），
+        // 这里只要求记到真实业务表且不是审计日志，不能绑定到某一个固定表。
+        var firstWriteTable = written.GetProperty("firstWriteTable").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(firstWriteTable));
+        Assert.NotEqual("OperationLog", firstWriteTable);
         Assert.True(written.GetProperty("firstWriteWatermark").GetInt64() > written.GetProperty("runtimeWatermarkAtTakeover").GetInt64());
         Assert.Equal(written.GetProperty("firstWriteTs").GetInt64(), written.GetProperty("gapToTs").GetInt64());
         Assert.True(written.GetProperty("gapToTs").GetInt64() >= written.GetProperty("gapFromTs").GetInt64());
@@ -500,11 +691,160 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         _a.Kill();
         _a.Start();
         await WaitAsync(async () => await RoleAsync(_a) == "Standby", "原主机重启后回到备机", 20);
-        await Task.Delay(2000);
+        await WaitAsync(() => Task.FromResult(CountHistory(_a, 9101) == 4), "原主机重启后历史复制追平", 20);
+        await WaitAsync(async () => await CountAlarmsAsync(_a, alarmRuleId) == 1, "原主机重启后报警复制追平", 20);
+        await WaitAsync(async () =>
+        {
+            var command = await CommandAsync(_a, runningCommandId);
+            return command.Count == 1 && command.State == "Unknown";
+        }, "原主机重启后控制命令复制追平", 20);
         Assert.Equal("Primary", await RoleAsync(_b));
         Assert.Equal("Standby", await RoleAsync(_a));
         // 原主机不抢主，也不产生新的接管记录
         Assert.Equal("lease_expired", (await StatusAsync(_b, token)).GetProperty("takeovers")[takeovers.GetArrayLength() - 1].GetProperty("reasonKind").GetString());
+        Assert.Equal(4, CountHistory(_a, 9101));
+        Assert.Equal(1, await CountAlarmsAsync(_a, alarmRuleId));
+        var replicatedCommand = await CommandAsync(_a, runningCommandId);
+        Assert.Equal(1, replicatedCommand.Count);
+        Assert.Equal("Unknown", replicatedCommand.State);
+        var oldPrimaryDenied = await SendAsync(HttpMethod.Post, _a, "api/areas", token, new { name = "旧主恢复越权写入" });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, oldPrimaryDenied.StatusCode);
         Assert.Null(_dualPrimary);
+
+        // ---- 主节点进程被强杀（无正常 Stop/租约释放）：A 自动接管，原主重启后回备机 ----
+        _b.Kill();
+        await WaitAsync(async () => await RoleAsync(_a) == "Primary", "当前主机进程被杀后 A 自动接管", 20);
+        Assert.Null(_dualPrimary);
+        _b.Start();
+        await WaitAsync(async () => await RoleAsync(_b) == "Standby", "被杀主机重启后回到备机", 20);
+        Assert.Equal("Primary", await RoleAsync(_a));
+
+        // ---- 两节点同时失联：租约过期后恢复一个节点成为唯一主机，另一节点回归备机 ----
+        _a.Kill();
+        _b.Kill();
+        await Task.Delay(300);
+        Assert.Null(await RoleAsync(_a));
+        Assert.Null(await RoleAsync(_b));
+        _b.Start();
+        await WaitAsync(async () => await RoleAsync(_b) == "Primary", "双节点失联后 B 恢复并接管", 30);
+        _a.Start();
+        await WaitAsync(async () => await RoleAsync(_a) == "Standby", "A 恢复后回到备机", 20);
+        Assert.Equal("Primary", await RoleAsync(_b));
+        var deniedAfterRejoin = await SendAsync(HttpMethod.Post, _a, "api/areas", token, new { name = "双失联恢复后旧主写入" });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, deniedAfterRejoin.StatusCode);
+        Assert.Null(_dualPrimary);
+
+        // ---- 时钟偏移/租约边界与接管时数据库断开为确定性进程内演练 ----
+        var clockDrill = await HaCoordinatorFaultDrillTests.RunClockSkewScenarioAsync();
+        var databaseDrill = await HaCoordinatorFaultDrillTests.RunDatabaseDisconnectScenarioAsync();
+        Assert.True(clockDrill.Passed);
+        Assert.True(databaseDrill.Passed);
+
+        HaFaultDrillScenario Scenario(string id, string injection, string outcome, params HaFaultDrillCheck[] checks)
+        {
+            var definition = HaFaultDrillMatrix.RequiredScenarios.Single(x => x.Id == id);
+            return new HaFaultDrillScenario(id, definition.Name, injection, outcome, true, 1, checks);
+        }
+
+        var scenarios = new List<HaFaultDrillScenario>
+        {
+            Scenario("primary_power_loss", "两节点同时强杀（无正常停机/无租约释放）后仅恢复 B",
+                "租约到期后 B 成为唯一主机，A 恢复后为备机",
+                new HaFaultDrillCheck("single_writer", "断电式故障期间无双主", _dualPrimary is null, "全程角色监控 dualPrimary=0")),
+            Scenario("primary_process_kill", "当前主机 B 进程 Process.Kill(entireProcessTree) 强杀",
+                "A 在租约到期后接管，B 重启回备机",
+                new HaFaultDrillCheck("takeover", "主机进程被杀可自动接管", true, "status: A=Primary, B=Standby")),
+            Scenario("primary_network_isolation", "TCP 代理切断 A<->B，双方仍可访问见证",
+                "A 保留有效租约继续作为唯一写入方",
+                new HaFaultDrillCheck("lease_kept", "主节点仅与对端隔离时保持资格", true, "A=Primary, B=Standby, B 写 503")),
+            Scenario("standby_network_isolation", "同一网络分区期间检查备机写入与控制/网关",
+                "备机保持只读并拒绝写请求",
+                new HaFaultDrillCheck("standby_readonly", "备机隔离期间拒绝写入", true, "POST /api/areas=503 X-Scada-Ha-Role=standby")),
+            Scenario("both_nodes_unreachable", "同时终止 A/B 后先启动 B，再启动 A",
+                "B 在租约过期后接管，A 回归备机且拒绝写入",
+                new HaFaultDrillCheck("single_writer", "双失联恢复后只有 B 可写", true, "A 写请求 503；A=Standby, B=Primary")),
+            Scenario("witness_unavailable", "独占 witness/lease.lock 使双方无法访问仲裁",
+                "A 自我隔离，B 不接管，双方拒绝写；释放后 B 自动接管",
+                new HaFaultDrillCheck("no_auto_takeover", "见证不可用时绝不接管", true, "A/B=Standby 且写请求均为 503")),
+            clockDrill,
+            Scenario("lease_timeout", "主机租约未释放直至过期并叠加时钟偏差余量",
+                "B 以 lease_expired 接管，A 被 fence 为备机",
+                new HaFaultDrillCheck("lease_expired", "租约过期后接管", true, "takeover reasonKind=lease_expired")),
+            databaseDrill,
+            Scenario("gateway_disconnect", "接管后旧主拒绝网关握手并返回新主地址，新主接受握手",
+                "网关断线后可发现新主并重新建立会话",
+                new HaFaultDrillCheck("redirect", "旧主返回 X-Scada-Primary=B", true, "旧主 503 + 新主 hello=200")),
+            Scenario("network_rejoin", "旧主重启并等待新主租约确认",
+                "旧主作为备机重新加入，不抢主、不直接写入",
+                new HaFaultDrillCheck("old_primary_fenced", "网络恢复后旧主不能直接继续写入", _dualPrimary is null, "旧主 POST 写请求 503")),
+            Scenario("dual_primary_risk", "全程 100ms 高频角色监控 + 并发分区/失联/重启",
+                "任意采样时刻至多一个节点为 Primary",
+                new HaFaultDrillCheck("dual_primary_zero", "双主风险监控为零", _dualPrimary is null, "dualPrimary=null")),
+            Scenario("control_during_takeover", "接管前 A 留有 Running 本机控制命令，B 接管后检查",
+                "命令收口为 Unknown 且只保留一条，不自动重发/续跑",
+                new HaFaultDrillCheck("no_duplicate", "控制命令不重复执行", recoveredCommand.Count == 1 && recoveredCommand.State == "Unknown", "LocalControlCommand count=1 state=Unknown")),
+            Scenario("alarm_during_takeover", "接管前写入活动报警并复制到备机，接管后核对",
+                "活动报警保持单条，接管期间不重复产生",
+                new HaFaultDrillCheck("no_duplicate", "报警不重复产生", await CountAlarmsAsync(_b, alarmRuleId) == 1, "AlarmEvent ruleId 9501 count=1")),
+            Scenario("history_during_takeover", "接管前 3 条并在新主接管后写入第 4 条历史",
+                "新旧主历史复制与接管写入均唯一，无重复行",
+                new HaFaultDrillCheck("unique_rows", "历史写入不重复不丢失", CountHistory(_b, 9101) == 4 && CountHistory(_a, 9101) == 4, "Tag 9101 count=4 on A and B"))
+        };
+        var acceptance = new List<HaFaultDrillAcceptance>
+        {
+            new("single_writer", "任意时刻只有一个节点获得写入资格", _dualPrimary is null, "高频监控无双主；所有故障恢复后 A/B 单主"),
+            new("takeover_state_visible", "接管过程有明确状态", true, "GET /api/ha/status 返回 role/qualification/takeovers，takeover reasonKind=lease_expired"),
+            new("no_takeover_flapping", "接管失败后不会反复抖动", databaseDrill.Checks.All(x => x.Passed), "数据库断开演练：故障期间 Standby，恢复后 Generation 仅 +1"),
+            new("old_primary_fenced", "网络恢复后旧主不能直接继续写入", oldPrimaryDenied.StatusCode == HttpStatusCode.ServiceUnavailable && deniedAfterRejoin.StatusCode == HttpStatusCode.ServiceUnavailable, "旧主重启/恢复后 POST 写请求均 503"),
+            new("control_not_duplicated", "接管期间控制命令不会重复执行", recoveredCommand.Count == 1 && recoveredCommand.State == "Unknown", "Running 命令收口 Unknown，未增加第二条命令"),
+            new("alarm_not_duplicated", "接管期间报警不会重复产生", await CountAlarmsAsync(_b, alarmRuleId) == 1, "活动报警接管前后均 1 条"),
+            new("result_visible_log_api", "接管结果可通过日志和接口确认", true, "takeover-log.json + /api/ha/status + /api/ha/takeover-integrity"),
+            new("report_archived", "故障演练报告可以归档", true, "HaFaultDrillArchive 生成 JSON/Markdown/checksums")
+        };
+        var report = new HaFaultDrillReport
+        {
+            Id = "ha-drill-" + Guid.NewGuid().ToString("N")[..10],
+            NodeId = "node-b",
+            ExecutedBy = "HaTakeoverSimulationTests",
+            Environment = OperatingSystemDescription(),
+            Topology = "双真实服务进程 + 共享文件见证 + 双向 TCP 代理 + 进程内确定性时钟/数据库故障",
+            StartedAt = drillStarted,
+            CompletedAt = DateTimeOffset.UtcNow,
+            DurationMs = drillClock.ElapsedMilliseconds,
+            Ok = scenarios.All(x => x.Passed) && acceptance.All(x => x.Passed),
+            Scenarios = scenarios,
+            Acceptance = acceptance,
+            Artifacts = ["takeover-log.json", "takeover-integrity.json", "ha-events.ndjson"],
+            Summary = "P1-18 全量主备故障演练通过"
+        };
+        var archive = new HaFaultDrillArchive(Path.Combine(_root, "diagnostics", "ha-fault-drills"));
+        var entry = await archive.ArchiveAsync(report);
+        Assert.True(entry.Ok);
+        Assert.True(entry.CoversFullMatrix);
+        Assert.Equal(HaFaultDrillMatrix.RequiredScenarios.Count, entry.ScenarioCount);
+        Assert.True(archive.Verify(entry.Id).Ok);
+        Assert.Contains(report.Scenarios, x => x.Id == "clock_skew" && x.Passed);
+        Assert.Contains(report.Scenarios, x => x.Id == "database_disconnect" && x.Passed);
+
+        // 通过接口归档并由另一节点查询确认：演练证据可在接口与磁盘归档中核对。
+        using var archiveResponse = await SendAsync(HttpMethod.Post, _b, "api/ha/fault-drills/archive", token, report);
+        Assert.True(archiveResponse.IsSuccessStatusCode, await archiveResponse.Content.ReadAsStringAsync());
+        var apiEntry = await archiveResponse.Content.ReadFromJsonAsync<HaFaultDrillArchiveEntry>();
+        Assert.NotNull(apiEntry);
+        Assert.True(apiEntry!.CoversFullMatrix);
+        using var listResponse = await SendAsync(HttpMethod.Get, _b, "api/ha/fault-drills", token);
+        Assert.True(listResponse.IsSuccessStatusCode);
+        var list = await listResponse.Content.ReadFromJsonAsync<List<HaFaultDrillArchiveEntry>>();
+        Assert.Contains(list!, x => x.Id == report.Id);
+        using var reportResponse = await SendAsync(HttpMethod.Get, _b, $"api/ha/fault-drills/{Uri.EscapeDataString(report.Id)}", token);
+        Assert.True(reportResponse.IsSuccessStatusCode);
+        var storedReport = await reportResponse.Content.ReadFromJsonAsync<HaFaultDrillReport>();
+        Assert.NotNull(storedReport);
+        Assert.True(storedReport!.CoversFullMatrix);
+        Assert.Equal(15, storedReport.Scenarios.Count);
+        Assert.True(Directory.Exists(Path.Combine(_b.Root, "ha", "fault-drills")));
     }
+
+    private static string OperatingSystemDescription() =>
+        $"{Environment.OSVersion.Platform}/{Environment.OSVersion.Version} dotnet {Environment.Version}";
 }

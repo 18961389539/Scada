@@ -160,6 +160,24 @@ public sealed class SystemWatch(
             warnings.Add(new("history_writer_degraded",
                 $"历史写入降级：内存缓冲 {writer.PendingMemoryRecords}/{writer.MemoryMaxRecords} 条（{writer.PendingMemoryBytes} 字节，峰值 {writer.PeakMemoryRecords} 条），暂存待补 {writer.PendingSpoolRecords} 条，明确损失 {writer.Lost} 条，失败重试 {writer.RetryAttempts} 次（单分钟峰值 {writer.MaxRetryAttemptsPerMinute} 次）"));
         }
+        // P1-7 故障注入可操作告警：磁盘写满、历史库文件损坏、机器时间回拨均明确分类，不只给出笼统“写入失败”。
+        if (writer is { DiskFullFailures: > 0 })
+        {
+            warnings.Add(new("history_disk_full",
+                $"历史库写入/暂存遇到磁盘空间不足（SQLITE_FULL、可用空间低于拒收门槛或暂存容量已达上限）{writer.DiskFullFailures} 次；请立即清理历史磁盘或扩容，期间内存淘汰/拒收会记录明确损失范围",
+                "critical"));
+        }
+        if (writer is { CorruptDatabaseFailures: > 0 })
+        {
+            warnings.Add(new("history_db_corrupt",
+                $"历史 SQLite 文件损坏/无法读取 {writer.CorruptDatabaseFailures} 次；写入已转入暂存保留，请检查完整性并移出损坏月库（保留原文件取证）后等待自动补传",
+                "critical"));
+        }
+        if (writer is { ClockRollbacks: > 0 })
+        {
+            warnings.Add(new("history_clock_rollback",
+                $"检测到机器时间回拨 {writer.ClockRollbacks} 次（最大 {writer.MaxClockRollbackMs / 1000d:0.#} 秒）；历史写入已启用单调时钟保护，退避/恢复不会被回拨卡死，请检查 NTP/系统时钟"));
+        }
 
         if (backlog > options.BusBacklogWarn)
         {

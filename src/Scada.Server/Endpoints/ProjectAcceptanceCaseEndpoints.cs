@@ -40,7 +40,7 @@ public static class ProjectAcceptanceCaseEndpoints
         group.MapGet("/case-runs/{id}", async (string id, AcceptanceCaseService service, CancellationToken ct) =>
         {
             try { return Results.Ok(await service.GetRunAsync(id, ct)); }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkReadOnlyQuery();
 
         group.MapPost("/case-runs/{id}/cases/{caseKey}/record", async (string id, string caseKey,
@@ -54,7 +54,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, caseKey, request.Status, request.WriteTestId }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkConfigurationWrite();
@@ -70,7 +70,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, caseKey, request.Kind, request.FileName, request.Simulated }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkConfigurationWrite();
@@ -86,7 +86,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, request.Severity, request.Title, request.CaseId }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkConfigurationWrite();
@@ -102,7 +102,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, findingId, request.Result }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkConfigurationWrite();
@@ -118,7 +118,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, request.SignerRole, request.SignerName, request.SignerIdentity }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkConfigurationWrite();
@@ -134,7 +134,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, request.FileName, request.ContentType }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkConfigurationWrite();
@@ -149,7 +149,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, run.SignatureHash, run.LockedTs }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<AcceptanceCaseRunView>(200).MarkConfigurationWrite();
@@ -166,7 +166,7 @@ public static class ProjectAcceptanceCaseEndpoints
                     new { runId = id, archive.ManifestSha256, archive.ArchiveSha256 }, ct);
                 return Results.File(archive.Bytes, "application/zip", archive.FileName);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<byte[]>(StatusCodes.Status200OK, "application/zip").MarkReadOnlyQuery();
     }

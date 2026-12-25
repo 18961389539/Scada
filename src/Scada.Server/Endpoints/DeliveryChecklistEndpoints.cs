@@ -26,7 +26,7 @@ public static class DeliveryChecklistEndpoints
         group.MapGet("/runs/{id}", async (string id, DeliveryChecklistService service, CancellationToken ct) =>
         {
             try { return Results.Ok(await service.GetAsync(id, ct)); }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
         }).Produces<DeliveryChecklistRunView>(200).MarkReadOnlyQuery();
 
         group.MapPost("/runs", async (DeliveryChecklistCreateRequest request, HttpContext http,
@@ -50,7 +50,7 @@ public static class DeliveryChecklistEndpoints
                 await RecordAsync(runtimeFactory, http, "刷新交付检查单自动项", new { runId = id, run.Counts }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<DeliveryChecklistRunView>(200).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
@@ -64,7 +64,7 @@ public static class DeliveryChecklistEndpoints
                 await RecordAsync(runtimeFactory, http, "记录交付检查项", new { runId = id, itemKey, request.Status }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<DeliveryChecklistRunView>(200).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
@@ -79,7 +79,7 @@ public static class DeliveryChecklistEndpoints
                 await RecordAsync(runtimeFactory, http, "上传交付检查项证据", new { runId = id, itemKey, request.Kind, request.FileName, request.Simulated }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<DeliveryChecklistRunView>(200).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
@@ -93,7 +93,7 @@ public static class DeliveryChecklistEndpoints
                 await RecordAsync(runtimeFactory, http, "交付检查单双签认", new { runId = id, request.SignerRole, request.SignerName, request.SignerIdentity }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<DeliveryChecklistRunView>(200).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
@@ -107,7 +107,7 @@ public static class DeliveryChecklistEndpoints
                 await RecordAsync(runtimeFactory, http, "上传交付检查单签认扫描件", new { runId = id, request.FileName, request.ContentType }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<DeliveryChecklistRunView>(200).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
@@ -121,7 +121,7 @@ public static class DeliveryChecklistEndpoints
                 await RecordAsync(runtimeFactory, http, "锁定交付检查单", new { runId = id, run.SignatureHash, run.LockedTs }, ct);
                 return Results.Ok(run);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<DeliveryChecklistRunView>(200).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
@@ -137,7 +137,7 @@ public static class DeliveryChecklistEndpoints
                     new { runId = id, archive.ManifestSha256, archive.ArchiveSha256 }, ct);
                 return Results.File(archive.Bytes, "application/zip", archive.FileName);
             }
-            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).Produces<byte[]>(200, "application/zip").MarkReadOnlyQuery();
     }

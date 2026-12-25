@@ -82,6 +82,8 @@ builder.Services.AddSingleton<IGatewayAcquisitionRuntime, GatewayAcquisitionRunt
 builder.Services.AddSingleton<GatewayAgentClient>();
 builder.Services.AddSingleton<GatewayCommandRunner>();
 builder.Services.AddSingleton<GatewayEngineeringRunner>();
+builder.Services.AddSingleton(sp => new GatewayReleaseManager(options, null,
+    sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<GatewayReleaseManager>>()));
 builder.Services.AddHostedService<GatewayAgentService>();
 var host = builder.Build();
 host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(certificates.Dispose);

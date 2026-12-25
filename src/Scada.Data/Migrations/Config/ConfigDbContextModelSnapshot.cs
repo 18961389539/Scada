@@ -1263,6 +1263,78 @@ namespace Scada.Data.Migrations.Config
                     b.ToTable("AuditOutbox", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.AuthorizationModelChangeEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ChangeType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceNodeId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangedAt");
+
+                    b.HasIndex("Version")
+                        .IsUnique();
+
+                    b.ToTable("AuthorizationModelChangeEvent", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.AuthorizationModelVersion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ChangeType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("init");
+
+                    b.Property<long>("ChangedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0L);
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("system");
+
+                    b.Property<long>("Version")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1L);
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AuthorizationModelVersion", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.CalcJob", b =>
                 {
                     b.Property<int>("Id")
@@ -2324,6 +2396,11 @@ namespace Scada.Data.Migrations.Config
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("KeyVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
+
                     b.Property<long?>("LastUsedTs")
                         .HasColumnType("INTEGER");
 
@@ -2334,6 +2411,13 @@ namespace Scada.Data.Migrations.Config
 
                     b.Property<string>("Notes")
                         .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("PreviousKeyExpiresTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PreviousKeyHash")
+                        .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
                     b.Property<int>("RateLimitPerMinute")
@@ -2351,6 +2435,8 @@ namespace Scada.Data.Migrations.Config
                         .IsUnique();
 
                     b.HasIndex("Name");
+
+                    b.HasIndex("PreviousKeyHash");
 
                     b.ToTable("ExternalApiKey", (string)null);
                 });
@@ -5397,6 +5483,16 @@ namespace Scada.Data.Migrations.Config
                         .HasMaxLength(10)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("MfaEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("MfaEnrolledTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MfaSecretProtected")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("MustChangePassword")
                         .HasColumnType("INTEGER");
 
@@ -5422,6 +5518,30 @@ namespace Scada.Data.Migrations.Config
                         .IsUnique();
 
                     b.ToTable("User", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.UserPasswordHistory", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Id");
+
+                    b.ToTable("PasswordHistory", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.UserRoleAssignment", b =>

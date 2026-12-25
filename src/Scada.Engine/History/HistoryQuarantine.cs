@@ -22,6 +22,8 @@ public static class HistoryQuarantineErrorTypes
     public const string InvalidJson = "invalid_json";
     public const string EmptyBatch = "empty_batch";
     public const string LineTooLarge = "line_too_large";
+    /// <summary>新版暂存信封带 SHA-256 校验和；校验失败说明内容损坏或被篡改，整行隔离而不会当作有效批次补传。</summary>
+    public const string ChecksumMismatch = "checksum_mismatch";
 }
 
 /// <summary>

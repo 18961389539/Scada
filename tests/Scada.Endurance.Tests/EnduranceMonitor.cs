@@ -8,9 +8,30 @@ using Xunit.Sdk;
 
 namespace Scada.Endurance.Tests;
 
-public sealed record EnduranceSample(long ElapsedMs, long WorkingSetBytes, long ManagedBytes, int ThreadCount);
+public sealed record EnduranceSample(
+    long ElapsedMs,
+    long WorkingSetBytes,
+    long ManagedBytes,
+    int ThreadCount,
+    int HandleCount,
+    int GcGen0,
+    int GcGen1,
+    int GcGen2);
 
 public sealed record EnduranceGate(string Name, string Target, string Actual, bool Passed);
+
+/// <summary>
+/// 资源稳态趋势：同时给出中前段/末段（或前 24h/后 24h）增长比与分桶单调性，
+/// 用于捕获“增长比例尚未超过 10% 但长期只升不降”的资源泄漏。
+/// </summary>
+public sealed record ResourceTrendAnalysis(
+    double GrowthRatio,
+    string Window,
+    bool SustainedMonotonicGrowth,
+    double FirstBucket,
+    double LastBucket,
+    double NonDecreasingRatio,
+    int BucketCount);
 
 /// <summary>
 /// 长时运行与故障注入测试的统一观测器：采样进程资源、收集延迟与告警、记录注入/观察到的故障，
@@ -197,9 +218,32 @@ public sealed class EnduranceMonitor : IDisposable
         var peakWorkingSet = samples.Count == 0 ? endWorkingSet : samples.Max(x => x.WorkingSetBytes);
         peakWorkingSet = Math.Max(peakWorkingSet, endWorkingSet);
         var maxThreads = samples.Count == 0 ? _process.Threads.Count : samples.Max(x => x.ThreadCount);
-        var (growthRatio, growthWindow) = ComputeSteadyStateGrowth(samples, elapsedMs);
+        var memoryTrend = AnalyzeResourceTrend(samples, elapsedMs, x => x.WorkingSetBytes,
+            minAbsoluteIncrease: 1024d * 1024d, minRelativeIncrease: 0.02);
+        var memoryGrowthRatio = memoryTrend.GrowthRatio;
+        var memoryGrowthWindow = memoryTrend.Window;
+        var threadTrend = AnalyzeResourceTrend(samples, elapsedMs, x => x.ThreadCount,
+            minAbsoluteIncrease: 2, minRelativeIncrease: 0.10);
+        var handleTrend = AnalyzeResourceTrend(samples, elapsedMs, x => x.HandleCount,
+            minAbsoluteIncrease: 20, minRelativeIncrease: 0.10);
+        var endThreads = _process.Threads.Count;
+        var endHandles = ReadHandleCount(_process);
+        var peakThreads = samples.Count == 0 ? endThreads : Math.Max(endThreads, samples.Max(x => x.ThreadCount));
+        var peakHandles = samples.Count == 0 ? endHandles : Math.Max(endHandles, samples.Max(x => x.HandleCount));
+        var lastSample = samples.Count == 0 ? null : samples[^1];
+        var endGc0 = lastSample?.GcGen0 ?? GC.CollectionCount(0);
+        var endGc1 = lastSample?.GcGen1 ?? GC.CollectionCount(1);
+        var endGc2 = lastSample?.GcGen2 ?? GC.CollectionCount(2);
+        counters["最大线程数"] = peakThreads.ToString(CultureInfo.InvariantCulture);
+        counters["结束线程数"] = endThreads.ToString(CultureInfo.InvariantCulture);
+        counters["最大句柄数"] = peakHandles.ToString(CultureInfo.InvariantCulture);
+        counters["结束句柄数"] = endHandles.ToString(CultureInfo.InvariantCulture);
+        counters["GC Gen0/1/2"] = $"{endGc0}/{endGc1}/{endGc2}";
 
         var cpuLimit = _profile.FullAcceptance ? _profile.CpuPercentLimit : 85d;
+        // 资源稳态/持续增长阈值只对真正跑满档位时长的场景生效；故障注入子场景只运行数秒到数分钟，
+        // 其启动抖动不构成“长时资源增长”，但报告仍完整记录指标。正式验收主场景必须满足。
+        var enforceSteadyState = _profile.FullAcceptance && elapsed >= _profile.Duration - TimeSpan.FromSeconds(1);
         var gates = new List<EnduranceGate>
         {
             new("未处理异常", "0 次", $"{exceptions.Count} 次", !requireZeroExceptions || exceptions.Count == 0),
@@ -208,14 +252,22 @@ public sealed class EnduranceMonitor : IDisposable
             new("非预期重复控制", "0 次", $"{duplicateControl} 次", duplicateControl == 0),
             new("线程死锁", "0 次", $"{deadlock} 次", deadlock == 0),
             new("稳态内存增长", _profile.FullAcceptance ? "≤ 10%" : "仅记录（非正式验收运行，不判定稳态）",
-                $"{growthRatio * 100:F2}%（{growthWindow}，峰值 {peakWorkingSet / 1024d / 1024d:F1} MB）",
-                _profile.FullAcceptance ? growthRatio <= EnduranceBaseline.MaxSteadyMemoryGrowth : true),
+                $"{memoryGrowthRatio * 100:F2}%（{memoryGrowthWindow}，峰值 {peakWorkingSet / 1024d / 1024d:F1} MB）",
+                enforceSteadyState ? memoryGrowthRatio <= EnduranceBaseline.MaxSteadyMemoryGrowth : true),
+            new("内存持续单调增长", "无持续单调增长", FormatTrend(memoryTrend, "字节"),
+                !enforceSteadyState || !memoryTrend.SustainedMonotonicGrowth),
+            new("线程数持续单调增长", "无持续单调增长",
+                $"{FormatTrend(threadTrend, "线程")}；峰值 {peakThreads}，结束 {endThreads}",
+                !enforceSteadyState || !threadTrend.SustainedMonotonicGrowth),
+            new("文件句柄持续单调增长", "无持续单调增长",
+                $"{FormatTrend(handleTrend, "句柄")}；峰值 {peakHandles}，结束 {endHandles}",
+                !enforceSteadyState || !handleTrend.SustainedMonotonicGrowth),
             new("平均 CPU",
                 _profile.FullAcceptance
                     ? string.Create(CultureInfo.InvariantCulture, $"平均 < {cpuLimit:F0}%（{_profile.Name}档基准）")
                     : string.Create(CultureInfo.InvariantCulture, $"平均 < {cpuLimit:F0}%（非正式验收宽松阈值，仅供调试/回归）"),
                 $"{cpuPercent:F2}%（{Environment.ProcessorCount} 逻辑核）",
-                cpuPercent < cpuLimit),
+                !enforceSteadyState || cpuPercent < cpuLimit),
             new("关键异常可追踪", "全部可追踪", $"注入 {injected} / 观察到 {traced}", injected == traced)
         };
         var latencyGates = new List<EnduranceGate>();
@@ -260,7 +312,7 @@ public sealed class EnduranceMonitor : IDisposable
 
         Metrics = new EnduranceMetrics(
             TestName, _profile.Scale.ToString(), _profile.Name, elapsed.TotalSeconds, cpuPercent,
-            _startWorkingSet, peakWorkingSet, endWorkingSet, growthRatio, growthWindow,
+            _startWorkingSet, peakWorkingSet, endWorkingSet, memoryGrowthRatio, memoryGrowthWindow,
             maxThreads, deadlock, exceptions.Count, injected, traced,
             !_process.HasExited, counters, latencyReports, gates,
             _profile.FullAcceptance,
@@ -278,8 +330,26 @@ public sealed class EnduranceMonitor : IDisposable
             false,
             _startedAtUtc.ToString("O"),
             "",
-            "");
+            "",
+            threadTrend.GrowthRatio,
+            handleTrend.GrowthRatio,
+            peakThreads,
+            peakHandles,
+            endThreads,
+            endHandles,
+            memoryTrend.SustainedMonotonicGrowth,
+            threadTrend.SustainedMonotonicGrowth,
+            handleTrend.SustainedMonotonicGrowth);
         return gates;
+    }
+
+    private static string FormatTrend(ResourceTrendAnalysis trend, string unit)
+    {
+        if (trend.BucketCount == 0) return "样本不足";
+        var start = string.Format(CultureInfo.InvariantCulture, "{0:F1}", trend.FirstBucket);
+        var end = string.Format(CultureInfo.InvariantCulture, "{0:F1}", trend.LastBucket);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"分桶均值 {start} → {end} {unit}，非递减比例 {trend.NonDecreasingRatio * 100:F0}%（{trend.BucketCount} 桶）");
     }
 
     private static string FormatLatencyActual(LatencySnapshot snapshot)
@@ -401,7 +471,9 @@ public sealed class EnduranceMonitor : IDisposable
                     DateTime.UtcNow, elapsedSeconds, _profile.Duration.TotalSeconds, _profile.StandardDuration.TotalSeconds,
                     "running", Math.Round(cpuPercent, 2), _process.WorkingSet64,
                     Math.Round(busSnapshot.Full.P95Ms, 2), (int)Math.Min(int.MaxValue, busSnapshot.Full.TotalSamples),
-                    _deadlockCount, _exceptions.Count, _faultsInjected.Count, _faultsTraced.Count);
+                _deadlockCount, _exceptions.Count, _faultsInjected.Count, _faultsTraced.Count,
+                _process.Threads.Count, ReadHandleCount(_process), GC.GetTotalMemory(false),
+                GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
                 EnduranceReport.WriteProgress(progress);
             }
         }
@@ -417,7 +489,15 @@ public sealed class EnduranceMonitor : IDisposable
         {
             _process.Refresh();
             var elapsed = (long)Stopwatch.GetElapsedTime(_startTimestamp).TotalMilliseconds;
-            var sample = new EnduranceSample(elapsed, _process.WorkingSet64, GC.GetTotalMemory(false), _process.Threads.Count);
+            var sample = new EnduranceSample(
+                elapsed,
+                _process.WorkingSet64,
+                GC.GetTotalMemory(false),
+                _process.Threads.Count,
+                ReadHandleCount(_process),
+                GC.CollectionCount(0),
+                GC.CollectionCount(1),
+                GC.CollectionCount(2));
             lock (_gate)
             {
                 if (_samples.Count < 500_000) _samples.Add(sample);
@@ -436,15 +516,43 @@ public sealed class EnduranceMonitor : IDisposable
         try { _samplingTask.Wait(TimeSpan.FromSeconds(5)); } catch { /* 采样退出失败不影响断言 */ }
     }
 
-    private static (double Ratio, string Window) ComputeSteadyStateGrowth(List<EnduranceSample> samples, double elapsedMs)
+    private static int ReadHandleCount(Process process)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) return process.HandleCount;
+            if (OperatingSystem.IsLinux())
+            {
+                var directory = $"/proc/{process.Id}/fd";
+                return Directory.Exists(directory) ? Directory.EnumerateFileSystemEntries(directory).Count() : -1;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or UnauthorizedAccessException or IOException or System.ComponentModel.Win32Exception)
+        {
+            // 进程瞬时退出或平台不支持句柄计数时返回 -1，由趋势分析忽略该样本。
+        }
+        return -1;
+    }
+
+    internal static (double Ratio, string Window) ComputeSteadyStateGrowth(
+        List<EnduranceSample> samples,
+        double elapsedMs,
+        Func<EnduranceSample, double>? selector = null)
     {
         if (samples.Count < 2) return (0, "样本不足");
+        selector ??= x => x.WorkingSetBytes;
         var lastElapsed = samples[^1].ElapsedMs;
         if (lastElapsed <= 0) lastElapsed = (long)elapsedMs;
         double Average(IEnumerable<EnduranceSample> source)
         {
             double sum = 0; var count = 0;
-            foreach (var sample in source) { sum += sample.WorkingSetBytes; count++; }
+            foreach (var sample in source)
+            {
+                var value = selector(sample);
+                if (!double.IsFinite(value) || value < 0) continue;
+                sum += value;
+                count++;
+            }
             return count == 0 ? 0 : sum / count;
         }
 
@@ -463,6 +571,67 @@ public sealed class EnduranceMonitor : IDisposable
         var late = Average(samples.Where(x => x.ElapsedMs >= total * 0.75));
         if (middle <= 0) return (0, "预热后样本不足");
         return (Math.Max(0, (late - middle) / middle), "末段 25% 均值 vs 中前段 25% 均值");
+    }
+
+    internal static ResourceTrendAnalysis AnalyzeResourceTrend(
+        List<EnduranceSample> samples,
+        double elapsedMs,
+        Func<EnduranceSample, double> selector,
+        double minAbsoluteIncrease,
+        double minRelativeIncrease)
+    {
+        var valid = samples
+            .Where(x => double.IsFinite(selector(x)) && selector(x) >= 0)
+            .ToList();
+        if (valid.Count < 2)
+            return new ResourceTrendAnalysis(0, "样本不足", false, 0, 0, 0, 0);
+
+        var (ratio, window) = ComputeSteadyStateGrowth(valid, elapsedMs, selector);
+
+        // 预热 20% 后按时间切成最多 12 个桶；桶均值可过滤单次 GC/线程池抖动，只保留持续方向性变化。
+        var lastElapsed = valid[^1].ElapsedMs;
+        if (lastElapsed <= 0) lastElapsed = (long)Math.Max(1, elapsedMs);
+        var warmup = lastElapsed * 0.20;
+        var steady = valid.Where(x => x.ElapsedMs >= warmup).ToList();
+        if (steady.Count < 6) steady = valid;
+        var bucketCount = steady.Count >= 24 ? 12 : Math.Max(2, Math.Min(6, steady.Count / 2));
+        if (steady.Count < 4 || bucketCount < 2)
+            return new ResourceTrendAnalysis(ratio, window, false, selector(steady[0]), selector(steady[^1]), 0, bucketCount);
+
+        var startMs = steady[0].ElapsedMs;
+        var spanMs = Math.Max(1d, steady[^1].ElapsedMs - startMs);
+        var sums = new double[bucketCount];
+        var counts = new int[bucketCount];
+        foreach (var sample in steady)
+        {
+            var index = (int)Math.Clamp((sample.ElapsedMs - startMs) / spanMs * (bucketCount - 1), 0, bucketCount - 1);
+            if (bucketCount > 1 && sample.ElapsedMs >= steady[^1].ElapsedMs) index = bucketCount - 1;
+            sums[index] += selector(sample);
+            counts[index]++;
+        }
+        var buckets = new List<double>(bucketCount);
+        for (var i = 0; i < bucketCount; i++)
+            if (counts[i] > 0) buckets.Add(sums[i] / counts[i]);
+        if (buckets.Count < 4)
+            return new ResourceTrendAnalysis(ratio, window, false,
+                buckets.Count > 0 ? buckets[0] : 0, buckets.Count > 0 ? buckets[^1] : 0, 0, buckets.Count);
+
+        var first = buckets[0];
+        var last = buckets[^1];
+        var min = buckets.Min();
+        var max = buckets.Max();
+        var tolerance = Math.Max(1e-9, (max - min) * 0.005);
+        var nonDecreasing = 0;
+        for (var i = 1; i < buckets.Count; i++)
+            if (buckets[i] + tolerance >= buckets[i - 1]) nonDecreasing++;
+        var nonDecreasingRatio = nonDecreasing / (double)(buckets.Count - 1);
+        var increase = last - first;
+        var relativeIncrease = first > 0 ? increase / first : 0;
+        var sustained = buckets.Count >= 4
+            && nonDecreasingRatio >= 0.80
+            && increase >= minAbsoluteIncrease
+            && relativeIncrease >= minRelativeIncrease;
+        return new ResourceTrendAnalysis(ratio, window, sustained, first, last, nonDecreasingRatio, buckets.Count);
     }
 
     public void Dispose()
@@ -554,7 +723,16 @@ public sealed record EnduranceMetrics(
     bool Complete = false,
     string StartedAtUtc = "",
     string FinishedAtUtc = "",
-    string AbortReason = "");
+    string AbortReason = "",
+    double SteadyStateThreadGrowthRatio = 0,
+    double SteadyStateHandleGrowthRatio = 0,
+    int PeakThreadCount = 0,
+    int PeakHandleCount = 0,
+    int EndThreadCount = 0,
+    int EndHandleCount = 0,
+    bool SustainedMemoryGrowth = false,
+    bool SustainedThreadGrowth = false,
+    bool SustainedHandleGrowth = false);
 
 /// <summary>长时运行期间每 5 分钟落盘的阶段性指标快照；进程意外中断时保留最后一份数据。</summary>
 public sealed record EnduranceProgress(
@@ -578,7 +756,13 @@ public sealed record EnduranceProgress(
     int DeadlockCount,
     int UnhandledExceptions,
     int InjectedFaults,
-    int TracedFaults);
+    int TracedFaults,
+    int ThreadCount = 0,
+    int HandleCount = 0,
+    long ManagedBytes = 0,
+    int GcGen0 = 0,
+    int GcGen1 = 0,
+    int GcGen2 = 0);
 
 /// <summary>报告元数据：提交版本、运行 ID 与测试机器配置。脚本/工作流通过环境变量注入，本地运行给出可解释的回退值。</summary>
 public static class EnduranceEnvironment

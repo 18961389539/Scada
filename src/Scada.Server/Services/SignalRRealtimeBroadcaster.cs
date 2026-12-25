@@ -8,13 +8,12 @@ using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Hubs;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Scada.Server.Services;
 
 public sealed class SignalRRealtimeBroadcaster : BackgroundService
 {
-    // 并发发送上限：太小仍然排队，太大会让 SignalR 写出线程与网络同时过载。
-    private const int MaxConcurrentSends = 32;
     private readonly IRealtimeBus _bus;
     private readonly IHubContext<RealtimeHub> _hub;
     private readonly RealtimeSubscriptionStore _subscriptions;
@@ -26,6 +25,8 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
     private readonly SessionRegistry _sessions;
     private readonly ILicenseEnforcement? _license;
     private readonly ITagDiagnosticsRecorder? _tagDiagnostics;
+    private readonly RealtimeContinuityStore _continuity;
+    private readonly RealtimeOutboundDispatcher _dispatcher;
     // 每个测点最近一次真正推送给界面的采样时间戳；周期校准时只补发缓存时间戳已推进的常值点。
     private readonly Dictionary<int, long> _lastSentTs = new();
 
@@ -40,7 +41,9 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         AccessModelProvider access,
         SessionRegistry sessions,
         ILicenseEnforcement? license = null,
-        ITagDiagnosticsRecorder? tagDiagnostics = null)
+        ITagDiagnosticsRecorder? tagDiagnostics = null,
+        RealtimeContinuityStore? continuity = null,
+        RealtimeOutboundDispatcher? dispatcher = null)
     {
         _tagDiagnostics = tagDiagnostics;
         _access = access;
@@ -53,6 +56,9 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         _settings = settings.Value;
         _logger = logger;
         _configuration = configuration;
+        _continuity = continuity ?? new RealtimeContinuityStore(settings);
+        _dispatcher = dispatcher ?? new RealtimeOutboundDispatcher(hub, _continuity, sessions,
+            NullLogger<RealtimeOutboundDispatcher>.Instance);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -74,41 +80,40 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
                 }
 
                 var now = Environment.TickCount64;
-                if (heartbeatMs > 0 && now - lastHeartbeat >= heartbeatMs)
+                var heartbeatDue = heartbeatMs > 0 && now - lastHeartbeat >= heartbeatMs;
+                if (heartbeatDue)
                 {
                     lastHeartbeat = now;
                     CollectCalibration(buffer);
                 }
 
-                if (buffer.Count == 0)
+                var serverTimestamp = ScadaTime.NowMs();
+                if (buffer.Count > 0)
                 {
+                    var payloads = await BuildPayloadsAsync(buffer, stoppingToken);
+                    var delivered = new ConcurrentDictionary<int, byte>();
+                    var failed = new ConcurrentDictionary<int, string>();
+                    foreach (var (connectionId, values) in payloads)
+                    {
+                        // 先把本窗口测点值写入逻辑会话的事件流（分配序号、记录补发缓冲），
+                        // 再交给每连接有界出站泵异步发送：推送循环本身永不等待单个慢客户端。
+                        var active = _continuity.IsActive(connectionId);
+                        var events = _continuity.AppendValues(connectionId, values, serverTimestamp);
+                        if (active)
+                        {
+                            _dispatcher.EnqueueValues(connectionId, events);
+                            foreach (var value in values) delivered[value.TagId] = 0;
+                        }
+                    }
+                    // 本轮心跳稍后与常值点校准一起入泵，保持帧顺序。
+                    RecordPushOutcomes(buffer, delivered, failed);
+                    foreach (var value in buffer) TrackSent(value);
+                    buffer.Clear();
+                    if (heartbeatDue) EnqueueHeartbeats(serverTimestamp);
                     continue;
                 }
 
-                var payloads = await BuildPayloadsAsync(buffer, stoppingToken);
-                var delivered = new ConcurrentDictionary<int, byte>();
-                var failed = new ConcurrentDictionary<int, string>();
-                // 逐个连接 await 会让慢连接拖住后面所有连接：1000 个连接即使每个 1 毫秒也要 1 秒，
-                // 正好顶满推送周期。改为受限并发，单个连接失败只影响自己。
-                await Parallel.ForEachAsync(payloads,
-                    new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentSends, CancellationToken = stoppingToken },
-                    async (payload, token) =>
-                    {
-                        try
-                        {
-                            await _hub.Clients.Client(payload.Key).SendAsync("values", payload.Value, token);
-                            foreach (var value in payload.Value) delivered[value.TagId] = 0;
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            _logger.LogDebug(ex, "实时数据推送失败：{ConnectionId}", payload.Key);
-                            foreach (var value in payload.Value) failed.TryAdd(value.TagId, ex.Message);
-                        }
-                    });
-
-                RecordPushOutcomes(buffer, delivered, failed);
-                foreach (var value in buffer) TrackSent(value);
-                buffer.Clear();
+                if (heartbeatDue) EnqueueHeartbeats(serverTimestamp);
             }
         }
         catch (OperationCanceledException)
@@ -119,6 +124,16 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         {
             // 推送失败不能让后台服务异常冒泡停掉整个宿主。
             _logger.LogError(ex, "实时数据推送循环异常退出");
+        }
+    }
+
+    private void EnqueueHeartbeats(long serverTimestamp)
+    {
+        // 每个活跃连接独立推送心跳（与是否有测点变化无关），客户端据此识别连接存活与数据新鲜度。
+        foreach (var (connectionId, _) in _continuity.ActiveConnections())
+        {
+            var heartbeat = _continuity.BuildHeartbeatEvent(connectionId, _subscriptions.CountOf(connectionId), serverTimestamp);
+            _dispatcher.EnqueueHeartbeat(connectionId, heartbeat);
         }
     }
 
@@ -201,18 +216,33 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
 
         var payloads = new Dictionary<string, List<TagValue>>();
         var accessByUser = new Dictionary<int, AccessContext>();
+        var unauthorized = new Dictionary<string, List<int>>();
         foreach (var (tagId, value) in byTag)
         {
             foreach (var connectionId in _subscriptions.SubscribersOf(tagId))
             {
-                var userId = _sessions.UserOf(connectionId);
+                // 断线停放连接已从 SessionRegistry 注销，但逻辑会话仍保留用户与订阅，
+                // 继续按最新权限过滤并把事件记入补发缓冲（不实际发送）。
+                var userId = _sessions.UserOf(connectionId) ?? _continuity.UserIdFor(connectionId);
                 if (userId is null) continue;
                 if (!accessByUser.TryGetValue(userId.Value, out var access))
                     accessByUser[userId.Value] = access = model.For(userId.Value);
-                if (!access.CanTag(Permission.View, tagId)) continue;
+                if (!access.CanTag(Permission.View, tagId))
+                {
+                    // 运行中权限被撤销：不仅本次不推，还从服务端订阅表清除并推进订阅版本，
+                    // 之后重连补发/按键过滤都不会再带上无权限测点。
+                    if (!unauthorized.TryGetValue(connectionId, out var tags)) unauthorized[connectionId] = tags = [];
+                    tags.Add(tagId);
+                    continue;
+                }
                 if (!payloads.TryGetValue(connectionId, out var selected)) payloads[connectionId] = selected = [];
                 selected.Add(value);
             }
+        }
+        foreach (var (connectionId, tagIds) in unauthorized)
+        {
+            var change = _subscriptions.Unsubscribe(connectionId, tagIds);
+            if (change.Removed.Length > 0) _continuity.BumpSubscriptionVersion(connectionId, "unauthorized_cleanup");
         }
 
         return payloads;
