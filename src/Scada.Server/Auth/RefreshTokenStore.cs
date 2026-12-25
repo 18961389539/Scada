@@ -21,7 +21,7 @@ public sealed record RefreshRotation(RefreshIssue? Issue, IReadOnlyList<string> 
 /// 浏览器刷新令牌存储：只存 SHA-256 摘要，单次轮换，重用检测命中即整族吊销。
 /// 与 JWT 签名密钥分离：即便签名密钥泄露，没有这里的摘要也无法续期出新会话。
 /// </summary>
-public sealed class RefreshTokenStore(TimeProvider? clock = null)
+public sealed class RefreshTokenStore(TimeProvider? clock = null) : IRefreshTokenStore
 {
     public const string CookieName = "scada_refresh";
     public const string CsrfCookieName = "scada_csrf";
@@ -135,6 +135,31 @@ public sealed class RefreshTokenStore(TimeProvider? clock = null)
         var list = _accessByFamily.GetOrAdd(familyId, _ => []);
         lock (list) if (!list.Contains(accessSessionId, StringComparer.Ordinal)) list.Add(accessSessionId);
     }
+
+    Task<RefreshIssue> IRefreshTokenStore.IssueAsync(int userId, string credentialsVersion, bool sharedWorkstation,
+        TimeSpan lifetime, string? familyId, string? accessSessionId, CancellationToken cancellationToken) =>
+        Task.FromResult(Issue(userId, credentialsVersion, sharedWorkstation, lifetime, familyId, accessSessionId));
+
+    Task<RefreshSession?> IRefreshTokenStore.FindAsync(string? token, CancellationToken cancellationToken) =>
+        Task.FromResult(Find(token));
+
+    Task<RefreshRotation> IRefreshTokenStore.RotateAsync(string? token, TimeSpan lifetime, CancellationToken cancellationToken) =>
+        Task.FromResult(Rotate(token, lifetime));
+
+    Task IRefreshTokenStore.BindAccessSessionAsync(string tokenHash, string accessSessionId, CancellationToken cancellationToken)
+    {
+        BindAccessSession(tokenHash, accessSessionId);
+        return Task.CompletedTask;
+    }
+
+    Task<IReadOnlyList<string>> IRefreshTokenStore.RevokeFamilyAsync(string? familyId, CancellationToken cancellationToken) =>
+        Task.FromResult(RevokeFamily(familyId));
+
+    Task<IReadOnlyList<string>> IRefreshTokenStore.RevokeByAccessSessionAsync(string? accessSessionId, CancellationToken cancellationToken) =>
+        Task.FromResult(RevokeByAccessSession(accessSessionId));
+
+    Task<IReadOnlyList<string>> IRefreshTokenStore.RevokeUserAsync(int userId, CancellationToken cancellationToken) =>
+        Task.FromResult(RevokeUser(userId));
 
     private static string RandomToken() =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');

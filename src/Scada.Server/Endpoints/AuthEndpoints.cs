@@ -46,28 +46,25 @@ public static class AuthEndpoints
             .First(c => c.Type == JwtRegisteredClaimNames.Jti).Value;
 
     /// <summary>签发浏览器会话：内存短期 Access Token + HttpOnly Refresh Cookie + 会话绑定 CSRF Cookie。</summary>
-    private static (string Token, DateTimeOffset ExpiresAt, string CsrfToken, string SessionId) IssueBrowserSession(
+    private static async Task<(string Token, DateTimeOffset ExpiresAt, string CsrfToken, string SessionId)> IssueBrowserSession(
         HttpContext http, User user, bool sharedWorkstation, JwtTokenService tokenService,
-        RefreshTokenStore refreshTokens, IOptions<JwtOptions> jwtOptions)
+        IRefreshTokenStore refreshTokens, IOptions<JwtOptions> jwtOptions, CancellationToken cancellationToken)
     {
         var (token, expiresAt) = tokenService.Create(user, sharedWorkstation);
         var sessionId = ReadJti(token);
-        var issue = refreshTokens.Issue(user.Id, JwtTokenService.CredentialsVersion(user), sharedWorkstation,
-            RefreshLifetime(jwtOptions, sharedWorkstation), accessSessionId: sessionId);
+        var issue = await refreshTokens.IssueAsync(user.Id, JwtTokenService.CredentialsVersion(user), sharedWorkstation,
+            RefreshLifetime(jwtOptions, sharedWorkstation), accessSessionId: sessionId, cancellationToken: cancellationToken);
         var secure = SessionCookies.RequireSecure(http, jwtOptions);
         SessionCookies.IssueRefresh(http, issue.Token, issue.Session.ExpiresAt, secure);
         SessionCookies.IssueCsrf(http, issue.Session.CsrfToken, secure);
         return (token, expiresAt, issue.Session.CsrfToken, sessionId);
     }
 
-    private static void RevokeRefreshFamily(string? familyId, RefreshTokenStore refreshTokens,
-        RevokedSessionStore revokedSessions, SessionRegistry sessions)
+    private static async Task RevokeRefreshFamily(string? familyId, IRefreshTokenStore refreshTokens,
+        SessionRevocationCoordinator revocations, CancellationToken cancellationToken)
     {
-        foreach (var jti in refreshTokens.RevokeFamily(familyId))
-        {
-            revokedSessions.Revoke(jti);
-            sessions.RevokeSession(jti);
-        }
+        var jtis = await refreshTokens.RevokeFamilyAsync(familyId, cancellationToken);
+        await revocations.RevokeJtisAsync(jtis, cancellationToken: cancellationToken);
     }
 
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
@@ -88,9 +85,8 @@ public static class AuthEndpoints
             LoginThrottle throttle,
             TokenUserCache tokenCache,
             KioskMonitorSessionStore kioskMonitors,
-            RefreshTokenStore refreshTokens,
-            RevokedSessionStore revokedSessions,
-            SessionRegistry sessions,
+            IRefreshTokenStore refreshTokens,
+            SessionRevocationCoordinator revocations,
             IOptions<JwtOptions> jwtOptions,
             Scada.Data.AccessModelProvider access,
             ILoggerFactory loggerFactory,
@@ -186,9 +182,9 @@ public static class AuthEndpoints
 
             // 同一浏览器重新登录：旧刷新会话立即作废，避免切换账号后旧 Cookie 仍可续期。
             var previousCookie = http.Request.Cookies[RefreshTokenStore.CookieName];
-            if (refreshTokens.Find(previousCookie) is { } previous)
-                RevokeRefreshFamily(previous.FamilyId, refreshTokens, revokedSessions, sessions);
-            var (accessToken, accessExpires, csrf, _) = IssueBrowserSession(http, user, sharedWorkstation, tokenService, refreshTokens, jwtOptions);
+            if (await refreshTokens.FindAsync(previousCookie, cancellationToken) is { } previous)
+                await RevokeRefreshFamily(previous.FamilyId, refreshTokens, revocations, cancellationToken);
+            var (accessToken, accessExpires, csrf, _) = await IssueBrowserSession(http, user, sharedWorkstation, tokenService, refreshTokens, jwtOptions, cancellationToken);
             return Results.Ok(new SessionResponse(accessToken, accessExpires, view, csrf));
         }).Produces<SessionResponse>().MarkConfigurationWrite();
 
@@ -202,9 +198,8 @@ public static class AuthEndpoints
             IDbContextFactory<RuntimeDbContext> runtimeFactory,
             JwtTokenService tokenService,
             TokenUserCache tokenCache,
-            RefreshTokenStore refreshTokens,
-            RevokedSessionStore revokedSessions,
-            SessionRegistry sessions,
+            IRefreshTokenStore refreshTokens,
+            SessionRevocationCoordinator revocations,
             Scada.Data.AccessModelProvider access,
             CancellationToken cancellationToken) =>
         {
@@ -248,9 +243,9 @@ public static class AuthEndpoints
             }
 
             var previousCookie = http.Request.Cookies[RefreshTokenStore.CookieName];
-            if (refreshTokens.Find(previousCookie) is { } previous)
-                RevokeRefreshFamily(previous.FamilyId, refreshTokens, revokedSessions, sessions);
-            var (accessToken, accessExpires, csrf, _) = IssueBrowserSession(http, user, SharedWorkstationHeader(http), tokenService, refreshTokens, jwtOptions);
+            if (await refreshTokens.FindAsync(previousCookie, cancellationToken) is { } previous)
+                await RevokeRefreshFamily(previous.FamilyId, refreshTokens, revocations, cancellationToken);
+            var (accessToken, accessExpires, csrf, _) = await IssueBrowserSession(http, user, SharedWorkstationHeader(http), tokenService, refreshTokens, jwtOptions, cancellationToken);
             return Results.Ok(new SessionResponse(accessToken, accessExpires, view, csrf));
         }).WithName("CreateDemoSession").WithSummary("Issue a default administrator session when DemoMode is enabled")
             .Produces<SessionResponse>().Produces(StatusCodes.Status404NotFound).MarkConfigurationWrite();
@@ -287,10 +282,10 @@ public static class AuthEndpoints
             IOptions<JwtOptions> jwtOptions,
             IDbContextFactory<ConfigDbContext> contextFactory,
             JwtTokenService tokenService,
-            RevokedSessionStore revokedSessions,
+            SessionRevocationCoordinator revocations,
             SessionRegistry sessions,
             KioskMonitorSessionStore kioskMonitors,
-            RefreshTokenStore refreshTokens,
+            IRefreshTokenStore refreshTokens,
             TokenUserCache tokenCache,
             Scada.Data.AccessModelProvider access,
             CancellationToken cancellationToken) =>
@@ -299,16 +294,12 @@ public static class AuthEndpoints
             var secure = SessionCookies.RequireSecure(http, jwtOptions);
             if (!string.IsNullOrEmpty(refreshCookie))
             {
-                var current = refreshTokens.Find(refreshCookie);
+                var current = await refreshTokens.FindAsync(refreshCookie, cancellationToken);
                 if (current is null)
                 {
                     // 已轮换/失效的 Cookie 再次出现：走 Rotate 触发重用检测并整族吊销活令牌。
-                    var replay = refreshTokens.Rotate(refreshCookie, TimeSpan.FromMinutes(1));
-                    foreach (var jti in replay.RevokedAccessSessions)
-                    {
-                        revokedSessions.Revoke(jti);
-                        sessions.RevokeSession(jti);
-                    }
+                    var replay = await refreshTokens.RotateAsync(refreshCookie, TimeSpan.FromMinutes(1), cancellationToken);
+                    await revocations.RevokeJtisAsync(replay.RevokedAccessSessions, cancellationToken: cancellationToken);
                     SessionCookies.Clear(http, secure);
                     return Results.Unauthorized();
                 }
@@ -319,32 +310,29 @@ public static class AuthEndpoints
                 // 公共工位不能借续期升级成普通长会话；切换工位模式需重新登录。
                 if (user is not { Enabled: true } || !valid || SharedWorkstationHeader(http) != current.SharedWorkstation)
                 {
-                    RevokeRefreshFamily(current.FamilyId, refreshTokens, revokedSessions, sessions);
+                    await RevokeRefreshFamily(current.FamilyId, refreshTokens, revocations, cancellationToken);
                     SessionCookies.Clear(http, secure);
                     return Results.Unauthorized();
                 }
 
-                var rotation = refreshTokens.Rotate(refreshCookie, RefreshLifetime(jwtOptions, current.SharedWorkstation));
+                var rotation = await refreshTokens.RotateAsync(refreshCookie, RefreshLifetime(jwtOptions, current.SharedWorkstation), cancellationToken);
                 if (rotation.Issue is null)
                 {
                     // 重用检测已吊销整族：同步作废该族仍存活的 Access Token 与实时连接，并清掉浏览器 Cookie。
-                    foreach (var jti in rotation.RevokedAccessSessions)
-                    {
-                        revokedSessions.Revoke(jti);
-                        sessions.RevokeSession(jti);
-                    }
+                    await revocations.RevokeJtisAsync(rotation.RevokedAccessSessions, cancellationToken: cancellationToken);
                     SessionCookies.Clear(http, secure);
                     return Results.Unauthorized();
                 }
                 var rotated = rotation.Issue;
                 var (token, expiresAt) = tokenService.Create(user, rotated.Session.SharedWorkstation);
                 var newSession = ReadJti(token);
-                refreshTokens.BindAccessSession(rotated.Session.TokenHash, newSession);
+                await refreshTokens.BindAccessSessionAsync(rotated.Session.TokenHash, newSession, cancellationToken);
                 var principal = new JwtSecurityTokenHandler().ReadJwtToken(token);
                 http.User = new ClaimsPrincipal(new ClaimsIdentity(principal.Claims, "Bearer"));
                 if (current.AccessSessionId is { Length: > 0 } previous && previous != newSession)
                 {
-                    revokedSessions.Revoke(previous, DateTimeOffset.UtcNow.AddMinutes(Math.Max(jwtOptions.Value.AccessExpireMinutes, 1) + 1));
+                    await revocations.RevokeJtisAsync([previous],
+                        DateTimeOffset.UtcNow.AddMinutes(Math.Max(jwtOptions.Value.AccessExpireMinutes, 1) + 1), cancellationToken);
                     sessions.RenameSession(previous, newSession);
                     kioskMonitors.Transfer(previous, http);
                 }
@@ -373,7 +361,8 @@ public static class AuthEndpoints
             // 服务端续期：旧令牌立即作废（防重放），已建立的实时连接改挂到新会话号下。
             var newBearerSession = bearerPrincipal.Claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Jti)?.Value;
             if (previousSession is not null && previousSession != newBearerSession)
-                revokedSessions.Revoke(previousSession, previousExpires is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null);
+                await revocations.RevokeJtisAsync([previousSession],
+                    previousExpires is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null, cancellationToken);
             sessions.RenameSession(previousSession, newBearerSession);
             kioskMonitors.Transfer(previousSession, http);
             return Results.Ok(refreshed);
@@ -384,16 +373,15 @@ public static class AuthEndpoints
         app.MapPost("/api/auth/logout", async (
             HttpContext http,
             IOptions<JwtOptions> jwtOptions,
-            RevokedSessionStore revokedSessions,
-            SessionRegistry sessions,
-            RefreshTokenStore refreshTokens,
-            IDbContextFactory<RuntimeDbContext> runtimeFactory) =>
+            SessionRevocationCoordinator revocations,
+            IRefreshTokenStore refreshTokens,
+            IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            CancellationToken cancellationToken) =>
         {
             var sessionId = http.User.GetSessionId();
-            revokedSessions.Revoke(sessionId, http.User.GetTokenExpiresTs() is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null);
-            foreach (var jti in refreshTokens.RevokeByAccessSession(sessionId))
-                revokedSessions.Revoke(jti);
-            sessions.RevokeSession(sessionId ?? string.Empty);
+            DateTimeOffset? expiresAt = http.User.GetTokenExpiresTs() is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+            var familyJtis = await refreshTokens.RevokeByAccessSessionAsync(sessionId, cancellationToken);
+            await revocations.RevokeJtisAsync([.. familyJtis, sessionId ?? string.Empty], expiresAt, cancellationToken);
             SessionCookies.Clear(http, SessionCookies.RequireSecure(http, jwtOptions));
             try
             {
@@ -426,9 +414,8 @@ public static class AuthEndpoints
             LoginThrottle throttle,
             TokenUserCache tokenCache,
             KioskMonitorSessionStore kioskMonitors,
-            RefreshTokenStore refreshTokens,
-            RevokedSessionStore revokedSessions,
-            SessionRegistry sessions,
+            IRefreshTokenStore refreshTokens,
+            SessionRevocationCoordinator revocations,
             CancellationToken cancellationToken) =>
         {
             var userId = http.User.GetUserId();
@@ -455,7 +442,9 @@ public static class AuthEndpoints
             tokenCache.Invalidate(user.Id);
             kioskMonitors.LeaveUser(user.Id);
             // 口令变更后所有刷新会话一并作废，防止旧 Refresh Cookie 继续换发 Access Token。
-            foreach (var jti in refreshTokens.RevokeUser(user.Id)) revokedSessions.Revoke(jti);
+            var revokedJtis = await refreshTokens.RevokeUserAsync(user.Id, cancellationToken);
+            await revocations.RevokeJtisAsync(revokedJtis, cancellationToken: cancellationToken);
+            await revocations.RevokeUserAsync(user.Id, cancellationToken);
             // 改密成功说明就是本人在操作，顺手解掉登录失败锁定，避免他刚解锁又被自己卡住。
             throttle.Reset(LoginThrottle.Key(user.UserName, http.Connection.RemoteIpAddress?.ToString()));
 
@@ -467,7 +456,7 @@ public static class AuthEndpoints
                 var (token, expiresAt) = tokenService.Create(user, desktopSession: true);
                 return Results.Ok(new SessionResponse(token, expiresAt, view));
             }
-            var (accessToken, accessExpires, csrf, _) = IssueBrowserSession(http, user, http.User.GetSharedWorkstation(), tokenService, refreshTokens, jwtOptions);
+            var (accessToken, accessExpires, csrf, _) = await IssueBrowserSession(http, user, http.User.GetSharedWorkstation(), tokenService, refreshTokens, jwtOptions, cancellationToken);
             return Results.Ok(new SessionResponse(accessToken, accessExpires, view, csrf));
         }).Produces<SessionResponse>().RequireAuthorization().MarkConfigurationWrite();
 

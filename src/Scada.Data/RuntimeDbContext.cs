@@ -89,6 +89,12 @@ public class RuntimeDbContext : DbContext
     public DbSet<KioskDwellRecord> KioskDwellRecords => Set<KioskDwellRecord>();
     public DbSet<KioskConfirmationRecord> KioskConfirmationRecords => Set<KioskConfirmationRecord>();
     public DbSet<DeviceStateTransition> DeviceStateTransitions => Set<DeviceStateTransition>();
+    public DbSet<AuthRefreshSession> AuthRefreshSessions => Set<AuthRefreshSession>();
+    public DbSet<AuthAccessSession> AuthAccessSessions => Set<AuthAccessSession>();
+    public DbSet<AuthRevokedSession> AuthRevokedSessions => Set<AuthRevokedSession>();
+    public DbSet<AuthRealtimeConnection> AuthRealtimeConnections => Set<AuthRealtimeConnection>();
+    public DbSet<AuthSessionRevocationEvent> AuthSessionRevocationEvents => Set<AuthSessionRevocationEvent>();
+    public DbSet<ConsistencyCheckRecord> ConsistencyChecks => Set<ConsistencyCheckRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -270,6 +276,72 @@ public class RuntimeDbContext : DbContext
             entity.HasIndex(x => new { x.DeviceId, x.OccurredTs });
             entity.HasIndex(x => x.OccurredTs);
             entity.HasIndex(x => x.CorrelationId);
+        });
+        // 持久化登录会话：内联配置，保持配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
+        modelBuilder.Entity<AuthRefreshSession>(entity =>
+        {
+            entity.ToTable("AuthRefreshSessions");
+            entity.HasKey(x => x.TokenHash);
+            entity.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.FamilyId).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.AccessSessionId).HasMaxLength(64).IsRequired().HasDefaultValue("");
+            entity.Property(x => x.CsrfToken).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.CredentialsVersion).HasMaxLength(128).IsRequired();
+            entity.HasIndex(x => x.FamilyId);
+            entity.HasIndex(x => x.UserId);
+            entity.HasIndex(x => x.ExpiresTs);
+        });
+        modelBuilder.Entity<AuthAccessSession>(entity =>
+        {
+            entity.ToTable("AuthAccessSessions");
+            entity.HasKey(x => x.SessionId);
+            entity.Property(x => x.SessionId).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.FamilyId).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => x.FamilyId);
+            entity.HasIndex(x => x.ExpiresTs);
+        });
+        modelBuilder.Entity<AuthRevokedSession>(entity =>
+        {
+            entity.ToTable("AuthRevokedSessions");
+            entity.HasKey(x => x.SessionId);
+            entity.Property(x => x.SessionId).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => x.ExpiresTs);
+        });
+        modelBuilder.Entity<AuthRealtimeConnection>(entity =>
+        {
+            entity.ToTable("AuthRealtimeConnections");
+            entity.HasKey(x => x.ConnectionId);
+            entity.Property(x => x.ConnectionId).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.NodeId).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.Role).HasMaxLength(64).IsRequired().HasDefaultValue("");
+            entity.Property(x => x.CredentialsVersion).HasMaxLength(128).IsRequired().HasDefaultValue("");
+            entity.Property(x => x.AccessSignature).HasMaxLength(256).IsRequired().HasDefaultValue("");
+            entity.Property(x => x.SessionId).HasMaxLength(64);
+            entity.HasIndex(x => x.NodeId);
+            entity.HasIndex(x => x.UserId);
+            entity.HasIndex(x => x.SessionId);
+            entity.HasIndex(x => x.LastHeartbeatTs);
+        });
+        modelBuilder.Entity<AuthSessionRevocationEvent>(entity =>
+        {
+            entity.ToTable("AuthSessionRevocationEvents");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.NodeId).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.Kind).HasMaxLength(16).IsRequired();
+            entity.Property(x => x.Target).HasMaxLength(128).IsRequired();
+            entity.HasIndex(x => x.CreatedTs);
+        });
+        modelBuilder.Entity<ConsistencyCheckRecord>(entity =>
+        {
+            entity.ToTable("ConsistencyChecks");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.CheckKind).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Scope).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.Status).HasMaxLength(16).IsRequired().HasDefaultValue("ok");
+            entity.Property(x => x.Detail).HasMaxLength(1000).IsRequired().HasDefaultValue("");
+            entity.Property(x => x.CorrelationId).HasMaxLength(64).IsRequired().HasDefaultValue("");
+            entity.HasIndex(x => new { x.CheckKind, x.Scope }).IsUnique();
+            entity.HasIndex(x => x.DetectedTs);
         });
     }
 }

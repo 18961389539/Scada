@@ -75,8 +75,10 @@ internal static class ScadaSecurityServices
 
         builder.Services.AddSingleton<JwtTokenService>();
         builder.Services.AddSingleton<TokenUserCache>();
-        builder.Services.AddSingleton<RevokedSessionStore>(_ => new RevokedSessionStore());
-        builder.Services.AddSingleton<RefreshTokenStore>();
+        builder.Services.AddSingleton<IRevokedSessionStore, PersistentRevokedSessionStore>();
+        builder.Services.AddSingleton<IRefreshTokenStore, PersistentRefreshTokenStore>();
+        builder.Services.AddSingleton<ISessionEventBus, RuntimeDbSessionEventBus>();
+        builder.Services.AddSingleton<SessionRevocationCoordinator>();
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>
             {
@@ -98,8 +100,9 @@ internal static class ScadaSecurityServices
                         var id = context.Principal?.GetUserId();
                         if (id is not int userId) { context.Fail("登录状态已变更，请重新登录"); return; }
                         // 已登出或被续期轮换掉的令牌立即失效，不等自然过期。
-                        var revoked = context.HttpContext.RequestServices.GetRequiredService<RevokedSessionStore>();
-                        if (revoked.IsRevoked(context.Principal?.GetSessionId())) { context.Fail("登录状态已变更，请重新登录"); return; }
+                        var revoked = context.HttpContext.RequestServices.GetRequiredService<IRevokedSessionStore>();
+                        if (await revoked.IsRevokedAsync(context.Principal?.GetSessionId(), context.HttpContext.RequestAborted))
+                        { context.Fail("登录状态已变更，请重新登录"); return; }
                         // 账号状态走 5 秒缓存，避免每个请求都查一次 Users 表（见 TokenUserCache）。
                         var cache = context.HttpContext.RequestServices.GetRequiredService<TokenUserCache>();
                         var valid = await cache.IsValidAsync(
@@ -187,8 +190,13 @@ internal static class ScadaSecurityServices
         builder.Services.AddSingleton<RealtimeSubscriptionStore>();
         builder.Services.AddSingleton<LoginThrottle>();
         builder.Services.AddSingleton<KioskMonitorSessionStore>();
-        builder.Services.AddSingleton<SessionRegistry>();
+        builder.Services.AddSingleton<WorkerHealthRegistry>();
+        builder.Services.AddSingleton<Scada.Engine.Health.IHealthContributor>(sp => sp.GetRequiredService<WorkerHealthRegistry>());
+        builder.Services.AddSingleton<SessionRegistry>(sp =>
+            new SessionRegistry(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Server.Ha.HaOptions>>().Value.NodeId));
         builder.Services.AddHostedService<SessionReaper>();
+        builder.Services.AddHostedService<SessionRevocationEventWorker>();
+        builder.Services.AddHostedService<SessionConnectionHeartbeatWorker>();
 
         return new ScadaSecuritySetup(jwtOptions, jwtKeyIsTemporary);
     }

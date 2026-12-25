@@ -93,7 +93,13 @@ public static class RuntimeCleanupCatalog
         Retain<KioskDutySession>("Kiosk 值守会话：资格按过期与吊销自行失效，保留供追溯。"),
         Retain<KioskDwellRecord>("Kiosk 轮播停留记录：与人工确认分开留痕，不随播放列表删除清理。"),
         Retain<KioskConfirmationRecord>("Kiosk 人工确认记录：签收留痕只追加保留。"),
-        Retain<DeviceStateTransition>("统一设备状态变更记录：配置删除后仍要能追溯状态切换原因，只追加保留。")
+        Retain<DeviceStateTransition>("统一设备状态变更记录：配置删除后仍要能追溯状态切换原因，只追加保留。"),
+        Retain<AuthRefreshSession>("持久化刷新令牌摘要（仅 SHA-256）：按过期时间自然失效，不随配置删除清理。"),
+        Retain<AuthAccessSession>("Access Token jti 与会话家族映射：供登出与重放吊销联动，按过期时间失效。"),
+        Retain<AuthRevokedSession>("跨节点撤销的 Access Token jti：必须跨配置删除与重启保留，按过期时间清理。"),
+        Retain<AuthRealtimeConnection>("SignalR 实时连接的节点标识与心跳：由心跳工作器按在线状态维护。"),
+        Retain<AuthSessionRevocationEvent>("节点间撤销事件：由撤销事件 worker 按 1 小时窗口清理，不随配置删除清理。"),
+        Retain<ConsistencyCheckRecord>("跨库一致性对账与修复留痕：不随配置删除清理，支持事后追溯。")
     ];
 
     private static readonly ConcurrentDictionary<string, Func<RuntimeDbContext, IReadOnlyCollection<int>, CancellationToken, Task>> Hooks = new(StringComparer.Ordinal);

@@ -54,8 +54,11 @@ public sealed class RealtimeHub : Hub
     // 订阅时即过滤无权测点，返回实际生效的测点；推送时还会按当前授权再过滤一次。
     // 权限位与作用域统一由 PermissionMatrix 的 Realtime × Subscribe 决定。
     // 返回值是客户端确认订阅状态的唯一依据：未出现在返回值里的测点视为拒绝。
+    public void Heartbeat() => _sessions.Touch(Context.ConnectionId);
+
     public async Task<int[]> Subscribe(int[] tagIds)
     {
+        _sessions.Touch(Context.ConnectionId);
         var raw = tagIds ?? [];
         EnsureBatchSize(raw.Length, _maxSubscribeBatchSize, "Subscribe", "订阅", "Scada:RealtimeMaxSubscribeBatchSize");
         var requested = raw.Where(id => id > 0).Distinct().ToArray();

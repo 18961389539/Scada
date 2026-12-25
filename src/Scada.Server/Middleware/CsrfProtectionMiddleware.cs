@@ -15,7 +15,7 @@ namespace Scada.Server.Middleware;
 /// </summary>
 public sealed class CsrfProtectionMiddleware(
     RequestDelegate next,
-    RefreshTokenStore refreshTokens,
+    IRefreshTokenStore refreshTokens,
     ILogger<CsrfProtectionMiddleware> logger)
 {
     private static readonly PathString[] ExemptPrefixes =
@@ -50,7 +50,7 @@ public sealed class CsrfProtectionMiddleware(
         }
 
         var header = http.Request.Headers[RefreshTokenStore.CsrfHeaderName].ToString();
-        var session = refreshTokens.Find(refreshCookie);
+        var session = await refreshTokens.FindAsync(refreshCookie, http.RequestAborted);
         var sessionBound = session is null || FixedTimeEquals(header, session.CsrfToken);
         // 已轮换/失效的 Refresh Cookie 不在这里 403 截断：让 /api/auth/refresh 继续执行重用检测并整族吊销。
         if (string.IsNullOrEmpty(header)
