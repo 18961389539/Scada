@@ -246,6 +246,10 @@ builder.Services.AddSingleton<ReportTemplateCommandService>();
         builder.Services.AddSingleton<ControlLockoutCommandService>();
         builder.Services.AddSingleton<Scada.Engine.Templates.ObjectTemplateService>();
 
+        // 跨库一致性只读对账与授权修复（不自动修复，修复写审计且幂等）。
+        builder.Services.AddSingleton<ConsistencyService>();
+        builder.Services.AddHostedService<ConsistencyReconciliationWorker>();
+
         // 首屏 JS/CSS 与历史/报警等大 JSON 走 Brotli/Gzip；Hashed 静态资源可长期缓存。
         builder.Services.AddResponseCompression(options =>
         {

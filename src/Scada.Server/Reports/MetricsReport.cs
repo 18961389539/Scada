@@ -56,6 +56,13 @@ public sealed class MetricsReport(
         w.Gauge("scada_up", "服务存活", 1);
         w.Gauge("scada_uptime_seconds", "进程运行秒数", (DateTime.UtcNow - System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime()).TotalSeconds);
         w.Gauge("scada_process_working_set_bytes", "进程工作集", Environment.WorkingSet);
+        // 正式长稳必需指标：GC 次数、线程数与 CPU 时间（进程级，供固定机采样器记录曲线）。
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        w.Counter("scada_process_gc_gen0_total", "Gen0 GC 次数", GC.CollectionCount(0));
+        w.Counter("scada_process_gc_gen1_total", "Gen1 GC 次数", GC.CollectionCount(1));
+        w.Counter("scada_process_gc_gen2_total", "Gen2 GC 次数", GC.CollectionCount(2));
+        w.Gauge("scada_process_thread_count", "进程线程数", proc.Threads.Count);
+        w.Counter("scada_process_cpu_seconds_total", "进程累计 CPU 秒数", proc.TotalProcessorTime.TotalSeconds);
 
         var status = ha.Status();
         w.Gauge("scada_ha_enabled", "是否启用主备", ha.Enabled ? 1 : 0);

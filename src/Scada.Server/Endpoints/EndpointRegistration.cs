@@ -108,6 +108,7 @@ public static class EndpointRegistration
         }
 
         root.MapHealthEndpoints(settings);
+        root.MapConsistencyEndpoints();
         root.MapSystemHealthOverviewEndpoints();
         root.MapMetricsEndpoints();
         root.MapMaintenanceEndpoints();
