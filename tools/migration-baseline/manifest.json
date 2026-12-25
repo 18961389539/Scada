@@ -1,0 +1,479 @@
+{
+  "schemaVersion": 1,
+  "contexts": {
+    "Config": {
+      "count": 31,
+      "first": "20261213121031_InitialCreate",
+      "last": "20261224090910_AddProjectPublishState",
+      "migrations": [
+        {
+          "id": "20261213121031_InitialCreate",
+          "file": "src/Scada.Data/Migrations/Config/20261213121031_InitialCreate.cs",
+          "sha256": "264b7adb09fa5119d530656b789000114778d0b8f27d961e0306f633229ef196",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261213121031_InitialCreate.Designer.cs",
+          "designerSha256": "a623c4e00c356d05bbbb179ccc15497029bcc143ea71739544332f01ba530cb1"
+        },
+        {
+          "id": "20261213132231_AddHmiLibraryVersions",
+          "file": "src/Scada.Data/Migrations/Config/20261213132231_AddHmiLibraryVersions.cs",
+          "sha256": "d5f4d7790bff71f395c278ecfe6c14352acbfce54f4302722f522fa27a188904",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261213132231_AddHmiLibraryVersions.Designer.cs",
+          "designerSha256": "57af4bc3644d69af3cb31f6968a6733c22e585479c88d4c7e4b40116910dc783"
+        },
+        {
+          "id": "20261213135205_AddInstalledIndustryPacks",
+          "file": "src/Scada.Data/Migrations/Config/20261213135205_AddInstalledIndustryPacks.cs",
+          "sha256": "a7064f376644c3855d0ae7bbb865578877f9b0720b64a6aae47dba8768eacdf6",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261213135205_AddInstalledIndustryPacks.Designer.cs",
+          "designerSha256": "16199606e04f6a19b60f46dc87ab0dcc70585d9ca277e0c5ef42d61875e937a6"
+        },
+        {
+          "id": "20261215143634_AddQualityStandards",
+          "file": "src/Scada.Data/Migrations/Config/20261215143634_AddQualityStandards.cs",
+          "sha256": "7477cdeac89b21c83825e974edaf3b8179958a81edcc96c8208d51a82e806b52",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261215143634_AddQualityStandards.Designer.cs",
+          "designerSha256": "9d6b3a7cc8075bc045827e97216f83ff548362a0f97fbff69ec95917a2a487a8"
+        },
+        {
+          "id": "20261215151506_AddTraceabilityJobVersions",
+          "file": "src/Scada.Data/Migrations/Config/20261215151506_AddTraceabilityJobVersions.cs",
+          "sha256": "86270caf22422f9a23b3d58f229a67ec26fe27ddb5095e254f8a2e0f2f248f98",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261215151506_AddTraceabilityJobVersions.Designer.cs",
+          "designerSha256": "0546fd7bd5e1b1e66ae3dae9ccb29239f2c8d3a77750b9806455ba066b510c14"
+        },
+        {
+          "id": "20261215152231_AddRecipeVersionLifecycle",
+          "file": "src/Scada.Data/Migrations/Config/20261215152231_AddRecipeVersionLifecycle.cs",
+          "sha256": "3c738c973670c5f807e01246a614030ea4c8a788d07c9f0ed58f568f2eddc2da",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261215152231_AddRecipeVersionLifecycle.Designer.cs",
+          "designerSha256": "dd664bec6ce87437a4b48e16895285df552e1b04c080048e40a5a93c2cbce153"
+        },
+        {
+          "id": "20261217082339_AddDeviceCritical",
+          "file": "src/Scada.Data/Migrations/Config/20261217082339_AddDeviceCritical.cs",
+          "sha256": "f4a2fb27b647c7f3b9bd772dc21431017aa579f889d05398841112356f0e0201",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261217082339_AddDeviceCritical.Designer.cs",
+          "designerSha256": "75faee16fbb4d45582eb39b7672d34144ed264a1c547a040baa36694d133f7eb"
+        },
+        {
+          "id": "20261217123311_AddControlPointFreshReference",
+          "file": "src/Scada.Data/Migrations/Config/20261217123311_AddControlPointFreshReference.cs",
+          "sha256": "801cfb753c1e330fb26c5d976de9c53aea923e9bda4e95e171ef9e49a5dadd5b",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261217123311_AddControlPointFreshReference.Designer.cs",
+          "designerSha256": "e317f7c2a6c1169d636acb08546bcbf8435aa15d0522e3f4d0bfd3d8bdf54714"
+        },
+        {
+          "id": "20261218015444_AddMaintenancePlans",
+          "file": "src/Scada.Data/Migrations/Config/20261218015444_AddMaintenancePlans.cs",
+          "sha256": "5c84a4d30eb23c8bbab6688bb640f3b5dfe56ef3f6fe7a05093d4d192b0aa76d",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261218015444_AddMaintenancePlans.Designer.cs",
+          "designerSha256": "88f0ccdd3a1ff71a17c303c2fa2493f6405dcce2da92ea2760c39edf089de561"
+        },
+        {
+          "id": "20261218020317_SpcAlarmPolicy",
+          "file": "src/Scada.Data/Migrations/Config/20261218020317_SpcAlarmPolicy.cs",
+          "sha256": "a0b304a1d66c66e67b14aaac5506649c1f68e9c9bdc597dd6315140ba7f63826",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261218020317_SpcAlarmPolicy.Designer.cs",
+          "designerSha256": "08aeafa5d08bb1e67eabd017114ec8d2849bd964d7572827eb04c828d8a26628"
+        },
+        {
+          "id": "20261218113752_AddKioskPlaylistAck",
+          "file": "src/Scada.Data/Migrations/Config/20261218113752_AddKioskPlaylistAck.cs",
+          "sha256": "b49b614c36895fe27edd86028c03738bfad80d3636dbc1bcb78a03b55d412e6d",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261218113752_AddKioskPlaylistAck.Designer.cs",
+          "designerSha256": "dbe967ad32b5153a3e3a4a417123962b8800ad35172b1bd108e82e20cb61838c"
+        },
+        {
+          "id": "20261220142713_AddNotificationRouteSwitch",
+          "file": "src/Scada.Data/Migrations/Config/20261220142713_AddNotificationRouteSwitch.cs",
+          "sha256": "3b331985238b3e8c0af5a29f7c135d07fe076768a844f7752c8ebedc8a8f451f",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220142713_AddNotificationRouteSwitch.Designer.cs",
+          "designerSha256": "93486d5e48cab99f9651e512782af1dd031d62f4a0d76886e3775e624025a4b1"
+        },
+        {
+          "id": "20261220143129_AddKioskPauseConfig",
+          "file": "src/Scada.Data/Migrations/Config/20261220143129_AddKioskPauseConfig.cs",
+          "sha256": "d1cf184776d5e086791bd84dd1dca98c78b43744aa92d84fcd5ed82ce68f86f2",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220143129_AddKioskPauseConfig.Designer.cs",
+          "designerSha256": "30a8bb4e753cda661ea5dc19a9cce4cdf20e626af1544da21b121b6d67a05cab"
+        },
+        {
+          "id": "20261220143142_AddHmiLayoutVersionManifest",
+          "file": "src/Scada.Data/Migrations/Config/20261220143142_AddHmiLayoutVersionManifest.cs",
+          "sha256": "dd070809f29057329a695e137baadc7e7ecf6b12e694e51086359f69c0601e80",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220143142_AddHmiLayoutVersionManifest.Designer.cs",
+          "designerSha256": "dbcb76ee503820de55ecb8f59835938494db9451563f59dad5b9c41761e7dd10"
+        },
+        {
+          "id": "20261220150816_AddGatewayKeyRotation",
+          "file": "src/Scada.Data/Migrations/Config/20261220150816_AddGatewayKeyRotation.cs",
+          "sha256": "210d7edd4e0e1db56added0aed72fffc069eda134b00da2a951b3faf637dd6c0",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220150816_AddGatewayKeyRotation.Designer.cs",
+          "designerSha256": "10830638bbace0f026f161f68b76566da5dcec1e4354c50808df74453030a276"
+        },
+        {
+          "id": "20261220170657_AddOeeLineStrictFreshnessPolicy",
+          "file": "src/Scada.Data/Migrations/Config/20261220170657_AddOeeLineStrictFreshnessPolicy.cs",
+          "sha256": "1cf8a2d4fbfa75228deb14de24836475f14b301224932fc1c67e3d07ba52d0a3",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220170657_AddOeeLineStrictFreshnessPolicy.Designer.cs",
+          "designerSha256": "bac39dd71d91dddd1c474bc3bb4c6e3a36bc2961cf4558cb86048e2f42f410ed"
+        },
+        {
+          "id": "20261220173712_AddSpcSamplingContext",
+          "file": "src/Scada.Data/Migrations/Config/20261220173712_AddSpcSamplingContext.cs",
+          "sha256": "a5c689c02b2092ef0ed19a7d9547508be2c2310eeae928e8b7a97fe5444bdd90",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220173712_AddSpcSamplingContext.Designer.cs",
+          "designerSha256": "39b5acae8431f83e6c8037e28758606025363905a197bbae3f25171c40dac75f"
+        },
+        {
+          "id": "20261220174033_AddScriptPublicationAudit",
+          "file": "src/Scada.Data/Migrations/Config/20261220174033_AddScriptPublicationAudit.cs",
+          "sha256": "92440153dcd5a94b13819fbab916002654d601216b0f359a09d64bb0580cf862",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220174033_AddScriptPublicationAudit.Designer.cs",
+          "designerSha256": "6a5ceb5de80b7c10e3e8b78a7dd97c1558e3ebff2ad0aa65dd99d4f4a0da84f7"
+        },
+        {
+          "id": "20261220182723_AddTraceabilityCycleTag",
+          "file": "src/Scada.Data/Migrations/Config/20261220182723_AddTraceabilityCycleTag.cs",
+          "sha256": "7f4fc915a9be47254cdd3a69bf016767b900773cc84b40c8c531a8e491cc9290",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220182723_AddTraceabilityCycleTag.Designer.cs",
+          "designerSha256": "47c93f6530c45958cc5f4cbba26eeeab028c73c253fd449ef71374fd1dcf6b42"
+        },
+        {
+          "id": "20261220185625_AddAssetWorkOrderCandidatesAndIdempotency",
+          "file": "src/Scada.Data/Migrations/Config/20261220185625_AddAssetWorkOrderCandidatesAndIdempotency.cs",
+          "sha256": "1d1c770a063b7f34c08f80726af3dc26fa856a6f62c19c8e7f3023621be85c8b",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261220185625_AddAssetWorkOrderCandidatesAndIdempotency.Designer.cs",
+          "designerSha256": "3c817e5a81997d6738095fef96d9a62b5ec8c58dc5eb2d6aa7c9d05f362a2e0c"
+        },
+        {
+          "id": "20261221124120_AddAuditDeadLetters",
+          "file": "src/Scada.Data/Migrations/Config/20261221124120_AddAuditDeadLetters.cs",
+          "sha256": "f842d8e2c583e8619b2c7a00f9fc01d4bc78ab332923700afc8e1510d742d269",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261221124120_AddAuditDeadLetters.Designer.cs",
+          "designerSha256": "b0cc5189a115c69dcc5f33efb76f9004904d4d914431f93c0acffc9e4036b7ad"
+        },
+        {
+          "id": "20261222003338_AddAlarmFloodAnalysis",
+          "file": "src/Scada.Data/Migrations/Config/20261222003338_AddAlarmFloodAnalysis.cs",
+          "sha256": "5a10b3438be6210b3d62bb89ee2324a81c3ded5d30522b6928e896e414e218fe",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261222003338_AddAlarmFloodAnalysis.Designer.cs",
+          "designerSha256": "15973d08def15fa3d6b53eb239b9b82df2b8324761af980342fad5bb3936e486"
+        },
+        {
+          "id": "20261222100000_AddConfigVersionReasonAndLineage",
+          "file": "src/Scada.Data/Migrations/Config/20261222100000_AddConfigVersionReasonAndLineage.cs",
+          "sha256": "073e69f6635d740cda1457293680079fc45e0a9c92e7ed214bb38bf3a3712985",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261222100000_AddConfigVersionReasonAndLineage.Designer.cs",
+          "designerSha256": "bcd14da46663b79fec0d1bfbf9a4ef1eb71c20978b644f317daa392b6a059afa"
+        },
+        {
+          "id": "20261222143520_AddProjectBusinessScenarios",
+          "file": "src/Scada.Data/Migrations/Config/20261222143520_AddProjectBusinessScenarios.cs",
+          "sha256": "d2594f50e3df771bfc6333973299fe625a2a36a5bb2a800fcd2165814c65e584",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261222143520_AddProjectBusinessScenarios.Designer.cs",
+          "designerSha256": "57c0df54d12a34d23143c484e726cedeb98e039c42bf523eb752e00d0cea0f36"
+        },
+        {
+          "id": "20261222144830_AddDeliveryManifests",
+          "file": "src/Scada.Data/Migrations/Config/20261222144830_AddDeliveryManifests.cs",
+          "sha256": "2ea7aedfd19a92498beeaa482973dcb91bf6d426b1f8f327247db47730f9a8cd",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261222144830_AddDeliveryManifests.Designer.cs",
+          "designerSha256": "ffac370a5bbc4817b90b8e00c5e9e0e83f27ce6177081e8ae7923f3cb9fd910a"
+        },
+        {
+          "id": "20261222145937_AddProjectCloneRecords",
+          "file": "src/Scada.Data/Migrations/Config/20261222145937_AddProjectCloneRecords.cs",
+          "sha256": "f228e2b6915d7e608f4a05c79b631fdd0117b977773a704118a34252ae1047fd",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261222145937_AddProjectCloneRecords.Designer.cs",
+          "designerSha256": "427ffb6b0ab2696df8ed474d7686a983cb0f2e1063674431ac1cb234eae7fa4b"
+        },
+        {
+          "id": "20261222153010_AddProjectSyncAndLocalization",
+          "file": "src/Scada.Data/Migrations/Config/20261222153010_AddProjectSyncAndLocalization.cs",
+          "sha256": "f8b59957d8d8e666d775d655dcf4f03dfe061c66f162178eda32712932c2dbb5",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261222153010_AddProjectSyncAndLocalization.Designer.cs",
+          "designerSha256": "e36f9db91a2f174c9a80bf01a213567b8fde37e8193c4b09c004501b1f17b373"
+        },
+        {
+          "id": "20261222160327_AddDeliveryManualAndAcceptanceCases",
+          "file": "src/Scada.Data/Migrations/Config/20261222160327_AddDeliveryManualAndAcceptanceCases.cs",
+          "sha256": "bb4034a9ea8ee43605612a2fdb339cc7877fefa7bbdf6835922628c676ed0d31",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261222160327_AddDeliveryManualAndAcceptanceCases.Designer.cs",
+          "designerSha256": "5ca31a220379f936165ac45af54852a6b0c021c360e8ac2d4c9979a89f933079"
+        },
+        {
+          "id": "20261223140117_AddProjectSyncApplyState",
+          "file": "src/Scada.Data/Migrations/Config/20261223140117_AddProjectSyncApplyState.cs",
+          "sha256": "94dfa1c29f1ed0c3b7f913fc9260e4edf03bdc0515cd057c3a4e1dd303e40704",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261223140117_AddProjectSyncApplyState.Designer.cs",
+          "designerSha256": "84f8cd80ba547950ee7996b8aee33ec2d1627cb734759ffa93f05ebf4ec790ce"
+        },
+        {
+          "id": "20261224002350_AddAssetConcurrencyAndIdempotency",
+          "file": "src/Scada.Data/Migrations/Config/20261224002350_AddAssetConcurrencyAndIdempotency.cs",
+          "sha256": "d4845326497d2d1d63089229ac6b1c8a5cf271504e487c8035c35a3d94005560",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261224002350_AddAssetConcurrencyAndIdempotency.Designer.cs",
+          "designerSha256": "1821ab7b1eaff6a59abad9a7b61f8fb642b68cde69e06f1c6ed1a297aa6ab74e"
+        },
+        {
+          "id": "20261224090910_AddProjectPublishState",
+          "file": "src/Scada.Data/Migrations/Config/20261224090910_AddProjectPublishState.cs",
+          "sha256": "36cf5d8683faf33718283436aa9e3bdcf4f29603fcdd6b6cd8a3f9e78243751a",
+          "designerFile": "src/Scada.Data/Migrations/Config/20261224090910_AddProjectPublishState.Designer.cs",
+          "designerSha256": "fbf34823438f981be6d70c0f93fa32bbcb20a95b8b4ecc8be1da4a41da55b165"
+        }
+      ],
+      "modelSnapshot": {
+        "file": "src/Scada.Data/Migrations/Config/ConfigDbContextModelSnapshot.cs",
+        "sha256": "2dd6b180aa5c6fee167d59255662052d1d14014bd1096d246d95f382e20cca1e"
+      }
+    },
+    "Runtime": {
+      "count": 31,
+      "first": "20261213121035_InitialRuntime",
+      "last": "20261225145004_AddConsistencyChecks",
+      "migrations": [
+        {
+          "id": "20261213121035_InitialRuntime",
+          "file": "src/Scada.Data/Migrations/Runtime/20261213121035_InitialRuntime.cs",
+          "sha256": "9957d4aff97184d069d1caa6ef50a34efe38889ab62e8f506b809d176d7b8f41",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261213121035_InitialRuntime.Designer.cs",
+          "designerSha256": "492c0d2640b0d07dee066550bb8bb303b021cec73459180c1e21d270c09fdcd0"
+        },
+        {
+          "id": "20261215143626_AddQualityWorkflow",
+          "file": "src/Scada.Data/Migrations/Runtime/20261215143626_AddQualityWorkflow.cs",
+          "sha256": "f61d3e360e0e75399de801fcaba6c9257cc83615d5cbc8dab1c6ce5a1a4a9ee0",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261215143626_AddQualityWorkflow.Designer.cs",
+          "designerSha256": "8a272e805b7b98d00e3a0e8082a7fed28a3ea844f7d99ad42d736d0a23660a63"
+        },
+        {
+          "id": "20261215150925_AddRecipeDownloadVerification",
+          "file": "src/Scada.Data/Migrations/Runtime/20261215150925_AddRecipeDownloadVerification.cs",
+          "sha256": "761536833ceb7e225e4391bbbf321bb14dac70f9df9a5a85868a249dafe6abad",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261215150925_AddRecipeDownloadVerification.Designer.cs",
+          "designerSha256": "1bc5b933d8f8349792db580c02aa7004e8199fbf0fa1eaa6b94fb8a022065b9f"
+        },
+        {
+          "id": "20261215152047_AddTraceabilityEvidence",
+          "file": "src/Scada.Data/Migrations/Runtime/20261215152047_AddTraceabilityEvidence.cs",
+          "sha256": "0924b2f91f823921baae4f2a875b4492f112df01990ca290c1555f50e1845649",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261215152047_AddTraceabilityEvidence.Designer.cs",
+          "designerSha256": "ba0dea12269480b1bae6684fa418396018f5ae1001fb1616cb72f74c76f91054"
+        },
+        {
+          "id": "20261215155328_AddProductionBatchRecipeIndex",
+          "file": "src/Scada.Data/Migrations/Runtime/20261215155328_AddProductionBatchRecipeIndex.cs",
+          "sha256": "11a018242871596d315dcab14f12c8f0ee5959f80253e3a739498a36f2fd6ce9",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261215155328_AddProductionBatchRecipeIndex.Designer.cs",
+          "designerSha256": "c55f0981b7377eb0aeef12a3a201272bdc5b6b7cb2790aafab5ab675798e8c18"
+        },
+        {
+          "id": "20261216064128_AddTraceabilityScanEvents",
+          "file": "src/Scada.Data/Migrations/Runtime/20261216064128_AddTraceabilityScanEvents.cs",
+          "sha256": "f1a8a44a47423209eccd497ae6b197d09bab90068b959d23957e5d74c0ce222c",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261216064128_AddTraceabilityScanEvents.Designer.cs",
+          "designerSha256": "aecc5e0a5415dd948c3da600db50cf92c97cad1da573619345b391e47d10dddc"
+        },
+        {
+          "id": "20261217143408_AddRecipeDownloadVerificationHistory",
+          "file": "src/Scada.Data/Migrations/Runtime/20261217143408_AddRecipeDownloadVerificationHistory.cs",
+          "sha256": "b186cd480d076b08e8bbdc1ff03ca4eb2b00ebdc390eb09b82d6b4e76bf4eebb",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261217143408_AddRecipeDownloadVerificationHistory.Designer.cs",
+          "designerSha256": "fd92619ac119fe80da60a35f06d6ae1c7d886572a0080713a378925ed9e1b488"
+        },
+        {
+          "id": "20261217144310_AddShiftHandovers",
+          "file": "src/Scada.Data/Migrations/Runtime/20261217144310_AddShiftHandovers.cs",
+          "sha256": "eaed5a5fa9455492f3c341e60d69319e40ff819ae766e3a074ebb0fd18f82d0d",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261217144310_AddShiftHandovers.Designer.cs",
+          "designerSha256": "6397765703074463fd80036afc81f9dc8d1ee4dd8052618f7f303ddaf8675f04"
+        },
+        {
+          "id": "20261218020025_SpcGapAndProvisionalWarnings",
+          "file": "src/Scada.Data/Migrations/Runtime/20261218020025_SpcGapAndProvisionalWarnings.cs",
+          "sha256": "c9fd32c74eb8b53317ee16b57df55c1174e5436e300f76d40e72536bb8d1fe96",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261218020025_SpcGapAndProvisionalWarnings.Designer.cs",
+          "designerSha256": "fdd7cedeb6f1c16a988e262af93804b4645a4c59e4e9027343b0a13186e82ba3"
+        },
+        {
+          "id": "20261218063412_AddCalcJobSnapshotQuality",
+          "file": "src/Scada.Data/Migrations/Runtime/20261218063412_AddCalcJobSnapshotQuality.cs",
+          "sha256": "27e43db99aee5db76a0791e391f99baffb68947f1981a4176477b3670a094555",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261218063412_AddCalcJobSnapshotQuality.Designer.cs",
+          "designerSha256": "db71f1621c1858122206a12d97c36c987aa0a3855bb9b0273569f94287d076bc"
+        },
+        {
+          "id": "20261220142803_AddNotificationDeliveryLifecycle",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220142803_AddNotificationDeliveryLifecycle.cs",
+          "sha256": "12c3e94c1be2e3356353d565fa915e28343536cadd0046a310f19a7acd12dc86",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220142803_AddNotificationDeliveryLifecycle.Designer.cs",
+          "designerSha256": "3fd3ae14e798d55893c354de9f1c15405078e760abdd48cb6918b68810e6d631"
+        },
+        {
+          "id": "20261220142815_AddNotificationDeliveryLifecycleAndAlarmGaps",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220142815_AddNotificationDeliveryLifecycleAndAlarmGaps.cs",
+          "sha256": "45c683901c22b5a190b05100837264b2a99591e5618c75b6c97ef9610afa89f8",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220142815_AddNotificationDeliveryLifecycleAndAlarmGaps.Designer.cs",
+          "designerSha256": "776738958692a913b113d766be66de883a09de0d3bc06a60d24814188a63ef65"
+        },
+        {
+          "id": "20261220151139_AddProductionBatchSnapshotsAndReview",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220151139_AddProductionBatchSnapshotsAndReview.cs",
+          "sha256": "bf64b27fdced812f6bd1e06b5772d07073c71c12200494c15ef75ada12a17e7a",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220151139_AddProductionBatchSnapshotsAndReview.Designer.cs",
+          "designerSha256": "3e6e44301699610764aacb6069a77dcc20462815f3b6bc0938161046f47868cd"
+        },
+        {
+          "id": "20261220151842_AddHandoverChecklistSnapshot",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220151842_AddHandoverChecklistSnapshot.cs",
+          "sha256": "42577ee185dc16862c0cb52d0029cfb500f263ba2c795384dcfc617f3628ace5",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220151842_AddHandoverChecklistSnapshot.Designer.cs",
+          "designerSha256": "994ad273de0283e99fcbf044e69212d6307b21fb3511798cb5d0304b33a904d6"
+        },
+        {
+          "id": "20261220160000_AddOperationLogAuditOrigin",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220160000_AddOperationLogAuditOrigin.cs",
+          "sha256": "571fe2c5dbb08270e9e706bf961e302cd27b5d382d842756f50fa42a0d66b34d",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220160000_AddOperationLogAuditOrigin.Designer.cs",
+          "designerSha256": "517107ffad13b7877af5eb0af8bf2c239ea1444feeb59abe010c6c09880b2350"
+        },
+        {
+          "id": "20261220170617_AddOeeStrictFreshnessAndCounterPolicy",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220170617_AddOeeStrictFreshnessAndCounterPolicy.cs",
+          "sha256": "732e6492f58946b15ae5988d8cee0c67f01f93ee6d39b01639be512ced893154",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220170617_AddOeeStrictFreshnessAndCounterPolicy.Designer.cs",
+          "designerSha256": "c06df7b65098cb136f53c7d9167c87d32ae031f9b9750dcdcecb413868206bb9"
+        },
+        {
+          "id": "20261220171347_AddShiftSettlements",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220171347_AddShiftSettlements.cs",
+          "sha256": "cf16d87008fd0ea7da97073656928678af67d2df8ef870bd2f6193ce2252e4ab",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220171347_AddShiftSettlements.Designer.cs",
+          "designerSha256": "e02a79c0d0f4cf5a153c9d983b81c97ee262819ea619517def0e8ffc90a0c8d0"
+        },
+        {
+          "id": "20261220173728_AddSpcBaseline",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220173728_AddSpcBaseline.cs",
+          "sha256": "bd6bfd615cb3c1053cfe2f2b55e7eeb3a5ae25af85a4ddc9dedecbcdd05a071f",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220173728_AddSpcBaseline.Designer.cs",
+          "designerSha256": "58ab71f8f7639da4f5a5e3bd154105818962d6dde0c8076ee811d48392e4b4ae"
+        },
+        {
+          "id": "20261220174042_AddCalcJobExecutions",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220174042_AddCalcJobExecutions.cs",
+          "sha256": "4e12ed7b881fdad226c3929d472416df73ce93102ad844dec3897a0cbcce9336",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220174042_AddCalcJobExecutions.Designer.cs",
+          "designerSha256": "f5807670925ad1e32648bdffe01616a5797f3c1a04de888f73ba54251dff4a9e"
+        },
+        {
+          "id": "20261220175646_AddQualityInspectionSnapshot",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220175646_AddQualityInspectionSnapshot.cs",
+          "sha256": "eb55453cb466b6f04f3ebd4943b842ab47d1f3606471fd211cecfe40642fbf99",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220175646_AddQualityInspectionSnapshot.Designer.cs",
+          "designerSha256": "24825ea8c273d260202668bf93979b60ad0c448e407073e0f116b75a58e25ad6"
+        },
+        {
+          "id": "20261220180147_AddLocalCommandPayload",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220180147_AddLocalCommandPayload.cs",
+          "sha256": "6e550add0e15e596f2842e25b9dd68707ad517d20e17459c85d6a8644ae9cccd",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220180147_AddLocalCommandPayload.Designer.cs",
+          "designerSha256": "99c1d9db6f4a1f6e157414c69e4d0b7230834e701d4a55c6ed892d03dee42ce7"
+        },
+        {
+          "id": "20261220182723_AddTraceabilityCycleTracking",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220182723_AddTraceabilityCycleTracking.cs",
+          "sha256": "023c59d6536bf977dd566ac9244ba32fbfeee2503de22ab847e4434c7a90f556",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220182723_AddTraceabilityCycleTracking.Designer.cs",
+          "designerSha256": "ed7d3ca2a9d95f26de28fce21580f0758af643e0631c1173d2ff35c8899efeef"
+        },
+        {
+          "id": "20261220191235_AddReportRevisionMetadataAndJobs",
+          "file": "src/Scada.Data/Migrations/Runtime/20261220191235_AddReportRevisionMetadataAndJobs.cs",
+          "sha256": "74e645bcdec84213c1140c4224ad57f505e7781a5a0c0b7d68b4d3d0daa76074",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261220191235_AddReportRevisionMetadataAndJobs.Designer.cs",
+          "designerSha256": "acef2bc9203fa02627c59576a6c998cc6ac54afd251631c0a7aaa70ec37e89aa"
+        },
+        {
+          "id": "20261221124552_AddAlarmEventOutboxAndEscalationScanState",
+          "file": "src/Scada.Data/Migrations/Runtime/20261221124552_AddAlarmEventOutboxAndEscalationScanState.cs",
+          "sha256": "8c0de567beed9f953b75a1b8d819d04f5dfaa91da4542f96828801ea856f50a1",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261221124552_AddAlarmEventOutboxAndEscalationScanState.Designer.cs",
+          "designerSha256": "4d495bc9e9c3302f8c5a1771074eb7ce43510cf9fa964f842d084730543e2f01"
+        },
+        {
+          "id": "20261221130823_AddNotificationOutboxAlarmEventIndex",
+          "file": "src/Scada.Data/Migrations/Runtime/20261221130823_AddNotificationOutboxAlarmEventIndex.cs",
+          "sha256": "728cd915ac83b900af232fe157630fb3abaadbbb92961cf0d0edf8520a9d1c7a",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261221130823_AddNotificationOutboxAlarmEventIndex.Designer.cs",
+          "designerSha256": "8dea6e56156d956830f4a7ef11b012b7aededd6447c1d5b28ea2b0d4f9d67172"
+        },
+        {
+          "id": "20261222000950_AddControlAuditRecovery",
+          "file": "src/Scada.Data/Migrations/Runtime/20261222000950_AddControlAuditRecovery.cs",
+          "sha256": "299832344b9672548809147dd940d714a1b672feb8cf7053e4234b728ae92092",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261222000950_AddControlAuditRecovery.Designer.cs",
+          "designerSha256": "79d5e9314236cf38702653b0591c58babc9306a1546136215fa3547159baea32"
+        },
+        {
+          "id": "20261222013000_AddTraceabilityMaterialLots",
+          "file": "src/Scada.Data/Migrations/Runtime/20261222013000_AddTraceabilityMaterialLots.cs",
+          "sha256": "610b2783ca7604d11b0bc06eab24879959967f4e49b00fe8844807faa54582a1",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261222013000_AddTraceabilityMaterialLots.Designer.cs",
+          "designerSha256": "b9fa8e1b2543e4e3b344f5843ff52666adcf77d8009b95d607e069dfc990e17c"
+        },
+        {
+          "id": "20261224004136_AddDeviceStateTransitions",
+          "file": "src/Scada.Data/Migrations/Runtime/20261224004136_AddDeviceStateTransitions.cs",
+          "sha256": "f335f91c3e17e93458e21ae01db1aab634eac7ed8f40eef01f1f7847cc5be494",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261224004136_AddDeviceStateTransitions.Designer.cs",
+          "designerSha256": "58b8e686da4bce1d4d332663d3ffefbc96046d901a53e95a2c9fa4f46d848791"
+        },
+        {
+          "id": "20261224090848_AddStateMachineCorrelationAndPublishState",
+          "file": "src/Scada.Data/Migrations/Runtime/20261224090848_AddStateMachineCorrelationAndPublishState.cs",
+          "sha256": "83f6fcb2f1d56a13a60a6978118f472078b5ac90dc6503aece074f0abda59eaa",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261224090848_AddStateMachineCorrelationAndPublishState.Designer.cs",
+          "designerSha256": "7ea384b0891555b7e2868f2b924245cf604006da619ef94efe13a33748a07af9"
+        },
+        {
+          "id": "20261225005529_AddPersistentAuthSessions",
+          "file": "src/Scada.Data/Migrations/Runtime/20261225005529_AddPersistentAuthSessions.cs",
+          "sha256": "a24bab24e964207b6f618613678bbd8b50624ea708d497a9a1a19e991f3e3fff",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261225005529_AddPersistentAuthSessions.Designer.cs",
+          "designerSha256": "8d213442aef2f1ba297ece911c87d5ba1af81b45464e0aa0f865a24eba52de0b"
+        },
+        {
+          "id": "20261225145004_AddConsistencyChecks",
+          "file": "src/Scada.Data/Migrations/Runtime/20261225145004_AddConsistencyChecks.cs",
+          "sha256": "3726937e98499db3340e3976da0495b96f71951498fb34294e39d6721aafb036",
+          "designerFile": "src/Scada.Data/Migrations/Runtime/20261225145004_AddConsistencyChecks.Designer.cs",
+          "designerSha256": "8378160e8155436669fd98d54d61310ab62335ff33b954a63451fa3dfacc39bc"
+        }
+      ],
+      "modelSnapshot": {
+        "file": "src/Scada.Data/Migrations/Runtime/RuntimeDbContextModelSnapshot.cs",
+        "sha256": "e7fd76c16a579967704f5e5dc51181167108402b5c7e03165d585ffc867b194c"
+      }
+    },
+    "History": {
+      "count": 1,
+      "first": "20261213121037_InitialHistory",
+      "last": "20261213121037_InitialHistory",
+      "migrations": [
+        {
+          "id": "20261213121037_InitialHistory",
+          "file": "src/Scada.Data/Migrations/History/20261213121037_InitialHistory.cs",
+          "sha256": "fecfdcfe63ade038a554a1d4a45a19cd694a49a52be05a7bace68222e1c2ae81",
+          "designerFile": "src/Scada.Data/Migrations/History/20261213121037_InitialHistory.Designer.cs",
+          "designerSha256": "52cd27f489b6e93bb5b6d1e8a49a6548b1677cafa490b0b7ff400a1eb2ccf638"
+        }
+      ],
+      "modelSnapshot": {
+        "file": "src/Scada.Data/Migrations/History/HistoryDbContextModelSnapshot.cs",
+        "sha256": "11d879ef4cbe6e656a0e596b26fb3c707489fb2f80f4eab89e46376c3994571d"
+      }
+    }
+  }
+}

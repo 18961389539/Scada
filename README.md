@@ -28,8 +28,23 @@
 ## 环境要求
 
 - .NET SDK `10.0.302`（见 `global.json`）
-- Node.js 22（前端与 CI 脚本）
-- Windows（`Scada.Desktop` 目标为 `net10.0-windows`；服务端可跨平台运行）
+- Node.js 22（前端与 CI 脚本；构建统一 `NODE_OPTIONS=--max-old-space-size=4096`）
+- Windows 或 Ubuntu Linux（服务端与网关跨平台；`Scada.Desktop` 目标为 `net10.0-windows`）
+
+## 平台能力矩阵
+
+运行时可通过匿名 `GET /api/platform/capabilities` 与启动日志查询当前节点的协议能力；Windows 专属能力在 Linux 上返回结构化 `501 platform_not_supported` 错误。
+
+| 能力 | Windows | Ubuntu Linux | 说明 |
+|---|---|---|---|
+| Server（Kestrel / API / 健康检查） | 支持 | 支持 | Linux 以 `Exe` 运行，systemd 日志行为清晰 |
+| Gateway Host / systemd | 支持 | 支持 | 见 `docs/linux-gateway-deployment.md` |
+| 浏览器 HMI | 支持 | 支持 | 静态 `dist` 由服务端托管 |
+| WPF / WebView2 桌面客户端 | 支持 | 不支持 | Linux 使用浏览器 HMI |
+| 机器指纹（许可证绑定） | WMI | DMI / machine-id | WMI 适配器仅 Windows 构建引用 `System.Management` |
+| OPC DA（COM 自动化） | 支持 | 不支持 | 依赖 Windows COM |
+| Windows COM 串口 | 支持 | 不支持 | Linux 使用 `/dev/tty*` |
+| Modbus TCP / RTU / ASCII、OPC UA、S7、DNP3、IEC 104、EtherNet/IP、IEC 61850 | 支持 | 支持 | 跨平台实现 |
 
 ## 快速开始
 

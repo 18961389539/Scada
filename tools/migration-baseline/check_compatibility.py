@@ -44,6 +44,7 @@ def main() -> int:
             errors.append(f"{context} 当前迁移与矩阵不一致：矩阵 {current}，仓库 {ids[-1] if ids else None}")
 
     releases = matrix.get("formalReleases", [])
+    last_index = {context: -1 for context in CONTEXTS}
     for index, release in enumerate(releases):
         version = release.get("version", f"#{index}")
         digest = release.get("fixtureSha256", "")
@@ -55,6 +56,13 @@ def main() -> int:
             migration = release.get("migrations", {}).get(context)
             if migration not in chains[context]:
                 errors.append(f"{version} 的 {context} 迁移 {migration} 已不在当前迁移链中（破坏向下兼容）")
+                continue
+            position = chains[context].index(migration)
+            if position < last_index[context]:
+                errors.append(
+                    f"{version} 的 {context} 迁移 {migration} 早于上一个已登记版本的迁移（版本登记顺序错乱）"
+                )
+            last_index[context] = position
 
     if len(releases) < args.require_formal:
         errors.append(f"要求至少 {args.require_formal} 个正式发布检查点，实际 {len(releases)} 个")

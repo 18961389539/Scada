@@ -1,7 +1,8 @@
 # 构建与测试基线快照（2026-12）
 
 > 对应 R0-2。目的：在启动 M1/M2 改造前记录一份可对比的构建、测试与代码规模基线；后续每个里程碑结束时按同一口径复测并追加到本文件。
-> 运行环境：Windows 11 / PowerShell 7.6.4，本机 `.NET SDK 10.0.302 / 10.0.103 / 8.0.425`（仓库 `global.json` 固定 `10.0.401`，本机未安装，见 §2 说明），Node 未安装 `web/node_modules`。
+> 运行环境（历史测量时）：Windows 11 / PowerShell 7.6.4，本机 `.NET SDK 10.0.302 / 10.0.103 / 8.0.425`（当时 `global.json` 固定 `10.0.401`，见 §2 说明），Node 未安装 `web/node_modules`。
+> 校准（2026-12-25）：当前 `global.json` 已固定 `10.0.302`（`rollForward: latestPatch`），本机已安装 `10.0.302`，上述 `10.0.401` 与“仓库目录外执行 dotnet”均为历史测量时的环境描述，不再适用于当前基线。
 
 ## 1. 代码基线
 
@@ -47,7 +48,7 @@
 | 结果 | 0 警告 / 0 错误 |
 | 全量构建耗时（首次/干净还原后） | 约 85 s（8 核开发机，冷启动） |
 | 增量构建耗时 | 约 18 s |
-| 已知环境坑 | ① 仓库 `global.json` 固定 `10.0.401`，本机缺失时需在仓库目录外执行 `dotnet`（否则 SDK 解析失败）；② `System.CodeDom 6.0.0` / `System.IO.Packaging 8.0.1` 的 buildTransitive 警告在 net10.0 下会被当错误，必须传 `-p:SuppressTfmSupportBuildWarnings=true` |
+| 已知环境坑（历史测量时） | ① 当时 `global.json` 固定 `10.0.401`，本机缺失时需在仓库目录外执行 `dotnet`；现已改为 `10.0.302` 且本机已安装；② `System.CodeDom 6.0.0` / `System.IO.Packaging 8.0.1` 的 buildTransitive 警告在 net10.0 下会被当错误，必须传 `-p:SuppressTfmSupportBuildWarnings=true` |
 
 本次改动后定向验证（2026-12-19）：
 

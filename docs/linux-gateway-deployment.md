@@ -2,6 +2,8 @@
 
 对应 P0-02。Linux Gateway 复用 Windows Gateway 同一套离线采集、Outbox 暂存、断线恢复和命令幂等实现；本任务补齐正式交付与运维闭环，不改驱动协议。
 
+> 平台能力（P0-6）：Linux Server 与 Gateway 均不支持 Windows COM 类协议（OPC DA、Windows COM 串口）；中心端启动日志与匿名 `GET /api/platform/capabilities` 会输出当前节点能力清单，命中不支持能力返回 `501 platform_not_supported`。完整矩阵见 `README.md`。
+
 ## 目录与权限
 
 | 用途 | 默认路径 | 权限 |

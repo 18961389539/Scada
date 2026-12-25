@@ -39,3 +39,6 @@ logs/
 .screenshots/
 .security/
 .artifacts/
+
+# Vitest coverage temporary output
+web/coverage/

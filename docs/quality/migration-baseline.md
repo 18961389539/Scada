@@ -1,17 +1,18 @@
 # 迁移链基线（squash）决策与操作说明
 
-> 状态：**2026-12-13 已完成基线重置**。Config / Runtime / History 三个上下文各保留 1 条基线迁移；Config 另有 2 条功能迁移（图库版本、行业包安装记录）。
+> 状态：**2026-12-13 完成过基线重置**，此后在基线之上持续新增功能迁移；当前迁移链以 `tools/migration-baseline/manifest.json` 为单一事实源（有序迁移 ID、文件 SHA-256、ModelSnapshot SHA-256）。
 > 适用：`src/Scada.Data/Migrations/Config`、`Migrations/Runtime`、`Migrations/History`。
 
-## 1. 当前基线
+## 1. 当前迁移链（2026-12-25，main@631332e）
 
-| 库 | 条数 | 基线迁移 | 空库业务表数 |
+| 库 | 条数 | 首 / 末迁移 | 空库业务表数 |
 |---|---:|---|---:|
-| Config | 3 | `20261213121031_InitialCreate` → `20261213132231_AddHmiLibraryVersions` → `20261213135205_AddInstalledIndustryPacks` | 60 |
-| Runtime | 1 | `20261213121035_InitialRuntime` | 40 |
+| Config | 31 | `20261213121031_InitialCreate` → `20261224090910_AddProjectPublishState` | 60（基线空库） |
+| Runtime | 31 | `20261213121035_InitialRuntime` → `20261225145004_AddConsistencyChecks` | 40（基线空库） |
 | History | 1 | `20261213121037_InitialHistory` | 4（另有 2 个触发器） |
 
-> 2026-12-13 在基线之上新增两个功能迁移：图库发布版本表、行业资源包安装记录。二者都不改变旧表语义。
+> 2026-12-13 重置后新增的迁移以 `manifest.json` 为准；本文条数表由 `python tools/migration-baseline/manifest.py --check` 自动核对，新增迁移时必须同步更新该表并执行 `manifest.py --update`。
+> 基线重置当时 Config 为 3 条（另含图库版本、行业包安装记录两条功能迁移）、Runtime 与 History 各 1 条，旧表基线空库业务表数为 60 / 40 / 4。
 
 > 空库业务表数不含 EF 自带的 `__EFMigrationsHistory` 与 `__EFMigrationsLock`。
 
@@ -51,10 +52,13 @@
 
 ## 5. 后续规则
 
+- **单一事实源**：`python tools/migration-baseline/manifest.py --check` 校验每库有序迁移 ID、迁移与 Designer 文件哈希、ModelSnapshot 哈希、本文条数表以及 `compatibility.json.current` 一致性，不一致即阻断 CI；有意变更迁移时评审后执行 `manifest.py --update` 并同步本文条数表。
 - 每个库单独统计迁移条数；`python tools/migration-baseline/analyze.py --warn 80` 超过 80 时 CI 失败（“迁移数量体检”）。
 - 实体模型与 ModelSnapshot 的差异由 CI 的 `dotnet ef migrations has-pending-model-changes` 对 `ConfigDbContext`、`RuntimeDbContext`、`HistoryDbContext` 三个上下文分别检查（“模型差异检测”）；它与迁移数量体检是两个不同检查，不能互相替代。
 - 三库迁移前回滚点（`pre-migrate-config-*`、`pre-migrate-runtime-*`、`pre-migrate-history-*`）、旧版本脱敏库升级/恢复演练与跨库读写约定见 `docs/quality/data-upgrade-drill.md`。
 - 新增迁移统一使用：
   `dotnet ef migrations add <Name> --project src/Scada.Data --startup-project src/Scada.Data --context <Context> --configuration Release -o Migrations/<Area>`
-- 禁止直接删除迁移或手工修改 `__EFMigrationsHistory`；如再次 squash，必须重跑本文件的等价性检查（默认值、触发器、空库新装与旧库副本验证）。
+- 禁止直接删除迁移或手工修改 `__EFMigrationsHistory`；如再次 squash，必须重跑本文件的等价性检查（默认值、触发器、空库新装与旧库副本验证）。**已经有现场数据库时禁止 squash**，必须保留兼容路径。
+- **正式发布检查点登记**：每个正式版本发布时用 `tools/migration-baseline/register-release.py` 登记 `version`、`commit`、三库末迁移 ID 与脱敏三库归档 SHA-256 到 `compatibility.json.formalReleases`；登记器校验提交存在、迁移属于当前链且版本不重复。`check_compatibility.py` 额外校验登记顺序与迁移链前缀单调性。禁止为未发布版本伪造检查点。
+- **发布候选门禁**：`.github/workflows/release.yml` 执行 `manifest.py --check`、`check_compatibility.py --require-formal "${{ vars.SCADA_REQUIRE_FORMAL_RELEASES || '0' }}"`、三库模型漂移检查以及 `DatabaseUpgradeDrillTests` / `UpgradeSafetyTests` / `PreMigrationBackupTests`；登记至少 2 个正式检查点后，将仓库变量 `SCADA_REQUIRE_FORMAL_RELEASES` 设为 `2` 以正式阻断 N-2/N-1 缺失。
 - 迁移体检命令：`python tools/migration-baseline/analyze.py`（只读）。
