@@ -1,48 +1,29 @@
-using System.Management;
-using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using Scada.Core.Licensing;
 
+#if SCADA_WINDOWS
+using System.Management;
+using System.Runtime.Versioning;
+#endif
+
 namespace Scada.Server.Licensing;
 
-/// <summary>
-/// 机器指纹：由硬件/系统标识派生，用于把激活码绑定到这台工控机。
-/// 只取不易频繁变化的标识（主板 UUID、系统卷序列号、Linux machine-id），
-/// 刻意不掺网卡 MAC——工控机换网卡很常见，掺进去会造成授权误伤。
-/// </summary>
-public static class MachineFingerprint
+/// <summary>Windows 机器标识适配器：仅 Windows 构建编译，Linux 构建不引用 System.Management。</summary>
+public interface IWindowsMachineIdentity
 {
-    private const string Salt = "scada-machine:v1:";
+    string[] Read();
+}
 
-    public static string Compute()
-    {
-        var parts = new List<string>();
-        if (OperatingSystem.IsWindows())
-        {
-            parts.Add(QueryWmi("Win32_ComputerSystemProduct", "UUID"));
-            parts.Add(QueryWmi("Win32_LogicalDisk", "VolumeSerialNumber", "DeviceID='C:'"));
-            parts.Add(QueryWmi("Win32_OperatingSystem", "SerialNumber"));
-        }
-        else
-        {
-            parts.Add(ReadFirstLine("/sys/class/dmi/id/product_uuid"));
-            parts.Add(ReadFirstLine("/etc/machine-id"));
-            parts.Add(ReadFirstLine("/sys/class/dmi/id/board_serial"));
-        }
-
-        var raw = string.Join('|', parts.Where(x => !string.IsNullOrWhiteSpace(x) && x != "None"));
-        if (raw.Length == 0)
-        {
-            // 极端情况（容器/裁剪系统）：仍给出稳定值，但同样受机器名影响，需人工核对。
-            raw = "hostname:" + Environment.MachineName;
-        }
-
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(Salt + raw));
-        return Format(Base32(hash.AsSpan(0, 16)));
-    }
-
-    public static string Normalize(string machineId) => LicenseEvaluation.NormalizeMachineId(machineId);
+#if SCADA_WINDOWS
+internal sealed class WmiMachineIdentity : IWindowsMachineIdentity
+{
+    public string[] Read() =>
+    [
+        QueryWmi("Win32_ComputerSystemProduct", "UUID"),
+        QueryWmi("Win32_LogicalDisk", "VolumeSerialNumber", "DeviceID='C:'"),
+        QueryWmi("Win32_OperatingSystem", "SerialNumber")
+    ];
 
     [SupportedOSPlatform("windows")]
     private static string QueryWmi(string className, string property, string? condition = null)
@@ -63,6 +44,53 @@ public static class MachineFingerprint
         }
         return "";
     }
+}
+#else
+internal sealed class UnsupportedWindowsMachineIdentity : IWindowsMachineIdentity
+{
+    public string[] Read() => [];
+}
+#endif
+
+/// <summary>
+/// 机器指纹：由硬件/系统标识派生，用于把激活码绑定到这台工控机。
+/// 只取不易频繁变化的标识（主板 UUID、系统卷序列号、Linux machine-id），
+/// 刻意不掺网卡 MAC——工控机换网卡很常见，掺进去会造成授权误伤。
+/// </summary>
+public static class MachineFingerprint
+{
+    private const string Salt = "scada-machine:v1:";
+    private static readonly IWindowsMachineIdentity WindowsIdentity =
+#if SCADA_WINDOWS
+        new WmiMachineIdentity();
+#else
+        new UnsupportedWindowsMachineIdentity();
+#endif
+
+    public static string Compute()
+    {
+        var parts = new List<string>();
+        if (OperatingSystem.IsWindows())
+            parts.AddRange(WindowsIdentity.Read());
+        else
+        {
+            parts.Add(ReadFirstLine("/sys/class/dmi/id/product_uuid"));
+            parts.Add(ReadFirstLine("/etc/machine-id"));
+            parts.Add(ReadFirstLine("/sys/class/dmi/id/board_serial"));
+        }
+
+        var raw = string.Join('|', parts.Where(x => !string.IsNullOrWhiteSpace(x) && x != "None"));
+        if (raw.Length == 0)
+        {
+            // 极端情况（容器/裁剪系统）：仍给出稳定值，但同样受机器名影响，需人工核对。
+            raw = "hostname:" + Environment.MachineName;
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(Salt + raw));
+        return Format(Base32(hash.AsSpan(0, 16)));
+    }
+
+    public static string Normalize(string machineId) => LicenseEvaluation.NormalizeMachineId(machineId);
 
     private static string ReadFirstLine(string path)
     {

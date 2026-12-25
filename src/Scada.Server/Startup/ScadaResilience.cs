@@ -209,6 +209,8 @@ internal static class ScadaResilience
         path.StartsWithSegments("/assets")
         || path.StartsWithSegments("/health/live")
         || path.StartsWithSegments("/api/health/live")
+        || path.StartsWithSegments("/ready")
+        || path.StartsWithSegments("/api/ready")
         // HA 心跳/选主是集群内部的高频通信，有独立的 peer 凭据；计入匿名配额会在
         // 故障切换时把最关键的状态探测打成 429，导致双主或长时间无主。
         || path.StartsWithSegments("/api/ha/peer")
@@ -278,6 +280,8 @@ internal static class ScadaResilience
                 tracing.SetSampler(new LogContextPreservingRatioSampler(Math.Clamp(telemetry.SamplingRatio, 0d, 1d)));
                 tracing.AddAspNetCoreInstrumentation(o => o.Filter = context =>
                     !context.Request.Path.StartsWithSegments("/health/live")
+                    && !context.Request.Path.StartsWithSegments("/ready")
+                    && !context.Request.Path.StartsWithSegments("/api/ready")
                     && !context.Request.Path.StartsWithSegments("/metrics")
                     && !context.Request.Path.StartsWithSegments("/assets"));
                 tracing.AddHttpClientInstrumentation();

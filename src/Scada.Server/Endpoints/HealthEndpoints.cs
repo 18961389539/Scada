@@ -1,6 +1,7 @@
 using Scada.Core.Options;
 using Scada.Server.Auth;
 using Scada.Server.Services;
+using Scada.Server.Startup;
 
 namespace Scada.Server.Endpoints;
 
@@ -23,6 +24,28 @@ public static class HealthEndpoints
     {
         app.MapGet("/health/live", Live).AllowAnonymous();
         app.MapGet("/api/health/live", Live).AllowAnonymous();
+        app.MapGet("/api/platform/capabilities", () => PlatformCapabilities.Snapshot()).AllowAnonymous();
+
+        // 就绪探针：核心安全/数据路径熔断时返回 503，供负载均衡与主备入口摘流；
+        // AI/报表等非核心任务失败不影响 readiness。
+        foreach (var route in new[] { "/ready", "/api/ready" })
+        {
+            app.MapGet(route, (WorkerHealthRegistry workers) =>
+            {
+                var snapshot = workers.Snapshot();
+                return snapshot.CoreReady
+                    ? Results.Ok(new { status = "ready", coreReady = true })
+                    : Results.Json(new { status = "degraded", coreReady = false, failedWorkers = snapshot.FailedCoreWorkers },
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+            }).AllowAnonymous();
+        }
+        foreach (var route in new[] { "/api/workers/health" })
+        {
+            var endpoint = app.MapGet(route, (WorkerHealthRegistry workers) => workers.Snapshot());
+            if (settings.HealthAnonymous) endpoint.AllowAnonymous();
+            else if (settings.HealthRequireSystem) endpoint.RequireAuthorization(AccessPolicies.GlobalSystem);
+            else endpoint.RequireAuthorization();
+        }
 
         foreach (var route in new[] { "/health", "/api/health" })
         {

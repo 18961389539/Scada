@@ -129,6 +129,8 @@ builder.AddScadaResilience(scadaOptions);
 var security = builder.AddScadaSecurity(scadaOptions, externalRest, securityOptions, secretResolver, siteSettingsPath);
 
 var app = builder.Build();
+app.Services.GetRequiredService<Scada.Server.Services.WorkerHealthRegistry>()
+    .RegisterHostedServices(app.Services.GetServices<IHostedService>().Select(x => x.GetType().Name));
 
 // 让"这台机器和那台机器行为不同"有据可查：只记录与默认值不同的标量配置（敏感项跳过）。
 // 必须放在 Build() 之后：Serilog 在 Build 时才接管 ILogger，之前的 Console 输出在服务模式下会丢。
@@ -140,6 +142,11 @@ app.Logger.LogInformation("安全配置诊断：{Status}，{Errors} 项错误，
     string.Join(", ", securityReport.Secrets.Where(x => x.Configured).Select(x => $"{x.Name}={x.Source}")));
 foreach (var warning in securityReport.Checks.Where(x => x.Severity == Scada.Server.Security.SecuritySeverity.Warning))
     app.Logger.LogWarning("安全告警 [{Code}] {Message} {Remediation}", warning.Code, warning.Message, warning.Remediation);
+
+var capabilities = Scada.Server.Startup.PlatformCapabilities.Snapshot();
+app.Logger.LogInformation("平台能力清单：OS={OS}，{Supported}/{Total} 项协议可用；不支持：{Unsupported}",
+    capabilities.OperatingSystem, capabilities.Capabilities.Count(x => x.Supported), capabilities.Capabilities.Count,
+    string.Join("；", capabilities.Capabilities.Where(x => !x.Supported).Select(x => $"{x.Protocol}({x.Reason})")));
 
 await DatabaseInitializer.InitializeAsync(app.Services);
 

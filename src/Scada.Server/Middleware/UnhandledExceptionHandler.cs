@@ -17,6 +17,21 @@ public sealed class UnhandledExceptionHandler(ILogger<UnhandledExceptionHandler>
             await httpContext.Response.WriteAsJsonAsync(new { code = "license_quota_exceeded", message = quota.Message, traceId }, cancellationToken);
             return true;
         }
+        if (exception is PlatformNotSupportedException)
+        {
+            logger.LogWarning("请求命中当前平台不支持的能力 {Method} {Path}，追踪号 {TraceId}：{Reason}",
+                httpContext.Request.Method, httpContext.Request.Path, traceId, exception.Message);
+            httpContext.Response.StatusCode = StatusCodes.Status501NotImplemented;
+            await httpContext.Response.WriteAsJsonAsync(new ProblemDetails
+            {
+                Status = StatusCodes.Status501NotImplemented,
+                Title = "当前平台不支持该协议或能力",
+                Detail = exception.Message,
+                Instance = httpContext.Request.Path,
+                Extensions = { ["code"] = "platform_not_supported", ["message"] = exception.Message, ["traceId"] = traceId }
+            }, options: (System.Text.Json.JsonSerializerOptions?)null, contentType: "application/problem+json", cancellationToken: cancellationToken);
+            return true;
+        }
         if (exception is OperationCanceledException && httpContext.RequestAborted.IsCancellationRequested)
         {
             logger.LogDebug("请求已被客户端取消 {Method} {Path}，追踪号 {TraceId}", httpContext.Request.Method, httpContext.Request.Path, traceId);
