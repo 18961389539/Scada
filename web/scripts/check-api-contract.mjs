@@ -7,11 +7,11 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import openapiTS, { astToString } from 'openapi-typescript'
+import { generateFromSchema } from './api-contract-generator.mjs'
 
 const update = process.argv.includes('--update')
 const serverDll = resolve('../src/Scada.Server/bin/Release/net10.0/Scada.Server.dll')
-const contractPath = resolve('src/api/contract.ts')
+const contractRoot = resolve('src/api')
 if (!existsSync(serverDll)) {
   console.error(`[api-contract] 缺少 ${serverDll}；先运行 npm run test:e2e:build`)
   process.exit(1)
@@ -90,28 +90,36 @@ try {
     ? JSON.parse(readFileSync(coveragePath, 'utf8'))
     : { operations: 0, withResponse: 0 }
 
-  const generated = `// 由 scripts/generate-api-types.mjs 从 /openapi/v1.json 生成，请勿手改。\n${astToString(await openapiTS(schema))}`
+  const generated = await generateFromSchema(schema)
 
   const required = baseline.withResponse + Math.max(0, operations.length - baseline.operations)
   if (update) {
-    writeFileSync(contractPath, generated, 'utf8')
+    for (const [relative, content] of generated) {
+      const target = resolve(contractRoot, relative)
+      const folder = resolve(target, '..')
+      if (!existsSync(folder)) { const { mkdirSync } = await import('node:fs'); mkdirSync(folder, { recursive: true }) }
+      writeFileSync(target, content, 'utf8')
+    }
     // 更新契约时也不能顺手放过新增的匿名响应端点：只有覆盖达标才写回基线。
     if (withResponse < required) {
-      console.error(`[api-contract] 已更新 ${contractPath}，但响应契约覆盖 ${withResponse}/${operations.length} 低于要求 ${required}。`)
+      console.error(`[api-contract] 已更新 ${generated.size} 个契约文件，但响应契约覆盖 ${withResponse}/${operations.length} 低于要求 ${required}。`)
       console.error('  新增端点须先声明 TypedResults<T> 或 .Produces<T>()；确实要移除声明时请手工改 contract-coverage.json。')
       process.exitCode = 1
     } else {
       writeFileSync(coveragePath, `${JSON.stringify({ operations: operations.length, withResponse }, null, 2)}\n`, 'utf8')
-      console.log(`[api-contract] 已更新 ${contractPath}；响应契约覆盖 ${withResponse}/${operations.length}`)
+      console.log(`[api-contract] 已更新 ${generated.size} 个契约文件；响应契约覆盖 ${withResponse}/${operations.length}`)
     }
   } else {
-    const committed = existsSync(contractPath) ? readFileSync(contractPath, 'utf8') : ''
-    if (committed !== generated) {
-      console.error('[api-contract] src/api/contract.ts 与当前服务端契约不一致。')
+    const mismatches = [...generated].filter(([relative, content]) => {
+      const target = resolve(contractRoot, relative)
+      return !existsSync(target) || readFileSync(target, 'utf8') !== content
+    }).map(([relative]) => relative)
+    if (mismatches.length) {
+      console.error(`[api-contract] ${mismatches.length} 个契约文件与当前服务端契约不一致：${mismatches.slice(0, 8).join(', ')}`)
       console.error('  确认是有意的接口变更后，运行：npm run api:types:update（需要已构建的服务端）')
       process.exitCode = 1
     } else {
-      console.log('[api-contract] 契约一致')
+      console.log(`[api-contract] ${generated.size} 个拆分契约文件一致`)
     }
 
     if (withResponse < required) {

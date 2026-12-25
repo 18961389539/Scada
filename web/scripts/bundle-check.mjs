@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
@@ -68,4 +68,34 @@ const heaviest = measured[0]
 console.log(`route delta ceiling: ${heaviest.delta} gzip bytes / ${routeDeltaBudget} budget (${heaviest.route})`)
 if (heaviest.delta > routeDeltaBudget) {
   throw new Error(`${heaviest.route} exceeds the per-route delta budget by ${heaviest.delta - routeDeltaBudget} bytes`)
+}
+
+// 完整构建资源预算：单个业务 chunk 上限与 PWA 预缓存总量（2026-12-25 基线）。
+// 大型第三方库（Monaco/ECharts/worker）按独立 vendor chunk 加载且不进预缓存，单列豁免。
+const budget = JSON.parse(readFileSync(resolve('bundle-budget.json'), 'utf8'))
+const assetsDir = resolve(dist, 'assets')
+const jsChunks = readdirSync(assetsDir).filter(name => name.endsWith('.js'))
+const vendor = name => budget.vendorChunkPrefixes.some(prefix => name.startsWith(prefix))
+const businessChunks = jsChunks.filter(name => !vendor(name)).map(name => ({
+  name,
+  bytes: statSync(resolve(assetsDir, name)).size
+})).sort((a, b) => b.bytes - a.bytes)
+const biggestBusiness = businessChunks[0]
+console.log(`business chunk ceiling: ${biggestBusiness?.bytes ?? 0} raw bytes / ${budget.businessChunkMaxBytes} budget (${biggestBusiness?.name ?? '-'})`)
+if (biggestBusiness && biggestBusiness.bytes > budget.businessChunkMaxBytes) {
+  throw new Error(`${biggestBusiness.name} exceeds the business chunk budget by ${biggestBusiness.bytes - budget.businessChunkMaxBytes} bytes`)
+}
+
+const swPath = resolve(dist, 'sw.js')
+if (!existsSync(swPath)) throw new Error('dist/sw.js missing; PWA precache manifest was not generated')
+const precacheUrls = [...readFileSync(swPath, 'utf8').matchAll(/\{url:"([^"]+)"/g)].map(match => match[1])
+let precacheBytes = 0
+for (const url of precacheUrls) {
+  const file = resolve(dist, url.replace(/^\//, ''))
+  if (!existsSync(file)) throw new Error(`PWA precache entry missing: ${url}`)
+  precacheBytes += statSync(file).size
+}
+console.log(`PWA precache total: ${precacheBytes} raw bytes / ${budget.precacheTotalBytes} budget (${precacheUrls.length} entries)`)
+if (precacheBytes > budget.precacheTotalBytes) {
+  throw new Error(`PWA precache exceeds baseline budget by ${precacheBytes - budget.precacheTotalBytes} bytes`)
 }

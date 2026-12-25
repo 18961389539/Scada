@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// e2e mock 契约门禁：spec 里按 URL 拦截的 mock 必须对应 src/api/contract.ts 中的真实路由。
+// e2e mock 契约门禁：spec 里按 URL 拦截的 mock 必须对应按域拆分的生成契约中的真实路由。
 // 背景：后端重命名或删除端点后，spec 仍按旧路径 fulfill，用例照样通过，真实页面却 404。
 // 字段级校验不做静态推断（mock 数据多为变量/过滤结果），路由存在性是能稳定守住的底线。
 import { readFileSync, readdirSync } from 'node:fs'
@@ -7,12 +7,14 @@ import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
 const specDir = join(root, 'tests')
-const contract = readFileSync(join(root, 'src/api/contract.ts'), 'utf8')
+const domainDir = join(root, 'src/api/generated/domains')
 
-// contract.ts 的 paths 接口里，每条路由是 4 空格缩进的字符串键。
-const templates = [...contract.matchAll(/^ {4}"(\/api\/[^"]+)": \{/gm)].map(match => match[1])
+// 每个领域文件的 Paths 接口里，路由是 4 空格缩进的字符串键。
+const templates = readdirSync(domainDir).filter(name => name.endsWith('.ts'))
+  .flatMap(name => [...readFileSync(join(domainDir, name), 'utf8')
+    .matchAll(/^ {4}"(\/api\/[^"]+)": \{/gm)].map(match => match[1]))
 if (!templates.length) {
-  console.error('[mock-contract] 未从 src/api/contract.ts 解析到任何 /api 路由')
+  console.error('[mock-contract] 未从 src/api/generated/domains 解析到任何 /api 路由')
   process.exit(1)
 }
 

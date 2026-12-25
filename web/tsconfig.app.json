@@ -14,5 +14,7 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue"]
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue"],
+  "exclude": ["src/api/generated/**/*.ts", "src/api/contract.ts"],
+  "references": [{ "path": "./tsconfig.contract.json" }]
 }
