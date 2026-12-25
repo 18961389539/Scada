@@ -162,6 +162,35 @@ public sealed class EnduranceBaselineTests
         return monitor.Metrics;
     }
 
+    [Fact]
+    public void FrozenBaselineFileMatchesCode()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, ".git")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        var path = Path.Combine(directory.FullName, "docs/quality/endurance/baseline-freeze.json");
+        Assert.True(File.Exists(path), $"缺少固定基线文件：{path}");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var scales = doc.RootElement.GetProperty("scales");
+        foreach (var (scale, expected) in new[]
+        {
+            (EnduranceScale.Small, 10), (EnduranceScale.Medium, 50), (EnduranceScale.Large, 200)
+        })
+        {
+            var name = scale.ToString().ToLowerInvariant();
+            var frozen = scales.GetProperty(name);
+            var baseline = EnduranceBaseline.For(scale);
+            Assert.Equal(baseline.Devices, frozen.GetProperty("devices").GetInt32());
+            Assert.Equal(baseline.Tags, frozen.GetProperty("tags").GetInt32());
+            Assert.Equal(baseline.RealtimeClients, frozen.GetProperty("clients").GetInt32());
+            Assert.Equal(baseline.CpuPercentLimit, frozen.GetProperty("cpuPercentLimit").GetDouble());
+            Assert.Equal(baseline.PageRealtimeP95LimitMs, frozen.GetProperty("pageRealtimeP95LimitMs").GetDouble());
+            Assert.Equal(baseline.WorkloadFingerprint, frozen.GetProperty("workloadFingerprint").GetString());
+            Assert.Equal(expected, baseline.Devices);
+        }
+    }
+
     private static EnduranceReportStore CreateStore(string reportDirectory) =>
         new(new EnduranceReportContext
         {
