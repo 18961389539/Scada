@@ -1,3 +1,5 @@
+using Scada.Core.Security;
+
 namespace Scada.Core.Entities;
 
 /// <summary>
@@ -6,10 +8,12 @@ namespace Scada.Core.Entities;
 /// </summary>
 public sealed class AuthRefreshSession
 {
+    [Sensitive]
     public string TokenHash { get; set; } = "";
     public int UserId { get; set; }
     public string FamilyId { get; set; } = "";
     public string AccessSessionId { get; set; } = "";
+    [Sensitive]
     public string CsrfToken { get; set; } = "";
     public string CredentialsVersion { get; set; } = "";
     public bool SharedWorkstation { get; set; }

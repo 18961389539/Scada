@@ -72,7 +72,7 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     private readonly SemaphoreSlim _drainGate = new(1, 1);
     // 新高优先级报警唤醒信号：让升级扫描不必等到常规周期才处理。
     private readonly SemaphoreSlim _escalationWake = new(0, 1);
-    private long _sent, _failed, _dropped, _spilled;
+    private long _sent, _failed;
     private string? _lastError;
     private readonly ILegacyAlarmWebhookDelivery? _legacyWebhook;
 
@@ -140,8 +140,10 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     public const long LeaseMs = 5 * 60_000L;
     public long Sent => Interlocked.Read(ref _sent);
     public long Failed => Interlocked.Read(ref _failed);
-    public long Dropped => Interlocked.Read(ref _dropped);
-    public long Spilled => Interlocked.Read(ref _spilled);
+    // 通知事件已统一经持久化 AlarmEventOutbox/NotificationOutbox 承载，不再有内存队列满导致的溢出或丢弃，
+    // 这两个属性仅为兼容 /health 快照字段而保留，恒为 0。
+    public long Dropped => 0;
+    public long Spilled => 0;
     public string? LastError => _lastError;
     // 最近一次投递后的发件箱快照：待发（含重试中）与最终失败条数，供 /health 同步读取。
     public int Pending => Volatile.Read(ref _pending);
@@ -155,12 +157,6 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         var warnings = new List<string>();
         if (FinalFailed > 0)
             warnings.Add($"最近 24 小时有 {FinalFailed} 条报警通知最终发送失败（未知悉），详见报警通知页、报警时间线或诊断包 notifications.json");
-        var spilled = Spilled;
-        if (spilled > 0)
-            warnings.Add($"报警外发队列已满 {spilled} 次，这些通知已直接写入发件箱，等待后续投递");
-        var dropped = Dropped;
-        if (dropped > 0)
-            warnings.Add($"报警外发有 {dropped} 次在队列满且写入发件箱失败后丢失");
         return warnings;
     }
 

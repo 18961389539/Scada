@@ -127,10 +127,14 @@ public class CalcScriptReleaseTests
     }
 
     // 发布审计元数据由发布流程单独写入（审批人/库版本/耗时/上一版本），不属于脚本快照载荷。
+    // 完整性与签名字段（哈希/签名/密钥/审批状态）同样由发布流程单独回填，不随 CalcScriptRelease 往返。
     private static bool IsPublicationMetadata(string name) => name is nameof(CalcJobPublication.Approver)
         or nameof(CalcJobPublication.ApprovedTs) or nameof(CalcJobPublication.LibraryVersions)
         or nameof(CalcJobPublication.CompileMs) or nameof(CalcJobPublication.PreviousPublicationId)
-        or nameof(CalcJobPublication.PreviousGoodPublicationId);
+        or nameof(CalcJobPublication.PreviousGoodPublicationId)
+        or nameof(CalcJobPublication.ScriptHash) or nameof(CalcJobPublication.LibraryHash)
+        or nameof(CalcJobPublication.Signature) or nameof(CalcJobPublication.SigningKeyId)
+        or nameof(CalcJobPublication.ApprovalStatus);
 
     private static object Sample(Type type, bool poison)
     {
