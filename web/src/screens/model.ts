@@ -55,6 +55,9 @@ export interface ScreenNode {
   groupId?: string | null; locked?: boolean | null; hidden?: boolean | null
   // 仅渲染用：展开后的模板内部图元指向其实例。
   ownerId?: string
+  // SDK 组件实例：引用签名组件包，按组件清单声明配置参数、主题与测点绑定。
+  componentKey?: string | null; componentVersion?: string | null; componentBindings?: ScreenBinding[] | null
+  componentParams?: Record<string, string | number | boolean> | null; componentTheme?: string | null
 }
 // 各控件类型的主文字默认字号；未设置 fontSize 时保持原有显示。
 export const defaultFontSizes: Partial<Record<NodeType, number>> = Object.fromEntries(
@@ -225,7 +228,7 @@ const nodeSize: Partial<Record<NodeType, readonly [number, number]>> = Object.fr
 export function createNode(type: NodeType, x = 80, y = 80): ScreenNode {
   if (type === 'symbol') return createSymbolNode('isa:pump', 100, 100, tr('model.centrifugalPump'), x, y)
   const box = nodeSize[type]
-  const defaultText = palette.find(p => p.type === type)?.label ?? type
+  const defaultText = type === 'component' ? tr('hmiComponent.componentLabel') : palette.find(p => p.type === type)?.label ?? type
   return { id: crypto.randomUUID(), type, x, y, width: box ? box[0] : type === 'pipe' ? 200 : 140,
     height: box ? box[1] : ['text', 'value', 'button', 'pipe'].includes(type) ? 48 : 112,
     rotation: 0, text: type === 'image' ? '' : defaultText, color: '#7394b8', activeColor: '#34d399',

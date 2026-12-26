@@ -144,6 +144,12 @@ public class CalcJobPublication
     public long CompileMs { get; set; }
     public long? PreviousPublicationId { get; set; }
     public long? PreviousGoodPublicationId { get; set; }
+    // 发布物完整性：源码/脚本库 SHA-256、审批状态与 RSA-SHA256 签名。
+    public string ScriptHash { get; set; } = string.Empty;
+    public string LibraryHash { get; set; } = string.Empty;
+    public string Signature { get; set; } = string.Empty;
+    public string SigningKeyId { get; set; } = string.Empty;
+    public string ApprovalStatus { get; set; } = "Pending";
 }
 
 // 脚本执行记录：终止原因、耗时与脚本版本/发布版本关联，错误可定位到具体版本与库快照。
@@ -162,6 +168,12 @@ public class CalcJobExecution
     public string? Error { get; set; }
     public string? ErrorCode { get; set; }
     public string? CorrelationId { get; set; }
+    // 执行审计：脚本哈希、输入/输出摘要（SHA-256 规范化 JSON 摘要）与审批/签名状态。
+    public string ScriptHash { get; set; } = string.Empty;
+    public string InputDigest { get; set; } = string.Empty;
+    public string OutputDigest { get; set; } = string.Empty;
+    public string ApprovalStatus { get; set; } = string.Empty;
+    public bool SignatureVerified { get; set; }
     public long Ts { get; set; }
 }
 

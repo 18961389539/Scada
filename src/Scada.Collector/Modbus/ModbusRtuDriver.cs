@@ -15,11 +15,16 @@ namespace Scada.Collector.Modbus;
 public abstract class SerialModbusDriver : ModbusMasterDriver
 {
     private SerialPort? _port;
+    private readonly Func<Device, IModbusMaster>? _transportFactory;
+
+    protected SerialModbusDriver() { }
+    // 测试或部署注入的虚拟串口/自定义传输使用此入口；缺省仍走系统 SerialPort。
+    protected SerialModbusDriver(Func<Device, IModbusMaster> transportFactory) => _transportFactory = transportFactory;
 
     protected abstract IModbusMaster CreateMaster(SerialPort port);
 
     protected override Task<IModbusMaster> CreateAsync(Device device, CancellationToken cancellationToken)
-        => Task.Run(() => OpenSerial(device), cancellationToken);
+        => Task.Run(() => _transportFactory is null ? OpenSerial(device) : _transportFactory(device), cancellationToken);
 
     private IModbusMaster OpenSerial(Device device)
     {
@@ -66,12 +71,16 @@ public abstract class SerialModbusDriver : ModbusMasterDriver
 // Modbus RTU（RS232/RS485 串口）。
 public sealed class ModbusRtuDriver : SerialModbusDriver
 {
+    public ModbusRtuDriver() { }
+    internal ModbusRtuDriver(Func<Device, IModbusMaster> transportFactory) : base(transportFactory) { }
     protected override IModbusMaster CreateMaster(SerialPort port) => Factory.CreateRtuMaster(new SerialPortAdapter(port));
 }
 
 // Modbus ASCII（串口，帧以 ':' 起、CRLF 止，LRC 校验）。
 public sealed class ModbusAsciiDriver : SerialModbusDriver
 {
+    public ModbusAsciiDriver() { }
+    internal ModbusAsciiDriver(Func<Device, IModbusMaster> transportFactory) : base(transportFactory) { }
     protected override IModbusMaster CreateMaster(SerialPort port) => Factory.CreateAsciiMaster(new SerialPortAdapter(port));
 }
 

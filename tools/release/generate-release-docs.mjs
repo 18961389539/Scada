@@ -19,6 +19,9 @@ const build = option('build') ?? process.env.GITHUB_RUN_NUMBER ?? 'local'
 const assetsDir = resolve(option('assets') ?? throwError('--assets is required'))
 const outputDir = resolve(option('output') ?? assetsDir)
 const previousTag = option('previous-tag') ?? ''
+const ciStatusPath = option('ci-status')
+let ciStatus = null
+if (ciStatusPath && existsSync(resolve(ciStatusPath))) ciStatus = JSON.parse(readFileSync(resolve(ciStatusPath), 'utf8'))
 const sha256 = data => createHash('sha256').update(data).digest('hex')
 mkdirSync(outputDir, { recursive: true })
 
@@ -29,7 +32,7 @@ function git(argsList) {
 
 const generatedNames = new Set([
   'SHA256SUMS.txt', 'checksums.txt', 'release.json', 'RELEASE_NOTES.md', 'release-notes.md',
-  'DATABASE_MIGRATION.md', 'ROLLBACK.md', 'sbom.cdx.json', 'sbom.spdx.json', 'migration-report.json'
+  'DATABASE_MIGRATION.md', 'ROLLBACK.md', 'VERSION_ACCEPTANCE_SUMMARY.md', 'sbom.cdx.json', 'sbom.spdx.json', 'migration-report.json'
 ])
 const assets = readdirSync(assetsDir, { withFileTypes: true })
   .filter(entry => entry.isFile() && !entry.name.endsWith('.sha256') && !entry.name.endsWith('.verify-public.pem') && !generatedNames.has(entry.name))
@@ -47,7 +50,8 @@ for (const name of assets) {
   if (declared && declared.toLowerCase() !== actual) throw new Error(`归档摘要不一致：${name}（声明 ${declared}，实际 ${actual}）`)
   const entry = {
     name, sha256: actual, size: bytes.length, product: '', version: '', commit: '',
-    dependencies: 0, sbom: null, sbomSpdx: null, buildInfo: null, migrationReport: null
+    dependencies: 0, sbom: null, sbomSpdx: null, buildInfo: null, migrationReport: null,
+    buildInfoSha256: null, migrationReportSha256: null
   }
   if (name.endsWith('.zip')) {
     try {
@@ -71,6 +75,8 @@ for (const name of assets) {
       entry.sbomSpdx = sbomSpdx
       entry.buildInfo = buildInfo
       entry.migrationReport = migrationReport
+      entry.buildInfoSha256 = sha256(map.get('build-info.json'))
+      entry.migrationReportSha256 = sha256(map.get('migration-report.json'))
       if (entry.version !== version || entry.commit.toLowerCase() !== commit.toLowerCase()) {
         throw new Error(`包 ${name} 的版本/提交号不一致：${entry.version} @ ${entry.commit}`)
       }
@@ -172,9 +178,43 @@ if (migrationBase) {
 
 const gitRange = previousTag ? `${previousTag}..HEAD` : ''
 const changes = git(['log', '--pretty=format:- %h %s', ...(gitRange ? [gitRange] : ['-n', '20'])])
+const repository = process.env.GITHUB_REPOSITORY ?? ''
+const serverUrl = process.env.GITHUB_SERVER_URL ?? 'https://github.com'
+const runId = process.env.GITHUB_RUN_ID ?? ''
+const workflow = process.env.GITHUB_WORKFLOW ?? ''
+const runUrl = repository && runId ? `${serverUrl}/${repository}/actions/runs/${runId}` : ''
+const commitUrl = repository ? `${serverUrl}/${repository}/commit/${commit}` : ''
+const commitChecksUrl = repository ? `${serverUrl}/${repository}/commit/${commit}/checks` : ''
+const primaryBuildInfo = packages.find(pkg => pkg.buildInfo)?.buildInfo ?? null
+let releaseMigrationManifest = null
+try {
+  if (existsSync(resolve('tools/migration-baseline/manifest.json'))) {
+    releaseMigrationManifest = JSON.parse(readFileSync(resolve('tools/migration-baseline/manifest.json'), 'utf8'))
+  }
+} catch { /* 迁移清单缺失时摘要仍可生成，发布包内 migration-report 仍会校验 */ }
+const traceability = {
+  commit,
+  shortCommit: String(commit).slice(0, 12),
+  sdk: primaryBuildInfo?.sdk ?? null,
+  schema: primaryBuildInfo?.schema ?? null,
+  buildInfoSha256: packages.find(pkg => pkg.buildInfoSha256)?.buildInfoSha256 ?? null,
+  migrationReportSha256: packages.find(pkg => pkg.migrationReportSha256)?.migrationReportSha256 ?? null,
+  releaseWorkflow: { workflow: workflow || null, runId: runId || null, runUrl: runUrl || null },
+  commitUrl: commitUrl || null,
+  commitChecksUrl: commitChecksUrl || null,
+  ciStatus: ciStatus ? {
+    commit: ciStatus.commit ?? null,
+    runUrl: ciStatus.runUrl ?? null,
+    jobSummary: ciStatus.jobSummary ?? null,
+    tests: ciStatus.tests ?? null,
+    artifacts: (ciStatus.artifacts ?? []).map(a => ({ path: a.path, sha256: a.sha256 }))
+  } : null
+}
 const releaseData = {
   product: 'Scada', version, commit, build, createdUtc: new Date().toISOString(),
   previousTag: previousTag || null,
+  acceptanceSummary: 'VERSION_ACCEPTANCE_SUMMARY.md',
+  traceability,
   packages: packages.map(({ sbom, sbomSpdx, buildInfo, migrationReport, ...rest }) => ({
     ...rest,
     buildTime: buildInfo?.buildTime ?? null,
@@ -205,7 +245,7 @@ ${pkgRows || '| — | — | — | — | — | — | — |'}
 
 其他发布资产：\`release-public.pem\`（验签公钥）、\`build-info.json\`（顶层统一构建信息）、\`sbom.cdx.json\` / \`sbom.spdx.json\`（汇总 SBOM）、
 \`migration-report.json\`（数据库迁移报告）、\`SHA256SUMS.txt\` / \`checksums.txt\`（全部资产摘要）、
-\`RELEASE_NOTES.md\` / \`release-notes.md\`、\`DATABASE_MIGRATION.md\`、\`ROLLBACK.md\`、\`release.json\`。
+\`RELEASE_NOTES.md\` / \`release-notes.md\`、\`DATABASE_MIGRATION.md\`、\`ROLLBACK.md\`、\`VERSION_ACCEPTANCE_SUMMARY.md\`、\`release.json\`。
 
 ## 安装前验签（必须）
 
@@ -319,10 +359,63 @@ SCADA_REQUIRE_SIGNATURE=1 SCADA_PUBLIC_KEY=./release-public.pem sudo ./install.s
 `
 writeFileSync(join(outputDir, 'ROLLBACK.md'), rollbackDoc, 'utf8')
 
+const summaryPkgRows = packages.map(p => `| \`${p.name}\` | ${p.product} | ${p.version} | \`${p.commit}\` | \`${p.sha256}\` | \`${p.buildInfoSha256 ?? ''}\` |`).join('\n')
+  || '| — | — | — | — | — | — |'
+const summaryCiLine = ciStatus
+  ? `CI 状态：提交 \`${ciStatus.commit}\`，作业通过 ${ciStatus.jobSummary?.success ?? 0}/${ciStatus.jobSummary?.total ?? 0}，测试套件 ${ciStatus.tests?.suiteCount ?? 0} 个 / 总计 ${ciStatus.tests?.total ?? 0}（失败 ${ciStatus.tests?.failed ?? 0}）${ciStatus.runUrl ? `，[CI 运行日志](${ciStatus.runUrl})` : ''}。`
+  : 'CI 状态：本发布未附带 ci-status.json；测试日志与作业结果可通过提交检查页与 Actions 运行日志追溯。'
+const versionAcceptanceSummary = `# SCADA ${version} 版本验收摘要（发布归档）
+
+> 自动生成：\`tools/release/generate-release-docs.mjs\`；生成时间：${releaseData.createdUtc}。
+
+## 1. 构建与提交追溯
+
+| 项 | 值 |
+|---|---|
+| 版本 | \`${version}\` |
+| 提交号 | \`${commit}\`${commitUrl ? `（[commit](${commitUrl}) / [checks](${commitChecksUrl})）` : ''} |
+| 构建编号 | \`${build}\` |
+| .NET SDK | \`${traceability.sdk ?? ''}\`（来自包内 \`build-info.json\`，与仓库 \`global.json\` 一致） |
+| 构建时间 | \`${primaryBuildInfo?.buildTime ?? ''}\` |
+| 发布工作流运行 | ${runUrl ? `[${workflow || 'release'} #${runId}](${runUrl})` : '本地生成（无 Actions run URL）'} |
+| 统一 build-info SHA-256 | \`${traceability.buildInfoSha256 ?? ''}\` |
+| 迁移报告 SHA-256 | \`${traceability.migrationReportSha256 ?? ''}\` |
+
+## 2. 发布包验收与摘要
+
+全部 ZIP 包在 \`verify-windows-clean\` / \`verify-linux-clean\` 作业中完成离线验签、文件哈希校验、干净机器安装、升级失败自动回滚与网关/桌面部署演练；
+\`formal-acceptance-gate\` 作业要求固定机 8h/72h/168h 正式长稳与真实 Ubuntu Gateway SAT 证据齐备，未通过则不会进入本发布汇总。
+
+| 发布包 | 产品 | 版本 | 提交号 | 包 SHA-256 | 包内 build-info SHA-256 |
+|---|---|---|---|---|---|
+${summaryPkgRows}
+
+## 3. 三轴验收状态与测试证据
+
+- ${summaryCiLine}
+- 任务状态唯一来源：\`docs/quality/status/task-status.json\`（生成表见 \`docs/quality/status.md\`）；代码已完成 ≠ 模拟器/自动化测试已通过 ≠ 真实现场已通过。
+- 现场验收（固定机长稳、真实 Ubuntu Gateway SAT 等）证据位于 \`docs/quality/evidence/\`；发布阻断门禁为 \`tools/ci/check-formal-acceptance-gate.mjs\`。
+- 测试日志与覆盖率/TRX/验收报告作为 Actions 运行产物归档；其路径、大小与 SHA-256 记录在 \`ci-status.json\`（本发布若提供 \`--ci-status\` 则同时嵌入 \`release.json.traceability.ciStatus\`）。
+
+## 4. 数据库迁移状态
+
+| 库 | 条数 | 最新迁移 |
+|---|---:|---|
+| Config | ${traceability.schema?.config ?? ''} | \`${ciStatus?.migration?.configLast ?? releaseMigrationManifest?.contexts?.Config?.last ?? ''}\` |
+| Runtime | ${traceability.schema?.runtime ?? ''} | \`${ciStatus?.migration?.runtimeLast ?? releaseMigrationManifest?.contexts?.Runtime?.last ?? ''}\` |
+| History | ${traceability.schema?.history ?? ''} | \`${ciStatus?.migration?.historyLast ?? releaseMigrationManifest?.contexts?.History?.last ?? ''}\` |
+
+## 5. 归档文件
+
+\`VERSION_ACCEPTANCE_SUMMARY.md\`、\`release.json\`、\`RELEASE_NOTES.md\`、\`DATABASE_MIGRATION.md\`、\`ROLLBACK.md\`、
+\`migration-report.json\`、\`sbom.cdx.json\` / \`sbom.spdx.json\`、\`SHA256SUMS.txt\` / \`checksums.txt\` 与全部发布包一并归档/上传。
+`
+writeFileSync(join(outputDir, 'VERSION_ACCEPTANCE_SUMMARY.md'), versionAcceptanceSummary, 'utf8')
+
 const resolveAsset = name => existsSync(join(assetsDir, name)) ? join(assetsDir, name) : join(outputDir, name)
 const generatedTopLevel = [
   'sbom.cdx.json', 'sbom.spdx.json', 'migration-report.json', 'release-notes.md', 'RELEASE_NOTES.md',
-  'DATABASE_MIGRATION.md', 'ROLLBACK.md', 'release.json'
+  'DATABASE_MIGRATION.md', 'ROLLBACK.md', 'VERSION_ACCEPTANCE_SUMMARY.md', 'release.json'
 ].filter(name => existsSync(join(outputDir, name)))
 const sumNames = [...new Set([...assets, ...generatedTopLevel])].sort()
 const sums = sumNames.map(name => `${sha256(readFileSync(resolveAsset(name)))}  ${name}`).join('\n') + '\n'

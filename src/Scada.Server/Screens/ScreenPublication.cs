@@ -5,6 +5,7 @@ using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Endpoints;
+using Scada.Server.Hmi;
 
 namespace Scada.Server.Screens;
 
@@ -93,13 +94,18 @@ internal static class ScreenPublication
         return new(issues.Count == 0 ? expanded : null, issues.Distinct().ToList(), warnings.Distinct().ToList());
     }
 
-    internal static async Task<IReadOnlyList<ScreenIssue>> ValidatePublishedAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct)
+    internal static async Task<IReadOnlyList<ScreenIssue>> ValidatePublishedAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct,
+        HmiComponentCatalog? components = null)
     {
         if (RequiresRepublish(document)) return [new("", RepublishMessage)];
         var tags = await db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var ids = (await db.ProcessScreens.Where(x => x.PublishedJson != null).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
         if (selfId is int id) ids.Add(id);
         var issues = ScreenValidator.Validate(document, tags, ids, publishedDocument: true, expandedDocument: true).Concat(ValidateAssets(document)).ToList();
+        if (components is not null)
+            foreach (var node in document.Nodes ?? [])
+                if (node?.Type == "component")
+                    issues.AddRange(components.ValidateNode(node, tags).Select(issue => new ScreenIssue(node.Id, issue.Message)));
         issues.AddRange((await ReferenceIssuesAsync(db, document, ct)).Issues);
         return issues;
     }

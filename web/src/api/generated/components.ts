@@ -2322,6 +2322,73 @@ export interface components {
             /** Format: int64 */
             revision?: null | number | string;
         };
+        ApiCompatibilityMetadata: {
+            apiVersion: string;
+            supportedVersions: components["schemas"]["ApiVersionView"][];
+            errorCodes: components["schemas"]["ApiErrorPolicyView"];
+            pagination: components["schemas"]["ApiPaginationPolicyView"];
+            idempotency: components["schemas"]["ApiIdempotencyPolicyView"];
+            concurrency: components["schemas"]["ApiConcurrencyPolicyView"];
+            deprecation: components["schemas"]["ApiDeprecationPolicyView"];
+            changelog: string;
+            capabilities: string[];
+        };
+        ApiConcurrencyPolicyView: {
+            etagFormat: string;
+            requestHeaders: string[];
+            bodyRevisionField: string;
+            conflictCode: string;
+            invalidPreconditionCode: string;
+            ifMatchSupported: boolean;
+            legacyBodyRevisionSupported: boolean;
+        };
+        ApiDeprecationPolicyView: {
+            headers: string[];
+            /** Format: int32 */
+            minimumNoticeDays: number | string;
+            successorLinkRel: string;
+            rule: string;
+        };
+        ApiErrorPolicyView: {
+            catalogVersion: string;
+            /** Format: int32 */
+            stableCodeCount: number | string;
+            documentation: string;
+            format: string;
+        };
+        ApiIdempotencyPolicyView: {
+            header: string;
+            compatibleAliases: string[];
+            /** Format: int32 */
+            maxKeyLength: number | string;
+            /** Format: int32 */
+            replayTtlDays: number | string;
+            replayHeaders: string[];
+            invalidKeyCode: string;
+            conflictCode: string;
+            inProgressCode: string;
+        };
+        ApiPaginationPolicyView: {
+            queryParameters: string[];
+            envelopeFields: string[];
+            responseHeaders: string[];
+            standardMode: string;
+            invalidCursorCode: string;
+            legacyListCompatible: boolean;
+        };
+        ApiVersionView: {
+            version: string;
+            status: string;
+            /** Format: date */
+            introducedOn: string;
+            /** Format: date */
+            deprecatedOn: null | string;
+            /** Format: date */
+            sunsetOn: null | string;
+            /** Format: date */
+            minimumSupportUntil: null | string;
+            successor: null | string;
+        };
         /** @enum {unknown} */
         ArchiveMode: "None" | "OnChange" | "Periodic";
         AreaRequest: {
@@ -2736,6 +2803,30 @@ export interface components {
             runtime?: string;
             history?: string;
         };
+        BusinessRuleVersionView: {
+            /** Format: int64 */
+            id: number | string;
+            domain: string;
+            scope: string;
+            /** Format: int32 */
+            version: number | string;
+            status: string;
+            definitionHash: string;
+            /** Format: int64 */
+            calendarVersion: number | string;
+            timeZoneId: string;
+            /** Format: int64 */
+            effectiveFromTs: number | string;
+            /** Format: int64 */
+            effectiveToTs: null | number | string;
+            /** Format: int64 */
+            createdTs: number | string;
+            createdBy: string;
+            note: string;
+            definition: components["schemas"]["JsonElement"];
+            /** @default rule-version */
+            source: string;
+        };
         BusinessScenarioAssertion: {
             kind: string;
             /** Format: int32 */
@@ -2867,6 +2958,11 @@ export interface components {
             error?: null | string;
             errorCode?: null | string;
             correlationId?: null | string;
+            scriptHash?: string;
+            inputDigest?: string;
+            outputDigest?: string;
+            approvalStatus?: string;
+            signatureVerified?: boolean;
             /** Format: int64 */
             ts?: number | string;
         };
@@ -3188,6 +3284,9 @@ export interface components {
             newQuality: null | string;
             simulated: boolean;
             abnormalInput: boolean;
+        };
+        CalendarVersionPublishRequest: {
+            note?: null | string;
         };
         CapacityScenario: {
             id: string;
@@ -4310,6 +4409,9 @@ export interface components {
             tagId: number | string;
             text: null | string;
         };
+        CorrectionDecisionRequest: {
+            note: null | string;
+        };
         CostControlSnapshot: {
             /** Format: int64 */
             ts: number | string;
@@ -4393,6 +4495,9 @@ export interface components {
             /** Format: double */
             scrapDelta: number | string;
             reason: string;
+            reasonCode?: null | string;
+            /** @default false */
+            requireApproval: boolean;
         };
         CountCorrectionView: {
             /** Format: int64 */
@@ -4416,6 +4521,18 @@ export interface components {
             createdBy: string;
             /** Format: int64 */
             createdTs: number | string;
+            /** @default Other */
+            reasonCode: string;
+            /** @default Approved */
+            status: string;
+            /** @default false */
+            requiresApproval: boolean;
+            approvedBy?: null | string;
+            /** Format: int64 */
+            approvedTs?: null | number | string;
+            approvalNote?: null | string;
+            /** Format: int64 */
+            ruleVersionId?: null | number | string;
         };
         CounterEventView: {
             /** Format: int64 */
@@ -4515,6 +4632,18 @@ export interface components {
              * @default 0
              */
             memoryLimitMb: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            maxChildProcesses: number | string;
+            /** @default false */
+            allowNetwork: boolean;
+            allowedDirectories?: null | string[];
+            /** @default false */
+            requireScriptSignature: boolean;
+            /** @default process */
+            isolationMode: string;
         };
         CSharpScriptCheckResponse: {
             success: boolean;
@@ -5442,6 +5571,21 @@ export interface components {
             /** Format: int32 */
             timeoutMs: number | string;
             supportsIdempotency: boolean;
+        };
+        FactoryCalendarVersionView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            version: number | string;
+            timeZoneId: string;
+            /** Format: int64 */
+            sourceRevision: number | string;
+            definitionHash: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            createdBy: string;
+            note: string;
+            shifts: components["schemas"]["JsonElement"];
         };
         FieldChange: {
             field: string;
@@ -7074,6 +7218,24 @@ export interface components {
             gaps: components["schemas"]["HistoryGap"][];
             holds?: null | components["schemas"]["HistoryHoldEvidence"][];
         };
+        HistoryRawRow: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: double */
+            value: number | string;
+            quality: components["schemas"]["TagQuality"];
+            text: null | string;
+            simulated: boolean;
+        };
+        HistoryRawRowsResponse: {
+            items: components["schemas"]["HistoryRawRow"][];
+            nextCursor: null | string;
+            hasMore: boolean;
+            /** Format: int32 */
+            limit: number | string;
+        };
         HistoryReconcileBucket: {
             /** Format: int32 */
             tagId: number | string;
@@ -7180,6 +7342,173 @@ export interface components {
             slopePerHour?: null | number | string;
             /** Format: double */
             maxRatePerMinute?: null | number | string;
+        };
+        HmiComponentBindingDefinition: {
+            key?: string;
+            type?: string;
+            label?: string;
+            required?: boolean;
+            dataTypes?: null | string[];
+        };
+        HmiComponentCatalogSnapshot: {
+            /** Format: int64 */
+            capturedTs: number | string;
+            root: string;
+            requireSignature: boolean;
+            packages: components["schemas"]["HmiComponentPackageView"][];
+            lifecycle: components["schemas"]["HmiComponentLifecycleEntry"][];
+        };
+        HmiComponentInstalledVersion: {
+            version: string;
+            manifestSha256: string;
+            signatureSha256: null | string;
+            signatureVerified: boolean;
+            /** Format: int64 */
+            installedTs: number | string;
+        };
+        HmiComponentIssue: {
+            code: string;
+            message: string;
+            nodeId?: null | string;
+        };
+        HmiComponentLifecycleDefinition: {
+            mount?: string;
+            update?: string;
+            unmount?: string;
+            pauseWhenHidden?: boolean;
+        };
+        HmiComponentLifecycleEntry: {
+            componentKey: string;
+            activeVersion: null | string;
+            previousVersion: null | string;
+            enabled: boolean;
+            status: string;
+            installedVersions: components["schemas"]["HmiComponentInstalledVersion"][];
+            lastError: null | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+        };
+        HmiComponentManifest: {
+            /** Format: int32 */
+            schemaVersion?: number | string;
+            packageKind?: string;
+            id?: string;
+            version?: string;
+            /** Format: int32 */
+            sdkVersion?: number | string;
+            minimumHostVersion?: string;
+            maximumHostVersion?: null | string;
+            name?: string;
+            description?: string;
+            category?: string;
+            kind?: string;
+            size?: components["schemas"]["HmiComponentSize"];
+            params?: components["schemas"]["HmiComponentParamDefinition"][];
+            bindings?: components["schemas"]["HmiComponentBindingDefinition"][];
+            permissions?: string[];
+            subscription?: components["schemas"]["HmiComponentSubscriptionDefinition"];
+            lifecycle?: components["schemas"]["HmiComponentLifecycleDefinition"];
+            view?: components["schemas"]["HmiComponentViewNode"];
+            i18n?: null | {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            themes?: null | {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+        };
+        HmiComponentOperationResult: {
+            ok: boolean;
+            action: string;
+            componentKey: string;
+            activeVersion: null | string;
+            previousVersion: null | string;
+            message: string;
+            issues: components["schemas"]["HmiComponentIssue"][];
+            lifecycle: null | components["schemas"]["HmiComponentLifecycleEntry"];
+            package: null | components["schemas"]["HmiComponentPackageView"];
+        };
+        HmiComponentPackageView: {
+            id: string;
+            version: string;
+            manifestSha256: string;
+            signatureSha256: null | string;
+            signatureVerified: boolean;
+            active: boolean;
+            /** Format: int64 */
+            installedTs: number | string;
+            manifest: components["schemas"]["HmiComponentManifest"];
+        };
+        HmiComponentParamDefinition: {
+            key?: string;
+            type?: string;
+            label?: string;
+            description?: null | string;
+            required?: boolean;
+            default?: null | components["schemas"]["JsonElement"];
+            options?: null | string[];
+            /** Format: double */
+            min?: null | number | string;
+            /** Format: double */
+            max?: null | number | string;
+            /** Format: int32 */
+            minLength?: null | number | string;
+            /** Format: int32 */
+            maxLength?: null | number | string;
+            pattern?: null | string;
+        };
+        HmiComponentPrecheckResult: {
+            ok: boolean;
+            manifest: null | components["schemas"]["HmiComponentManifest"];
+            manifestSha256: null | string;
+            signatureVerified: boolean;
+            issues: components["schemas"]["HmiComponentIssue"][];
+        };
+        HmiComponentSize: {
+            /** Format: double */
+            defaultWidth?: number | string;
+            /** Format: double */
+            defaultHeight?: number | string;
+            /** Format: double */
+            minWidth?: number | string;
+            /** Format: double */
+            minHeight?: number | string;
+        };
+        HmiComponentSubscriptionDefinition: {
+            mode?: string;
+            /** Format: int32 */
+            throttleMs?: number | string;
+        };
+        HmiComponentViewNode: {
+            type?: string;
+            text?: null | string;
+            binding?: null | string;
+            tone?: null | string;
+            variant?: null | string;
+            align?: null | string;
+            justify?: null | string;
+            /** Format: double */
+            gap?: null | number | string;
+            /** Format: double */
+            padding?: null | number | string;
+            background?: null | string;
+            border?: null | string;
+            color?: null | string;
+            /** Format: double */
+            radius?: null | number | string;
+            /** Format: double */
+            min?: null | number | string;
+            /** Format: double */
+            max?: null | number | string;
+            /** Format: int32 */
+            decimals?: null | number | string;
+            precisionParam?: null | string;
+            showUnit?: null | boolean;
+            showQuality?: null | boolean;
+            children?: null | components["schemas"]["HmiComponentViewNode"][];
         };
         HmiLayoutDeleteImpactStation: {
             /** Format: int32 */
@@ -7890,9 +8219,25 @@ export interface components {
             bytes: number | string;
             sha256: string;
         };
+        IndustryPackBatchRequest: {
+            packId: string;
+            targets: string[];
+            parametersByTarget?: null | {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            manifest?: null | components["schemas"]["IndustryPackManifest"];
+        };
         IndustryPackDependency: {
             packId?: string;
             version?: string;
+        };
+        IndustryPackFieldPreviewRequest: {
+            manifest?: null | components["schemas"]["IndustryPackManifest"];
+            parameters?: null | {
+                [key: string]: string;
+            };
         };
         IndustryPackManifest: {
             /** Format: int32 */
@@ -7909,6 +8254,7 @@ export interface components {
             parameters?: components["schemas"]["IndustryPackParameter"][];
             dependencies?: components["schemas"]["IndustryPackDependency"][];
             attachments?: components["schemas"]["IndustryPackAttachment"][];
+            lifecycle?: null | components["schemas"]["JsonElement"];
             checksum?: string;
             payload?: null | components["schemas"]["ProjectPackage"];
         };
@@ -9739,6 +10085,18 @@ export interface components {
             createdBy: null | string;
             /** Format: int64 */
             durationMs: number | string;
+        };
+        OeeRecomputeRequest: {
+            from?: null | string;
+            to?: null | string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            /** Format: int32 */
+            lineId?: null | number | string;
+            /** Format: int64 */
+            baselineVersionId?: null | number | string;
+            /** Format: int64 */
+            candidateVersionId?: null | number | string;
         };
         OeeRepairRecoveryBucket: {
             /** Format: int64 */
@@ -11904,6 +12262,58 @@ export interface components {
             /** Format: int32 */
             publishedVersion: null | number | string;
         };
+        RecomputeDifference: {
+            scope: string;
+            metric: string;
+            key?: null | string;
+            /** Format: double */
+            before?: null | number | string;
+            /** Format: double */
+            after?: null | number | string;
+            /** Format: double */
+            delta?: null | number | string;
+            /** Format: double */
+            relativePercent?: null | number | string;
+            beforeText?: null | string;
+            afterText?: null | string;
+            detail?: null | string;
+        };
+        RecomputeRunView: {
+            /** Format: int64 */
+            id: number | string;
+            domain: string;
+            scope: string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            /** Format: int64 */
+            baselineVersionId: null | number | string;
+            /** Format: int32 */
+            baselineVersion: null | number | string;
+            /** Format: int64 */
+            candidateVersionId: null | number | string;
+            /** Format: int32 */
+            candidateVersion: null | number | string;
+            /** Format: int64 */
+            calendarVersion: number | string;
+            timeZoneId: string;
+            inputDigest: string;
+            beforeHash: string;
+            afterHash: string;
+            summary: string;
+            status: string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            before: components["schemas"]["JsonElement"];
+            after: components["schemas"]["JsonElement"];
+            differences: components["schemas"]["RecomputeDifference"][];
+        };
         ReplayCaptureRequest: {
             /** Format: int64 */
             fromTs: number | string;
@@ -12172,6 +12582,9 @@ export interface components {
             /** Format: int32 */
             gracePeriodMinutes?: null | number | string;
         };
+        RuleVersionPublishRequest: {
+            note?: null | string;
+        };
         /** @enum {unknown} */
         S7Cpu: "S7200" | "S7300" | "S7400" | "S71200" | "S71500";
         ScreenAction: {
@@ -12397,6 +12810,13 @@ export interface components {
             setpoint?: null | number | string;
             tableColumns?: null | string[];
             chartOptions?: null | components["schemas"]["ScreenChartOptions"];
+            componentKey?: null | string;
+            componentVersion?: null | string;
+            componentBindings?: null | components["schemas"]["ScreenBinding"][];
+            componentParams?: {
+                [key: string]: boolean | number | string;
+            };
+            componentTheme?: null | string;
         };
         ScreenPanelCommand: {
             key?: string;
@@ -13038,6 +13458,18 @@ export interface components {
         SpcChartType: "Individuals" | "XbarR";
         SpcPieceSampleRequest: {
             pieceId: null | string;
+        };
+        SpcRecomputeRequest: {
+            /** Format: int32 */
+            chartId: number | string;
+            /** Format: int64 */
+            from?: null | number | string;
+            /** Format: int64 */
+            to?: null | number | string;
+            /** Format: int64 */
+            baselineVersionId?: null | number | string;
+            /** Format: int64 */
+            candidateVersionId?: null | number | string;
         };
         /**
          * @default Timer
@@ -14271,6 +14703,9 @@ export interface components {
             /** Format: int64 */
             boundTs: number | string;
         };
+        TraceabilityManualDecisionRequest: {
+            note: null | string;
+        };
         TraceabilityManualRecordPageResponse: {
             /** Format: int32 */
             total: number | string;
@@ -14300,6 +14735,8 @@ export interface components {
             /** Format: uuid */
             attemptId?: null | string;
             cycleNo?: null | string;
+            /** @default false */
+            requireApproval: boolean;
         };
         TraceabilityManualRecordResponse: {
             /** Format: int64 */
@@ -14327,6 +14764,14 @@ export interface components {
             /** @default  */
             normalizedSn: string;
             cycleNo?: null | string;
+            /** @default Approved */
+            status: string;
+            /** @default false */
+            requiresApproval: boolean;
+            approvedBy?: null | string;
+            /** Format: int64 */
+            approvedTs?: null | number | string;
+            approvalNote?: null | string;
         };
         TraceabilityManualRecordView: {
             /** Format: int64 */
@@ -14562,6 +15007,18 @@ export interface components {
             message: string;
             source: string;
         };
+        TraceabilityRecomputeRequest: {
+            /** Format: int32 */
+            jobId: number | string;
+            /** Format: int64 */
+            from?: null | number | string;
+            /** Format: int64 */
+            to?: null | number | string;
+            /** Format: int64 */
+            baselineVersionId?: null | number | string;
+            /** Format: int64 */
+            candidateVersionId?: null | number | string;
+        };
         TraceabilityRecordPageResponse: {
             /** Format: int32 */
             total: number | string;
@@ -14612,6 +15069,8 @@ export interface components {
             normalizedSn: string;
             /** @default  */
             snPath: string;
+            /** @default  */
+            ruleSnapshotHash: string;
         };
         TraceabilityReworkRetestView: {
             type: string;

@@ -16,7 +16,7 @@ import {
 import type { Device, Tag } from '../../types'
 
 type HistoryParams = { from?: number; to?: number; beforeTs?: number; beforeType?: string; beforeEventKey?: string; limit?: number }
-type ManualParams = { sn?: string; cycleNo?: string; jobId?: number; from?: number; to?: number; page: number; pageSize: number }
+type ManualParams = { sn?: string; cycleNo?: string; jobId?: number; from?: number; to?: number; status?: string; page: number; pageSize: number }
 
 interface GatewayDependencies {
   jobs: () => Promise<TraceabilityJob[]>

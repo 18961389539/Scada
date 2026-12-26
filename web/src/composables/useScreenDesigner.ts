@@ -17,11 +17,13 @@ import { applyTagReplace } from '../screens/tagBatchReplace'
 import { hasFeature, typesWith } from '../screens/nodeSpecs'
 import { builtinSymbols, symbolCategories, type BuiltinSymbol } from '../screens/symbols'
 import { useLibraryStore } from '../stores/library'
+import { useHmiComponentsStore } from '../stores/hmiComponents'
 import { runtimeReturnPath } from '../screens/navigation'
 import { hmiLibraryApi } from '../api/hmiLibrary'
 import { useI18n } from 'vue-i18n'
 import type { Device, Tag } from '../types'
 import { formatTime, formatValue, qualityLabels, withSimulationLabel } from '../utils'
+import { createHmiComponentNode, hmiComponentDescription, hmiComponentName, hmiComponentNodeText, validateHmiComponentNode, type HmiComponentPackageView } from '../screens/hmiComponents'
 import { useDesignerTagValues } from '../composables/useDesignerTagValues'
 import { useDesignerDraft } from '../composables/useDesignerDraft'
 import { useDesignerGestures } from '../composables/useDesignerGestures'
@@ -63,7 +65,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   const typeSettingTypes: NodeType[] = typesWith('typeSettings')
   const labelTypes: NodeType[] = typesWith('labelText')
   const hasDataSection = computed(() => !!selected.value && (isControlSelected.value || dataBindingTypes.includes(selected.value.type)))
-  const hasActionSection = computed(() => !!selected.value && !isControlSelected.value && !['template', 'reset', 'silence', 'recipe'].includes(selected.value.type))
+  const hasActionSection = computed(() => !!selected.value && !isControlSelected.value && !['template', 'component', 'reset', 'silence', 'recipe'].includes(selected.value.type))
   const hasTypeSection = computed(() => !!selected.value && (selected.value.type === 'template' || typeSettingTypes.includes(selected.value.type)))
   const showEnglishText = computed(() => !!selected.value && labelTypes.includes(selected.value.type))
   const showFontSize = computed(() => !!selected.value && fontSizeTypes.includes(selected.value.type))
@@ -152,7 +154,13 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   function undo(): void { commit(); restore(history.undo(snapshot.value)) }
   function redo(): void { restore(history.redo(snapshot.value)) }
   function tagLabel(tag: Tag): string { return props.embedded ? tag.name : tr('screenDesignerView.tagLabelWithId', [tag.deviceId === null ? tr('screenDesignerView.calculatedTags') : devices.value.find(d => d.id === tag.deviceId)?.name ?? tag.deviceId, tag.name, tag.id]) }
-  function typeLabel(node: ScreenNode): string { return palette.find(item => item.type === node.type)?.label ?? node.type }
+  function typeLabel(node: ScreenNode): string {
+    if (node.type === 'component') {
+      const pkg = hmiComponentForNode(node)
+      return pkg ? hmiComponentName(pkg.manifest, locale.value) : tr('hmiComponent.componentLabel')
+    }
+    return palette.find(item => item.type === node.type)?.label ?? node.type
+  }
   function bindingChanged(): void { if (selected.value) { selected.value.tagId ??= null; selected.value.unit = tags.value.find(t => t.id === selected.value?.tagId)?.unit ?? '' }; commit() }
   function setControlTag(value: number | null | undefined): void {
     const node = selected.value
@@ -215,7 +223,14 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     const node = clampNode(createNode(type, x, y), document.value); document.value.nodes.push(node); selectedIds.value = [node.id]; guardError.value = ''; commit()
   }
   const library = useLibraryStore()
+  const hmiComponents = useHmiComponentsStore()
   const { locale } = useI18n()
+  function hmiComponentForNode(node: ScreenNode): HmiComponentPackageView | undefined {
+    return hmiComponents.resolve(node.componentKey, node.componentVersion)
+  }
+  function hmiComponentForPalette(id: string, version: string): HmiComponentPackageView | undefined {
+    return hmiComponents.resolve(id, version)
+  }
   const userSymbols = computed(() => library.items.filter(x => x.kind === 'symbol'))
   const templates = computed(() => library.items.filter(x => x.kind === 'template'))
   const symbolName = (s: BuiltinSymbol) => (locale.value === 'en-US' ? s.nameEn : s.name)
@@ -225,7 +240,13 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   const collapsedGroups = ref<Record<string, boolean>>({})
   const renamingId = ref<string | null>(null), renameDraft = ref('')
   interface LayerEntry { key: string; kind: 'node' | 'group'; id: string; nodes: ScreenNode[] }
-  function layerTitle(node: ScreenNode): string { return node.text || typeLabel(node) }
+  function layerTitle(node: ScreenNode): string {
+    if (node.type === 'component') {
+      const pkg = hmiComponentForNode(node)
+      return pkg ? hmiComponentNodeText(node, pkg.manifest, locale.value) || typeLabel(node) : typeLabel(node)
+    }
+    return node.text || typeLabel(node)
+  }
   function toggleGroup(id: string): void { collapsedGroups.value = { ...collapsedGroups.value, [id]: !collapsedGroups.value[id] } }
   function startRename(node: ScreenNode): void { renamingId.value = node.id; renameDraft.value = node.text }
   function commitRename(node: ScreenNode): void {
@@ -245,8 +266,11 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   const filteredSymbols = computed(() => builtinSymbols.filter(s => matches(componentQuery.value, s.key, s.name, s.nameEn, s.category, symbolCategoryLabel(s.category))))
   const filteredUserSymbols = computed(() => userSymbols.value.filter(s => matches(componentQuery.value, s.key, s.name, s.category)))
   const filteredTemplates = computed(() => templates.value.filter(t => matches(componentQuery.value, t.key, t.name, t.category, ...t.placeholders)))
-  const componentTotal = computed(() => palette.length + builtinSymbols.length + userSymbols.value.length + (props.embedded ? 0 : templates.value.length))
-  const componentCount = computed(() => filteredPalette.value.length + filteredSymbols.value.length + filteredUserSymbols.value.length + (props.embedded ? 0 : filteredTemplates.value.length))
+  const filteredCustomComponents = computed(() => props.embedded ? [] : hmiComponents.active.filter(pkg => matches(componentQuery.value,
+    pkg.id, pkg.version, pkg.manifest.name, pkg.manifest.description, pkg.manifest.category, pkg.manifest.kind,
+    hmiComponentName(pkg.manifest, locale.value), hmiComponentDescription(pkg.manifest, locale.value))))
+  const componentTotal = computed(() => palette.length + builtinSymbols.length + userSymbols.value.length + (props.embedded ? 0 : templates.value.length + hmiComponents.active.length))
+  const componentCount = computed(() => filteredPalette.value.length + filteredSymbols.value.length + filteredUserSymbols.value.length + (props.embedded ? 0 : filteredTemplates.value.length) + filteredCustomComponents.value.length)
   const symbolGroups = computed(() => filteredSymbols.value.reduce<Record<string, BuiltinSymbol[]>>((acc, s) => { (acc[s.category] ??= []).push(s); return acc }, {}))
   watch(componentQuery, query => { if (query.trim()) expandedGroups.value = Object.keys(symbolGroups.value) })
   const tagNames = computed(() => new Map(tags.value.map(tag => [tag.id, tag.name])))
@@ -298,6 +322,14 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
       if (template) {
         // 参数化模板的文字参数（如 DeviceId、MotorName）未填写时直接定位到绑定分区。
         for (const key of textParamKeys(template.document)) if (!(node.params?.[key] ?? '').trim()) add('bindings', tr('designerEfficiency.issueMissingTextParam', [key]))
+      }
+    }
+    if (node.type === 'component') {
+      if (!node.componentKey) add('component', tr('hmiComponent.missingKey'))
+      else {
+        const pkg = hmiComponentForNode(node)
+        if (!pkg) add('component', tr('hmiComponent.missing', [node.componentKey, node.componentVersion ?? '']))
+        else for (const issue of validateHmiComponentNode(node, pkg.manifest, tagsById.value)) add(issue.field, issue.message)
       }
     }
     if (multiTagTypes.includes(node.type)) {
@@ -383,6 +415,9 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   }
   // 服务端问题只带图元编号；按文案关键词尽量定位到属性分区。
   function fieldForIssue(message: string): string {
+    if (/参数|parameter|param/i.test(message)) return 'componentParams' // i18n-ignore: server issue vocabulary
+    if (/绑定|binding/i.test(message) && selected.value?.type === 'component') return 'componentBindings' // i18n-ignore: server issue vocabulary
+    if (/组件|component|sdk/i.test(message)) return 'component' // i18n-ignore: server issue vocabulary
     if (/位置|旋钮|选择开关|position|selector|knob/i.test(message)) return 'states' // i18n-ignore: server issue vocabulary
     if (/点动|瞬时|脉冲|释放值|保持|momentary|release|pulse|jog/i.test(message)) return 'momentary' // i18n-ignore: server issue vocabulary
     if (/复位|reset/i.test(message)) return 'reset' // i18n-ignore: server issue vocabulary
@@ -413,7 +448,8 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     if (!node) return []
     return [...new Set([
       node.tagId, node.alarmTagId, node.action.tagId, node.animation?.tagId,
-      ...(node.tags ?? []), ...(node.bindings?.map(binding => binding.tagId) ?? []), ...(node.commands?.map(command => command.tagId) ?? [])
+      ...(node.tags ?? []), ...(node.bindings?.map(binding => binding.tagId) ?? []),
+      ...(node.componentBindings?.map(binding => binding.tagId) ?? []), ...(node.commands?.map(command => command.tagId) ?? [])
     ].filter((id): id is number => id != null))]
   })
   // 编辑态只订阅当前图元相关测点；实时值只作预览，不参与保存或发布校验。
@@ -473,9 +509,9 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     return `${type} · ${input}${animation.source === 'value' ? ` · ${animation.outFrom} → ${animation.outTo}` : ''}`
   }
   const filteredLayers = computed(() => document.value.nodes.filter(n => {
-    const ids = [n.tagId, n.alarmTagId, n.action.tagId, ...(n.bindings?.map(b => b.tagId) ?? [])].filter((id): id is number => id != null)
+    const ids = [n.tagId, n.alarmTagId, n.action.tagId, ...(n.bindings?.map(b => b.tagId) ?? []), ...(n.componentBindings?.map(b => b.tagId) ?? [])].filter((id): id is number => id != null)
     return matches(layerQuery.value, n.id, n.text, ...Object.values(n.texts ?? {}), n.type, palette.find(p => p.type === n.type)?.label,
-      n.symbol, n.templateKey, ...ids.flatMap(id => [id, tagNames.value.get(id)]))
+      n.symbol, n.templateKey, n.componentKey, n.componentVersion, ...ids.flatMap(id => [id, tagNames.value.get(id)]))
   }).reverse())
   // 图层列表默认只渲染前 100 项，避免上千图元时侧栏一次性创建大量节点。
   const layerLimit = ref(100)
@@ -547,6 +583,11 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     pushNode(createSymbolNode(key, b?.w ?? u?.width ?? 100, b?.h ?? u?.height ?? 100, b ? b.name : u?.name ?? key, px, py))
   }
   function addTemplate(item: LibraryItem, x?: number, y?: number): void { const [px, py] = x === undefined ? nextPos() : [x, y!]; pushNode(createTemplateNode(item, px, py)) }
+  function addHmiComponent(pkg: HmiComponentPackageView, x?: number, y?: number): void {
+    const [px, py] = x === undefined ? nextPos() : [x, y!]
+    guardError.value = ''
+    pushNode(createHmiComponentNode(pkg, px, py))
+  }
   function syncBindings(node: ScreenNode): void {
     const item = templates.value.find(t => t.key === node.templateKey); if (!item) { block(tr('screenDesignerView.templateDoesNotExist')); return }
     guardError.value = ''
@@ -603,6 +644,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   function openTemplateDialog(): void {
     const picked = document.value.nodes.filter(n => selectedIds.value.includes(n.id))
     if (picked.some(n => n.type === 'template')) { block(tr('screenDesignerView.nestedTemplateNotAllowed')); return }
+    if (picked.some(n => n.type === 'component')) { block(tr('hmiComponent.templateNotSupported')); return }
     guardError.value = ''
     const ids = [...new Set(picked.flatMap(n => [n.tagId, n.alarmTagId, n.action.type === 'command' ? n.action.tagId : null, ...(n.commands ?? []).map(command => command.tagId), ...(n.tags ?? []), n.animation?.tagId ?? null]).filter((x): x is number => !!x))]
     Object.assign(templateForm, { key: '', name: '', category: tr('screenDesignerView.faceplate'), replace: true, placeholders: ids.map((tagId, i) => {
@@ -613,6 +655,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   }
   async function createTemplate(): Promise<void> {
     const picked = document.value.nodes.filter(n => selectedIds.value.includes(n.id)).map(node => pipeGeometry(node, document.value.nodes)); if (!picked.length) return
+    if (picked.some(node => node.type === 'component')) { templateError.value = tr('hmiComponent.templateNotSupported'); return }
     const keys = templateForm.placeholders.map(p => p.key.trim())
     templateError.value = ''
     if (new Set(keys).size !== keys.length) { templateError.value = tr('screenDesignerView.placeholdersMustBeUnique'); return }
@@ -641,10 +684,21 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     } catch (e) { templateError.value = errorMessage(e, tr('screenDesignerView.templateCreationFailed')) }
   }
   function startPaletteDrag(type: NodeType, event: DragEvent): void { event.dataTransfer?.setData('application/scada-node', type); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy' }
+  function startHmiComponentDrag(pkg: HmiComponentPackageView, event: DragEvent): void {
+    event.dataTransfer?.setData('application/scada-hmi-component', `${pkg.id}\u001f${pkg.version}`)
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy'
+  }
   function drop(event: DragEvent): void {
     const type = event.dataTransfer?.getData('application/scada-node') as NodeType
     const rect = (event.currentTarget as SVGSVGElement).getBoundingClientRect()
     const symbol = event.dataTransfer?.getData('application/scada-symbol')
+    const component = event.dataTransfer?.getData('application/scada-hmi-component')
+    if (component) {
+      const [key, version = ''] = component.split('\u001f')
+      const pkg = hmiComponentForPalette(key, version)
+      if (pkg) addHmiComponent(pkg, Math.round((event.clientX - rect.left) / zoom.value), Math.round((event.clientY - rect.top) / zoom.value))
+      return
+    }
     if (symbol) { addSymbol(symbol, Math.round((event.clientX - rect.left) / zoom.value), Math.round((event.clientY - rect.top) / zoom.value)); return }
     if (!palette.some(p => p.type === type)) return
     add(type, Math.round((event.clientX - rect.left) / zoom.value), Math.round((event.clientY - rect.top) / zoom.value))
@@ -750,7 +804,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     if (!nodeId) return tr('screenDesignerView.canvas')
     const node = issueOwner(nodeId)
     if (!node) return nodeId
-    return node.text || `${palette.find(item => item.type === node.type)?.label ?? node.type} · ${node.id.slice(0, 6)}`
+    return `${node.type === 'component' ? layerTitle(node) : node.text || palette.find(item => item.type === node.type)?.label || node.type} · ${node.id.slice(0, 6)}`
   }
   // 内联告警直接给出前两条问题，其余交给弹窗列表。
   function issueDigest(list: ScreenIssue[]): string {
@@ -932,6 +986,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   }
   onMounted(async () => {
     void library.ensure()
+    void hmiComponents.ensure()
     void loadRecipeCatalog()
     void loadSequenceCatalog(); void loadScriptCatalog()
     try {
@@ -985,6 +1040,6 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   watch(() => props.disabled, disabled => { if (props.embedded) busy.value = disabled })
   onBeforeUnmount(() => { unregisterShortcuts?.(); persistLocalDraft(); disposeDraftTimer(); disposed = true; disposeInteractions(); window.removeEventListener('keydown', keydown); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('pagehide', persistLocalDraft) })
   return {
-    route, router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, devices, screens, stage, propertiesPanel, recipeTemplates, recipes, sequences, calcJobs, previewVisible, issuesVisible, issues, warnings, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, versionsSubmitting, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, savedSnapshot, selected, selectedNodes, isControlSelected, dataBindingTypes, typeSettingTypes, labelTypes, hasDataSection, hasActionSection, hasTypeSection, showEnglishText, showFontSize, batchShowFontSize, textStyleNodeTypes, shapeStyleNodeTypes, showTextStyle, showShapeStyle, showStyleSection, setAlign, setStyleFlag, setStyleNumber, controlRangeTypes, stateLimit, multiTagTypes, applyNumber, applyAction, clearActionTargets, setActionType, setBatchActionType, batchActionType, batchShowsTarget, batchShowsCommand, pipeEnds, pipeEndUpdates, pipePortUpdates, setPipePort, setPipeEnd, addPipePoint, addCommonStates, addState, addPanelCommand, beginWaypoint, mobilePanel, guides, marquee, selectionBox, snapshot, dirty, savedNodes, nodeChanged, selectedNodeChanged, selectedChangedCount, recoverableDraft, draftError, localSavedAt, draftBaseChanged, findLocalDraft, clearLocalBackup, persistLocalDraft, restoreLocalDraft, discardLocalDraft, setLeavingDiscarded, disposeDraftTimer, notify, commit, commitField, fieldLabel, resetAppearance, resetData, resetAction, resetAnimation, setAnimType, restore, undo, redo, tagLabel, typeLabel, bindingChanged, setControlTag, setResetTag, syncControlTag, groupMembers, select, block, add, library, locale, userSymbols, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, matches, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, tagNames, tagsById, selectedIssues, fieldError, focusField, fieldForIssue, displayedTagIds, tagValues, tagValuesError, startTagValues, loadRecipeCatalog, loadSequenceCatalog, loadScriptCatalog, recipeCatalogError, recipeTemplateCatalogError, sequenceCatalogError, scriptCatalogError, tagLiveText, tagLiveClass, tagLiveTitle, animationSummary, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, englishText, pushNode, nextPos, addSymbol, addTemplate, syncBindings, addNodes, applyDocumentPatch, replaceTags, syncTemplateInstances, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, canvasPoint, beginSelection, startTransform, updateGuides, transformNodes, finishTransform, syncInteractionTargets, initializeInteractions, detachConnections, remove, copy, paste, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, reorderLayer, arrangeOperations, arrange, resizeCanvas, closePanel, panelApi, failureIssues, issueOwner, issueLabel, issueDigest, showIssues, openConflict, conflictLabel, sameNode, conflictRowsFor, reloadServerDraft, overwriteServerDraft, mergeConflict, diffLabels, settlePublishDiff, confirmPublishDiff, settlePublishWarnings, confirmPublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, confirmPublishUsage, publish, focusIssue, keydown, beforeUnload, confirmLeave, requireDocument, ref, palette, formatTime, openShortcutHelp
+    route, router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, devices, screens, stage, propertiesPanel, recipeTemplates, recipes, sequences, calcJobs, previewVisible, issuesVisible, issues, warnings, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, versionsSubmitting, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, savedSnapshot, selected, selectedNodes, isControlSelected, dataBindingTypes, typeSettingTypes, labelTypes, hasDataSection, hasActionSection, hasTypeSection, showEnglishText, showFontSize, batchShowFontSize, textStyleNodeTypes, shapeStyleNodeTypes, showTextStyle, showShapeStyle, showStyleSection, setAlign, setStyleFlag, setStyleNumber, controlRangeTypes, stateLimit, multiTagTypes, applyNumber, applyAction, clearActionTargets, setActionType, setBatchActionType, batchActionType, batchShowsTarget, batchShowsCommand, pipeEnds, pipeEndUpdates, pipePortUpdates, setPipePort, setPipeEnd, addPipePoint, addCommonStates, addState, addPanelCommand, beginWaypoint, mobilePanel, guides, marquee, selectionBox, snapshot, dirty, savedNodes, nodeChanged, selectedNodeChanged, selectedChangedCount, recoverableDraft, draftError, localSavedAt, draftBaseChanged, findLocalDraft, clearLocalBackup, persistLocalDraft, restoreLocalDraft, discardLocalDraft, setLeavingDiscarded, disposeDraftTimer, notify, commit, commitField, fieldLabel, resetAppearance, resetData, resetAction, resetAnimation, setAnimType, restore, undo, redo, tagLabel, typeLabel, bindingChanged, setControlTag, setResetTag, syncControlTag, groupMembers, select, block, add, library, hmiComponents, locale, userSymbols, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, matches, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, filteredCustomComponents, componentTotal, componentCount, symbolGroups, tagNames, tagsById, selectedIssues, fieldError, focusField, fieldForIssue, displayedTagIds, tagValues, tagValuesError, startTagValues, loadRecipeCatalog, loadSequenceCatalog, loadScriptCatalog, recipeCatalogError, recipeTemplateCatalogError, sequenceCatalogError, scriptCatalogError, tagLiveText, tagLiveClass, tagLiveTitle, animationSummary, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, englishText, pushNode, nextPos, addSymbol, addTemplate, addHmiComponent, syncBindings, addNodes, applyDocumentPatch, replaceTags, syncTemplateInstances, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, startHmiComponentDrag, drop, beginDrag, canvasPoint, beginSelection, startTransform, updateGuides, transformNodes, finishTransform, syncInteractionTargets, initializeInteractions, detachConnections, remove, copy, paste, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, reorderLayer, arrangeOperations, arrange, resizeCanvas, closePanel, panelApi, failureIssues, issueOwner, issueLabel, issueDigest, showIssues, openConflict, conflictLabel, sameNode, conflictRowsFor, reloadServerDraft, overwriteServerDraft, mergeConflict, diffLabels, settlePublishDiff, confirmPublishDiff, settlePublishWarnings, confirmPublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, confirmPublishUsage, publish, focusIssue, keydown, beforeUnload, confirmLeave, requireDocument, ref, palette, formatTime, openShortcutHelp
   }
 }

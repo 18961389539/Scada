@@ -33,6 +33,8 @@ public static class Iec61850Scl
     public const int MaxAttributes = 5000;
     /// <summary>单个模板展开的叶子上限。深度已经限制在 8 层，扇出仍会在 8 MB 内放大出远超属性上限的对象。</summary>
     public const int MaxTemplateLeaves = 20_000;
+    public const int MaxXmlDepth = 128;
+    public const int MaxXmlElements = 200_000;
     public const int MaxXmlBytes = 8 * 1024 * 1024;
     /// <summary>HTTP 请求上限。比 XML 本体多出一段，用来容纳 multipart 边界和文件头。</summary>
     public const int MaxRequestBytes = MaxXmlBytes + 64 * 1024;
@@ -78,6 +80,16 @@ public static class Iec61850Scl
         XmlDocument dom;
         try
         {
+            using (var scan = XmlReader.Create(new StringReader(xml), settings))
+            {
+                var elements = 0;
+                while (scan.Read())
+                {
+                    if (scan.NodeType != XmlNodeType.Element) continue;
+                    if (scan.Depth > MaxXmlDepth) { error = "SCL 嵌套层级超过上限"; return false; }
+                    if (++elements > MaxXmlElements) { error = "SCL 元素数量超过上限"; return false; }
+                }
+            }
             using var reader = XmlReader.Create(new StringReader(xml), settings);
             dom = new XmlDocument { XmlResolver = null };
             dom.Load(reader);
@@ -98,12 +110,18 @@ public static class Iec61850Scl
         var ieds = new List<string>();
         var attributes = new List<Iec61850SclAttribute>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenIeds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var truncated = 0;
 
         foreach (var ied in Descendants(dom.DocumentElement, "IED"))
         {
             var iedName = Attr(ied, "name");
             if (string.IsNullOrWhiteSpace(iedName)) continue;
+            if (!seenIeds.Add(iedName))
+            {
+                error = $"SCL 中存在重复的 IED 名称：{iedName}";
+                return false;
+            }
             ieds.Add(iedName);
             foreach (var ld in Descendants(ied, "LDevice"))
             {
@@ -275,12 +293,13 @@ public static class Iec61850Scl
         // 没有 lnType 模板时，尽量从已实例化的 DOI/DAI 收集；缺少功能约束则无法生成合法 NodeId。
         var leaves = new List<Leaf>();
         foreach (var doi in ChildrenNamed(ln, "DOI"))
-            WalkInstantiated(doi, Attr(doi, "name"), leaves, ref truncated);
+            WalkInstantiated(doi, Attr(doi, "name"), leaves, ref truncated, 0);
         return leaves;
     }
 
-    private static void WalkInstantiated(XmlElement node, string prefix, List<Leaf> leaves, ref int truncated)
+    private static void WalkInstantiated(XmlElement node, string prefix, List<Leaf> leaves, ref int truncated, int depth)
     {
+        if (depth > MaxXmlDepth) { truncated++; return; }
         var daiOrSdi = ChildrenNamed(node, "DAI", "SDI");
         if (daiOrSdi.Count == 0)
         {
@@ -295,7 +314,7 @@ public static class Iec61850Scl
             var name = Attr(child, "name");
             if (name.Length == 0) continue;
             var path = prefix.Length == 0 ? name : prefix + "." + name;
-            if (Local(child, "SDI")) WalkInstantiated(child, path, leaves, ref truncated);
+            if (Local(child, "SDI")) WalkInstantiated(child, path, leaves, ref truncated, depth + 1);
             else
             {
                 var fc = Attr(child, "fc");
@@ -394,17 +413,16 @@ public static class Iec61850Scl
     private static IEnumerable<XmlElement> Descendants(XmlElement parent, string name)
     {
         var list = new List<XmlElement>();
-        Walk(parent, name, list);
-        return list;
-    }
-
-    private static void Walk(XmlElement parent, string name, List<XmlElement> list)
-    {
-        foreach (XmlNode child in parent.ChildNodes)
+        var stack = new Stack<XmlElement>();
+        for (var child = parent.LastChild; child is not null; child = child.PreviousSibling)
+            if (child is XmlElement el) stack.Push(el);
+        while (stack.Count > 0)
         {
-            if (child is not XmlElement el) continue;
-            if (Local(el, name)) list.Add(el);
-            Walk(el, name, list);
+            var current = stack.Pop();
+            if (Local(current, name)) list.Add(current);
+            for (var child = current.LastChild; child is not null; child = child.PreviousSibling)
+                if (child is XmlElement el) stack.Push(el);
         }
+        return list;
     }
 }

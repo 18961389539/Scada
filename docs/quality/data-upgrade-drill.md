@@ -32,8 +32,35 @@
 
 - 跨版本升级矩阵覆盖**最早仍受支持版本（earliest）**、**中间旧版本（older）**与**上一正式版本（previous）**三套旧结构脱敏库，各自执行迁移演练、预迁移备份校验与完整备份恢复演练。
 - P1-17 完整迁移矩阵（`MigrationMatrixTests`）动态读取三库迁移链，覆盖空库、初始版本、上一版本、跨多版本、中断续升、失败回滚后重试、重复执行、4 实例并发启动与 2 万行大数据量下的读可用性；启动窗口由配置库旁 `.migration.lock` 跨进程锁串行化，等待超时 120 秒。每次应用的单条迁移耗时写入 `upgrade-journal.json` 的 `migrationTimings`、`DatabaseMetrics("migration.apply")` 与 `MigrationTelemetry`，`/metrics` 暴露 `scada_migration_run_*` 与 `scada_migration_step_duration_ms`。详见 [P1-17 验收记录](p1-17-migration-matrix-acceptance-2026-12-26.md)。
-- `tools/migration-baseline/compatibility.json` 记录当前三库最后一条迁移与正式发布检查点；`check_compatibility.py` 校验迁移未删除/改名，并在正式检查点不足 2 个时明确提示 N-2/N-1 尚未达成。CI 与 Release `prepare` 均执行该校验。
-- 截至 2026-12-20 尚无对外正式交付版本：自动化演练以**基线迁移**（`20261213121031_InitialCreate` / `20261213121035_InitialRuntime`，最早仍受支持）、**基线后第 6 个迁移检查点**（older）与**评审日前最后一个迁移检查点**（2026-12-20 之前最后一条迁移，视为上一正式版本）三套旧结构脱敏库作为输入。首次正式交付后，把这三个检查点替换为对应交付版本的脱敏库并记录校验和。
+- `tools/migration-baseline/compatibility.json` 记录当前三库最后一条迁移 `current`、三库 `ModelSnapshot.cs` 模型哈希 `currentModelHashes` 与正式发布检查点 `formalReleases`；`check_compatibility.py` 校验迁移未删除/改名、模型哈希与 `manifest.json` 一致，并在 `--require-formal 2` 时阻断 N-2/N-1 发布验收。CI 与 Release `prepare` 均执行该校验。
+- 截至 2026-12-26 尚无对外正式交付版本（`formalReleases=[]`）：自动化演练仍以**基线迁移**（`20261213121031_InitialCreate` / `20261213121035_InitialRuntime`，最早仍受支持）、**基线后第 6 个迁移检查点**（older）与**评审日前最后一个迁移检查点**（2026-12-20 之前最后一条迁移，视为上一正式版本）三套旧结构脱敏库作为输入。**真实版本 N-1/N-2 尚未达成，不得宣称通过。**
+
+### 真实版本 N-1 / N-2 样本与登记
+
+首次正式交付后，对每个正式版本执行三步：
+
+1. 从真实旧版本数据目录生成脱敏样本（保留结构、索引、默认值、触发器、记录数量、ID 与关键业务关系，仅替换敏感文本列）：
+   ```bash
+   python tools/migration-baseline/create-sanitized-fixture.py \
+     --source <真实版本数据目录> --version 1.0.0 --commit <版本提交号> \
+     --out docs/quality/fixtures/1.0.0-sanitized.zip
+   ```
+2. 登记该版本的三库迁移编号、ModelSnapshot 模型哈希（从该 commit 的 git 树还原）与脱敏库 SHA-256：
+   ```bash
+   python tools/migration-baseline/register-release.py --version 1.0.0 --commit <版本提交号> \
+     --fixture docs/quality/fixtures/1.0.0-sanitized.zip
+   python tools/migration-baseline/check_compatibility.py --require-formal 2
+   ```
+   `check_compatibility.py` 禁止删除或改名旧迁移：已登记版本的迁移 ID 必须仍属于当前迁移链且按版本顺序单调前进。
+3. 每升级一代后执行 schema 与关系核对，并留存失败回滚与恢复后再次启动报告：
+   ```bash
+   python tools/migration-baseline/verify-schema-drill.py \
+     --before docs/quality/fixtures/1.0.0-sanitized.zip --after <升级后数据目录> \
+     --journal <数据目录>/backups/upgrade-journal.json \
+     --rollback-report <失败回滚演练报告.json> --restart-report <恢复后再次启动报告.json> \
+     --out docs/quality/evidence/YYYY-MM-DD-P0-2/schema-report.json
+   ```
+   核对范围：升级前索引/默认值/触发器全部保留、业务表记录数不减、关键业务关系孤儿数为 0、升级 `RPO=0` 且迁移前备份 SHA-256 与磁盘一致、自动回滚耗时 ≤300 秒（5 分钟）、恢复后再次启动幂等。缺失任一报告时门禁明确失败，不伪造通过。
 
 ### 自动化用例
 
@@ -82,7 +109,11 @@
 | 迁移前备份覆盖三库、可按前缀保留 | `PreMigrationBackupTests`（运行库/历史库备份可读、保留份数、空库不备份） |
 | 备份后完整性检查、写失败/数据库锁定不破坏源库 | `UpgradeSafetyTests.BackupIntegrityCheckRejectsCorruptFileAndAcceptsValidBackup`、`UpgradeSafetyTests.BackupWriteFailureAndDatabaseLockDoNotModifyOriginalDatabase` |
 | 迁移失败自动恢复、进程中断后重启恢复 | `UpgradeSafetyTests.MigrationFailureRestoresAllDatabasesAndWritesUpgradeJournal`、`UpgradeSafetyTests.InterruptedMigrationIsRecoveredFromBackupBeforeUpgradeContinues` |
-| 跨版本升级矩阵（earliest / older / previous）与 RPO/RTO 记录 | `DatabaseUpgradeDrillTests.UpgradeAndRestoreDrillPreservesTheAcceptanceChecklist`（三组检查点） |
+| 跨版本升级矩阵（earliest / older / previous）与 RPO/RTO 记录 | `DatabaseUpgradeDrillTests.UpgradeAndRestoreDrillPreservesTheAcceptanceChecklist`（三组检查点）；`journal.AutoRollbackTargetSeconds <= 300` |
+| 真实版本 N-1 / N-2 脱敏样本升级、恢复后再次启动 | `DatabaseUpgradeDrillTests.UpgradeFromRegisteredRealVersionFixturesDrill`（读取 `formalReleases` 末两条 + `fixtureSha256` + 模型哈希；样本未就绪时 `[Fact(Skip=...)]` 明确跳过，就绪后移除 Skip 严格校验） |
+| 索引、默认值、触发器、记录数量、关键业务关系核对 | `DatabaseUpgradeDrillTests.VerifySchemaAndRelationsAsync` + `tools/migration-baseline/verify-schema-drill.py` |
+| 失败自动恢复、RPO=0、自动回滚 ≤5 分钟与恢复后再次启动门禁 | `verify-schema-drill.py`（`--rollback-report` / `--restart-report` / `--max-rollback-seconds 300`）+ `UpgradeSafetyTests` |
+| 三库迁移编号、模型哈希与禁止删除旧迁移链 | `tools/migration-baseline/manifest.py --check`、`register-release.py`、`check_compatibility.py --require-formal 2` |
 | 审计积压最老时间进入健康告警 | `AuditOutboxHealthTests.WarningCarriesOldestPendingBacklogAgeAndCount` |
 | 损坏审计记录不被直接删除：正常/混合/全损坏批次、隔离写入失败、写后退出重启、修复重放幂等 | `AuditOutboxTests.DrainDeliversHundredNormalRecordsWithoutQuarantine` / `MixedBatchDeliversValidRecordsAndQuarantinesTheCorruptOne` / `AllCorruptBatchQuarantinesEveryRecordAndBackgroundKeepsRunning` / `QuarantineWriteFailureKeepsOriginalOutboxRowsForRetry` / `CrashAfterRuntimeWriteThenRestartDoesNotDuplicateOperationLogs` / `RepairedDeadLetterReplayWritesExactlyOneLogPerRecord` / `ReplayRejectsUnparseablePayloadAndKeepsTheLetterUnresolved` / `InlineDeliverySkipsCorruptRowsAndLeavesQuarantineToBackground` |
 | 存在未处理损坏记录时健康中心告警，处理后消除 | `AuditOutboxHealthTests.WarnsWhileUnresolvedCorruptRecordsRemainInQuarantine` |

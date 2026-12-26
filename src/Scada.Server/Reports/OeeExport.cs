@@ -26,8 +26,8 @@ public static class OeeExport
         };
         var k = report.Kpi;
         string Mode(string mode) => mode == "strict" ? L("严格") : L("宽松");
-        return
-        [
+        var sections = new List<Section>
+        {
             new(L("KPI 总览"), [L("指标"), L("值")],
             [
                 [L("可用率 %"), Pct(k.Availability)], [L("表现率 %"), Pct(k.Performance)], [L("质量率 %"), Pct(k.Quality)], [L("OEE %"), Pct(k.Oee)],
@@ -67,7 +67,24 @@ public static class OeeExport
                 k.ByDay.Select(r => (IReadOnlyList<object?>)[r.Label, Pct(r.Availability), Pct(r.Performance), Pct(r.Quality), Pct(r.Oee), Num(r.Good), Num(r.Total), Num(r.MtbfHours)]).ToList()),
             new(L("故障明细"), [L("开始"), L("结束"), L("小时"), L("原因")],
                 k.Faults.Select(f => (IReadOnlyList<object?>)[Ts(f.StartTs), Ts(f.EndTs), Num(f.Ms / (double)OeeMath.HourMs), f.ReasonName ?? ""]).ToList())
-        ];
+        };
+        if (report.Provenance is { } provenance)
+        {
+            sections.Insert(0, new(L("口径来源"), [L("项目"), L("值")],
+            [
+                [L("时区"), provenance.TimeZoneId],
+                [L("工厂日历版本"), provenance.CalendarVersion],
+                [L("规则指纹"), provenance.RuleSetHash],
+                [L("输入摘要"), provenance.InputDigest],
+                [L("结果摘要"), provenance.ResultHash],
+                [L("计算时间"), Ts(provenance.ComputedAtTs)],
+                [L("停机事件数"), provenance.DowntimeEventCount],
+                [L("排除区间数"), provenance.ExcludedIntervalCount],
+                [L("已批准修正数"), provenance.CorrectionCount],
+                [L("预聚合桶数"), provenance.RollupCount]
+            ]));
+        }
+        return sections;
     }
 
     public static byte[] Xlsx(string title, IReadOnlyList<Section> sections)

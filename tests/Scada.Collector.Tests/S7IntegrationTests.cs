@@ -52,6 +52,89 @@ public class S7IntegrationTests
         await driver.ConnectAsync(device); Assert.Single(await driver.ReadAsync(device, plan)); Assert.True(driver.IsConnected);
     }
 
+    [Fact]
+    public async Task S7LargeBatchCoversMaximumDbAndAddressWritesAndRecoversAfterTimeoutDrop()
+    {
+        await using var plc = new PlcFixture();
+        var device = new Device { Id = 1, Name = "s7-batch", Protocol = ProtocolType.SiemensS7, Host = "127.0.0.1", Port = plc.Port, TimeoutMs = 2500, Rack = 0, Slot = 1 };
+        var tags = new List<Tag>();
+        var nextId = 1;
+
+        // DB100：120 个连续 UInt16（240 字节），超过单次协商 PDU 载荷，读计划必须拆块后完整读回。
+        var db100 = plc.Data(0x84, 100);
+        for (var i = 0; i < 120; i++)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(db100.AsSpan(i * 2), (ushort)(1000 + i));
+            tags.Add(new Tag { Id = nextId++, DeviceId = 1, Name = $"w{i}", Area = TagArea.DataBlock, DbNumber = 100, Address = i * 2, DataType = TagDataType.UInt16 });
+        }
+        // DB200：5 个字节里的 40 个位点（覆盖字节内每一位与跨字节边界）。
+        var db200 = plc.Data(0x84, 200);
+        for (var byteIndex = 0; byteIndex < 5; byteIndex++) db200[byteIndex] = (byte)(0b1010_0101 ^ byteIndex);
+        for (var i = 0; i < 40; i++)
+            tags.Add(new Tag { Id = nextId++, DeviceId = 1, Name = $"b{i}", Area = TagArea.DataBlock, DbNumber = 200, Address = i / 8, BitOffset = i % 8, DataType = TagDataType.Bool });
+        // DB300：10 个 REAL。
+        var db300 = plc.Data(0x84, 300);
+        for (var i = 0; i < 10; i++)
+        {
+            BinaryPrimitives.WriteSingleBigEndian(db300.AsSpan(i * 4), i + 0.5f);
+            tags.Add(new Tag { Id = nextId++, DeviceId = 1, Name = $"f{i}", Area = TagArea.DataBlock, DbNumber = 300, Address = i * 4, DataType = TagDataType.Float });
+        }
+        // 最大 DB 号 65535：地址上界附近的字 DBW65532（占 65532–65533）与位 DBX65534.7。
+        // 注：S7-300/400 的 DB 最大 65534 字节；S7.Net 0.20.0 对字节 65535 的位写地址编码多进 1 位（0x08FFFF），
+        // 属于库缺陷，因此最大位地址取库与 PLC 共同支持的最后一个字节 65534。
+        var dbMax = plc.Data(0x84, 65535);
+        BinaryPrimitives.WriteUInt16BigEndian(dbMax.AsSpan(65532), 0xBEEF);
+        dbMax[65534] = 0b0111_1111;
+        var maxWord = new Tag { Id = 9001, DeviceId = 1, Name = "maxWord", Area = TagArea.DataBlock, DbNumber = 65535, Address = 65532, DataType = TagDataType.UInt16, Writable = true };
+        var maxBit = new Tag { Id = 9002, DeviceId = 1, Name = "maxBit", Area = TagArea.DataBlock, DbNumber = 65535, Address = 65534, BitOffset = 7, DataType = TagDataType.Bool, Writable = true };
+        var memory = new Tag { Id = 9003, DeviceId = 1, Name = "m10", Area = TagArea.Memory, Address = 10, DataType = TagDataType.Int16 };
+        tags.Add(maxWord); tags.Add(maxBit); tags.Add(memory);
+        BinaryPrimitives.WriteInt16BigEndian(plc.Data(0x83, 0).AsSpan(10), -123);
+
+        await using var driver = new SiemensS7Driver();
+        await driver.ConnectAsync(device);
+        Assert.True(driver.IsConnected);
+        var plan = new ReadPlanBuilder().Build(device, tags);
+        var values = (await driver.ReadAsync(device, plan)).ToDictionary(x => x.TagId);
+
+        Assert.Equal(tags.Count, values.Count);
+        for (var i = 0; i < 120; i++) Assert.Equal(1000 + i, values[1 + i].Value);
+        for (var i = 0; i < 40; i++) Assert.Equal((db200[i / 8] >> (i % 8)) & 1, values[121 + i].Value);
+        for (var i = 0; i < 10; i++) Assert.Equal(i + 0.5, values[161 + i].Value);
+        Assert.Equal(0xBEEF, values[9001].Value);
+        Assert.Equal(0, values[9002].Value);
+        Assert.Equal(-123, values[9003].Value);
+        Assert.All(values.Values, v =>
+        {
+            Assert.Equal(TagQuality.Good, v.Quality);
+            Assert.Null(v.SourceTs); // S7 报文不携带源时标，由采集层打本地时间戳
+        });
+
+        // 最大 DB 号/最大地址可写；位写使用原生位操作，不能覆盖同字节的相邻位。
+        await driver.WriteAsync(device, maxWord, 0x1234);
+        Assert.Equal(0x1234, BinaryPrimitives.ReadUInt16BigEndian(dbMax.AsSpan(65532)));
+        await driver.WriteAsync(device, maxBit, 1);
+        Assert.Equal(0xFF, dbMax[65534]);
+        var readBack = (await driver.ReadAsync(device, new ReadPlanBuilder().Build(device, [maxWord, maxBit, memory]))).ToDictionary(x => x.TagId);
+        Assert.Equal(0x1234, readBack[9001].Value);
+        Assert.Equal(1, readBack[9002].Value);
+        Assert.True(driver.IsConnected);
+
+        // 丢一帧 → 读超时 → 驱动断开；重连后同一套批量点位完整恢复且保持已写入的值。
+        var shortTimeout = device.Clone(); shortTimeout.TimeoutMs = 700;
+        plc.DropNextRead = true;
+        await Assert.ThrowsAnyAsync<Exception>(() => driver.ReadAsync(shortTimeout, plan));
+        Assert.False(driver.IsConnected);
+        await driver.ConnectAsync(device);
+        Assert.True(driver.IsConnected);
+        values = (await driver.ReadAsync(device, plan)).ToDictionary(x => x.TagId);
+        Assert.Equal(tags.Count, values.Count);
+        Assert.Equal(1000, values[1].Value);
+        Assert.Equal(0x1234, values[9001].Value);
+        Assert.Equal(1, values[9002].Value);
+        Assert.All(values.Values, v => Assert.Equal(TagQuality.Good, v.Quality));
+    }
+
     // Small wire-level PLC fixture: real TCP, TPKT/COTP setup and S7 read/write PDUs.
     // It intentionally fragments responses and checks the client's requested areas/offsets.
     private sealed class PlcFixture : IAsyncDisposable

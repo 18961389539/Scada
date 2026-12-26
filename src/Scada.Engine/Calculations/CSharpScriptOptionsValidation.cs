@@ -19,15 +19,26 @@ public static class CSharpScriptOptionsValidation
             if (SerialProfileRules.Validate(name, profile) is { } error) errors.Add(error);
         if (options.SerialProfiles is { Count: > 0 } && options.TimeoutMs <= options.SerialProfiles.Values.Max(profile => profile.ReadTimeoutMs) + 250)
             errors.Add("Scada:CSharpScripts:TimeoutMs must exceed every serial profile ReadTimeoutMs by at least 250 ms.");
-        if (options.RequireRestrictedIdentity)
+        var systemdIdentity = options.RequireRestrictedIdentity && !OperatingSystem.IsWindows() && options.RequireSystemdSandbox;
+        if (options.RequireRestrictedIdentity && !systemdIdentity)
         {
             if (string.IsNullOrWhiteSpace(options.RunAsUser))
                 errors.Add("开启 Scada:CSharpScripts:RequireRestrictedIdentity 时必须配置受限运行身份 RunAsUser。");
             else if (string.IsNullOrWhiteSpace(options.RunAsPassword))
                 errors.Add("配置受限运行身份 RunAsUser 时必须同时配置口令 RunAsPassword。");
         }
-        else if (string.IsNullOrWhiteSpace(options.RunAsUser) && !string.IsNullOrWhiteSpace(options.RunAsPassword))
-            errors.Add("配置 RunAsPassword 时必须同时配置 RunAsUser。");
+        else if (!options.RequireRestrictedIdentity)
+        {
+            if (OperatingSystem.IsWindows() && string.IsNullOrWhiteSpace(options.RunAsUser) && !string.IsNullOrWhiteSpace(options.RunAsPassword))
+                errors.Add("配置 RunAsPassword 时必须同时配置 RunAsUser。");
+            else if (OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(options.RunAsUser) && string.IsNullOrWhiteSpace(options.RunAsPassword))
+                errors.Add("配置受限运行身份 RunAsUser 时必须同时配置口令 RunAsPassword。");
+        }
+        if (!OperatingSystem.IsWindows() && options.RequireSystemdSandbox)
+        {
+            if (string.IsNullOrWhiteSpace(options.SystemdSocketDirectory) || !Path.IsPathFullyQualified(options.SystemdSocketDirectory))
+                errors.Add("Scada:CSharpScripts:SystemdSocketDirectory 必须是绝对路径。");
+        }
         if (!string.IsNullOrWhiteSpace(options.WorkingDirectoryRoot))
         {
             if (!Path.IsPathFullyQualified(options.WorkingDirectoryRoot))
@@ -40,6 +51,33 @@ public static class CSharpScriptOptionsValidation
         }
         if (options.AuthorizedWriteTags is { } writeTags && writeTags.Any(id => id <= 0))
             errors.Add("Scada:CSharpScripts:AuthorizedWriteTags 只能包含正整数测点编号。");
+        if (options.MaxChildProcesses is < 0 or > CSharpScriptLimits.MaxChildProcesses)
+            errors.Add($"Scada:CSharpScripts:MaxChildProcesses 必须在 0～{CSharpScriptLimits.MaxChildProcesses} 之间。");
+        if (options.MemoryLimitMb is < CSharpScriptLimits.MinMemoryLimitMb or > CSharpScriptLimits.MaxMemoryLimitMb)
+            errors.Add($"Scada:CSharpScripts:MemoryLimitMb 必须在 {CSharpScriptLimits.MinMemoryLimitMb}～{CSharpScriptLimits.MaxMemoryLimitMb} 兆字节之间。");
+        if (options.WorkerLifetimeCpuMs is < 1_000 or > 3_600_000)
+            errors.Add("Scada:CSharpScripts:WorkerLifetimeCpuMs 必须在 1000～3600000 毫秒之间。");
+        if (options.AllowedDirectories is { } directories)
+        {
+            foreach (var directory in directories)
+            {
+                if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory))
+                    errors.Add("Scada:CSharpScripts:AllowedDirectories 的每一项都必须是绝对路径。");
+                else if (File.Exists(directory))
+                    errors.Add($"Scada:CSharpScripts:AllowedDirectories 指向的是文件：{directory}");
+                else if (string.Equals(Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar),
+                    Path.GetPathRoot(Path.GetFullPath(directory))?.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                    errors.Add("Scada:CSharpScripts:AllowedDirectories 不能包含磁盘根目录。");
+            }
+        }
+        if (options.RequireScriptSignature)
+        {
+            var publicKeys = options.ScriptTrustedPublicKeys?.Where(key => !string.IsNullOrWhiteSpace(key)).ToArray() ?? [];
+            if (string.IsNullOrWhiteSpace(options.ScriptSigningPrivateKeyPath) && publicKeys.Length == 0)
+                errors.Add("开启 Scada:CSharpScripts:RequireScriptSignature 时必须配置 ScriptSigningPrivateKeyPath 或 ScriptTrustedPublicKeys。");
+            if (!string.IsNullOrWhiteSpace(options.ScriptSigningPrivateKeyPath) && !File.Exists(options.ScriptSigningPrivateKeyPath))
+                errors.Add($"Scada:CSharpScripts:ScriptSigningPrivateKeyPath 文件不存在：{options.ScriptSigningPrivateKeyPath}");
+        }
         if (options.PolicyVersion is not null && options.PolicyVersion.Length > 64)
             errors.Add("Scada:CSharpScripts:PolicyVersion 不能超过 64 个字符。");
         if (options.CpuTimeMs is < CSharpScriptLimits.MinCpuTimeMs or > CSharpScriptLimits.MaxCpuTimeMs)

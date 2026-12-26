@@ -3,13 +3,13 @@
 > 状态：**2026-12-13 完成过基线重置**，此后在基线之上持续新增功能迁移；当前迁移链以 `tools/migration-baseline/manifest.json` 为单一事实源（有序迁移 ID、文件 SHA-256、ModelSnapshot SHA-256）。
 > 适用：`src/Scada.Data/Migrations/Config`、`Migrations/Runtime`、`Migrations/History`。
 
-## 1. 当前迁移链（2026-12-25，main@d8379bd）
+## 1. 当前迁移链（2026-12-26，main@faf45d8 + 并行迁移）
 
 | 库 | 条数 | 首 / 末迁移 | 空库业务表数 |
 |---|---:|---|---:|
-| Config | 34 | `20261213121031_InitialCreate` → `20261225160550_AddUserMfaAndPasswordHistory` | 62（基线空库 + 新增版本表与通知表） |
-| Runtime | 34 | `20261213121035_InitialRuntime` → `20261225175516_AddControlCommandFinalValidation` | 41（基线空库 + 控制命令统一模型表） |
-| History | 1 | `20261213121037_InitialHistory` | 4（另有 2 个触发器） |
+| Config | 35 | `20261213121031_InitialCreate` → `20261226001013_AddScriptPublicationSignature` | 62（基线空库 + 新增版本表与通知表） |
+| Runtime | 35 | `20261213121035_InitialRuntime` → `20261226000937_AddScriptExecutionIsolationAudit` | 41（基线空库 + 控制命令统一模型表） |
+| History | 1 | `20261213121037_InitialHistory` | 4（另有 3 个触发器） |
 
 > 2026-12-13 重置后新增的迁移以 `manifest.json` 为准；本文条数表由 `python tools/migration-baseline/manifest.py --check` 自动核对，新增迁移时必须同步更新该表并执行 `manifest.py --update`。
 > 基线重置当时 Config 为 3 条（另含图库版本、行业包安装记录两条功能迁移）、Runtime 与 History 各 1 条，旧表基线空库业务表数为 60 / 40 / 4。

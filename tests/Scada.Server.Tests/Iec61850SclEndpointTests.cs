@@ -44,4 +44,23 @@ public sealed class Iec61850SclEndpointTests(AuthorizationTests.Site site) : ICl
         Assert.Equal(0, body.GetProperty("truncated").GetInt32());
         Assert.Contains("IED1LD0/MMXU1.MX.TotW.mag.f", body.GetProperty("attributes").EnumerateArray().Select(item => item.GetProperty("nodeId").GetString()));
     }
+
+    [Fact]
+    public async Task MalformedDtdAndDuplicateIedAreRejectedAsValidationErrors()
+    {
+        var admin = await site.ClientAsync("admin");
+        var badDocuments = new[]
+        {
+            """<?xml version="1.0"?><!DOCTYPE SCL [<!ENTITY xxe SYSTEM "file:///c:/windows/win.ini">]><SCL><IED name="IED1">&xxe;</IED></SCL>""",
+            "<SCL><IED name=\"IED1\"></SCL>",
+            "<SCL><IED name=\"IED1\"/><IED name=\"ied1\"/></SCL>"
+        };
+        foreach (var xml in badDocuments)
+        {
+            var response = await admin.PostAsync("/api/protocols/iec61850/scl/parse", new StringContent(xml, Encoding.UTF8, "application/xml"));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var payload = await response.Content.ReadAsStringAsync();
+            Assert.Contains("scl.parse.failed", payload);
+        }
+    }
 }

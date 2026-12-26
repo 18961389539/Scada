@@ -2,6 +2,7 @@
 // .NET SDK 版本一致性门禁：
 //   global.json 是仓库 SDK 版本的唯一事实来源；
 //   README.md 的「环境要求」与 .github/workflows 中 actions/setup-dotnet 的 dotnet-version
+//   以及路线图/落地计划/基线/构建信息文档中的 `.NET SDK x.y.z` 声明、build-info.json 的 sdk 字段
 //   必须与 global.json 的 sdk.version 完全一致，避免文档/CI 与 SDK 解析规则漂移。
 // 用法：node tools/ci/check-dotnet-version.mjs [--root <仓库根目录>]
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -82,6 +83,42 @@ if (!existsSync(readmePath)) {
   }
 }
 
+// 2.1 路线图/落地计划/基线/构建信息文档：出现 `.NET SDK x.y.z` 声明时必须与 global.json 一致
+const sdkDocs = [
+  'docs/roadmap.md',
+  'docs/quality/landing-plan-2026-12-25.md',
+  'docs/quality/baseline-2026-12.md',
+  'docs/quality/build-info.md',
+  'docs/quality/status.md',
+]
+let docSdkMatches = 0
+for (const relative of sdkDocs) {
+  const path = join(root, relative)
+  if (!existsSync(path)) continue
+  const content = readFileSync(path, 'utf8')
+  for (const match of content.matchAll(/\.NET\s+SDK\s+`?(\d+\.\d+\.\d+)`?/gi)) {
+    docSdkMatches++
+    if (match[1] !== sdkVersion) {
+      problems.push(`${relative} 声明的 .NET SDK ${match[1]} 与 global.json (${sdkVersion}) 不一致`)
+    }
+  }
+}
+
+// 2.2 build-info.json：根目录统一构建信息的 sdk 字段必须与 global.json 一致
+const buildInfoPath = join(root, 'build-info.json')
+if (!existsSync(buildInfoPath)) {
+  problems.push('缺少 build-info.json（无法校验 sdk 字段与 global.json 一致）')
+} else {
+  try {
+    const sdk = JSON.parse(readFileSync(buildInfoPath, 'utf8'))?.sdk
+    if (sdk !== sdkVersion) {
+      problems.push(`build-info.json 的 sdk=${sdk ?? '(缺失)'} 与 global.json (${sdkVersion}) 不一致`)
+    }
+  } catch (error) {
+    problems.push(`build-info.json 无法解析：${error.message}`)
+  }
+}
+
 // 3. .github/workflows：所有 dotnet-version 必须与 global.json 一致
 const workflowsDir = join(root, '.github', 'workflows')
 let workflowRefs = 0
@@ -122,4 +159,4 @@ if (problems.length) {
 const rollForward = (() => {
   try { return JSON.parse(readFileSync(globalJsonPath, 'utf8')).sdk?.rollForward ?? '(未设置)' } catch { return '(未设置)' }
 })()
-console.log(`[dotnet-sdk] SDK ${sdkVersion}（rollForward=${rollForward}）在 global.json、README.md（${readmeMatches} 处）与 ${workflowFiles} 个工作流（${workflowRefs} 处 dotnet-version）中一致。`)
+console.log(`[dotnet-sdk] SDK ${sdkVersion}（rollForward=${rollForward}）在 global.json、build-info.json、README.md（${readmeMatches} 处）、文档（${docSdkMatches} 处）与 ${workflowFiles} 个工作流（${workflowRefs} 处 dotnet-version）中一致。`)

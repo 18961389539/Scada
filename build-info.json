@@ -1,11 +1,12 @@
 {
   "product": "Scada",
   "version": "0.1.0",
-  "commit": "d8379bd",
-  "buildTime": "2026-12-25T23:18:00+08:00",
+  "commit": "faf45d8",
+  "buildTime": "2026-12-26T03:28:27Z",
   "schema": {
-    "config": "31",
-    "runtime": "31",
+    "config": "35",
+    "runtime": "35",
     "history": "1"
-  }
+  },
+  "sdk": "10.0.302"
 }

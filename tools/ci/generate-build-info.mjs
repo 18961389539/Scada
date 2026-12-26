@@ -35,6 +35,16 @@ export function readMigrationSchema(root = REPO_ROOT, ref = '') {
   return schema
 }
 
+export function readSdkVersion(root = REPO_ROOT) {
+  const path = join(root, 'global.json')
+  if (!existsSync(path)) throw new Error(`缺少 global.json：${path}`)
+  let sdk
+  try { sdk = String(JSON.parse(readFileSync(path, 'utf8'))?.sdk?.version ?? '').trim() }
+  catch (error) { throw new Error(`global.json 无法解析：${error.message}`) }
+  if (!/^\d+\.\d+\.\d+$/.test(sdk)) throw new Error(`global.json 的 sdk.version 无效：${sdk || '(空)'}`)
+  return sdk
+}
+
 export function normalizeCommit(value) {
   const commit = String(value ?? '').trim().toLowerCase()
   if (!COMMIT_PATTERN.test(commit)) throw new Error(`提交号格式无效：${value ?? '(空)'}`)
@@ -55,10 +65,13 @@ export function validateBuildInfo(info, source = 'build-info.json') {
       throw new Error(`${source} 的 schema.${key} 必须是非负整数字符串`)
     }
   }
+  if (info.sdk !== undefined && (typeof info.sdk !== 'string' || !/^\d+\.\d+\.\d+$/.test(info.sdk))) {
+    throw new Error(`${source} 的 sdk 必须为 x.y.z（与 global.json 一致）`)
+  }
   return info
 }
 
-export function createBuildInfo({ version, commit, buildTime, product = 'Scada', root = REPO_ROOT }) {
+export function createBuildInfo({ version, commit, buildTime, product = 'Scada', sdk, root = REPO_ROOT }) {
   if (!version || !String(version).trim()) throw new Error('version 不能为空')
   const timestamp = buildTime ?? new Date().toISOString()
   if (Number.isNaN(Date.parse(timestamp))) throw new Error(`buildTime 格式无效：${timestamp}`)
@@ -67,6 +80,7 @@ export function createBuildInfo({ version, commit, buildTime, product = 'Scada',
     version: String(version).trim(),
     commit: normalizeCommit(commit),
     buildTime: timestamp,
+    sdk: sdk ?? readSdkVersion(root),
     schema: readMigrationSchema(root)
   })
 }
@@ -95,8 +109,8 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
   const baselinePath = resolve(option('baseline') ?? join(REPO_ROOT, 'build-info.json'))
   const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : {}
   const schema = readMigrationSchema(REPO_ROOT)
-  const baselineSchema = baseline.commit ? readMigrationSchema(REPO_ROOT, baseline.commit) : schema
-  if (baseline.schema && Object.entries(baselineSchema).some(([key, value]) => String(baseline.schema[key]) !== value)) {
+  // 以当前工作树迁移清单为事实源（CI 在提交检出后工作树即该提交内容；本地未提交迁移也需要先同步 build-info）。
+  if (baseline.schema && Object.entries(schema).some(([key, value]) => String(baseline.schema[key]) !== value)) {
     throw new Error('build-info.json 的 schema 与 tools/migration-baseline/manifest.json 不一致，先同步基线文件')
   }
   const version = option('version') ?? process.env.SCADA_VERSION ?? baseline.version
@@ -106,8 +120,9 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     version,
     commit,
     buildTime: option('build-time') ?? process.env.SCADA_BUILD_TIME,
-    product: option('product') ?? baseline.product ?? 'Scada'
+    product: option('product') ?? baseline.product ?? 'Scada',
+    sdk: option('sdk') ?? process.env.SCADA_SDK ?? readSdkVersion(REPO_ROOT)
   })
   writeBuildInfo(output, buildInfo)
-  console.log(`[build-info] ${buildInfo.product} ${buildInfo.version} @ ${buildInfo.commit} -> ${output}（schema ${buildInfo.schema.config}/${buildInfo.schema.runtime}/${buildInfo.schema.history}）`)
+  console.log(`[build-info] ${buildInfo.product} ${buildInfo.version} @ ${buildInfo.commit} -> ${output}（sdk ${buildInfo.sdk}，schema ${buildInfo.schema.config}/${buildInfo.schema.runtime}/${buildInfo.schema.history}）`)
 }

@@ -56,6 +56,88 @@
       "minProperties": 1,
       "propertyNames": { "enum": ["areas", "roles", "channels", "devices", "tags", "scriptLibraries", "calcJobs", "alarmRules", "reportTemplates", "objectTemplates", "hmiLibrary", "screenFolders", "screens", "hmiLayouts", "kioskPlaylists", "processUnits", "controlPoints", "controlSequences", "recipeTemplates", "productionLines", "productionProducts", "productionShifts", "downtimeReasons", "annunciatorPanels"] },
       "additionalProperties": { "$ref": "#/$defs/sectionSource" }
+    },
+    "lifecycle": {
+      "type": "object",
+      "description": "模板生命周期声明：升级迁移脚本、字段变更预览、现场覆盖项保护、自动验收、批量升级与一键回滚。",
+      "additionalProperties": false,
+      "properties": {
+        "migrations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["fromVersion", "toVersion", "steps"],
+            "additionalProperties": false,
+            "properties": {
+              "fromVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+              "toVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+              "description": { "type": "string", "maxLength": 256 },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["action", "target"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": { "enum": ["copyField", "renameField", "setDefault", "preserveOverride", "validate"] },
+                    "target": { "type": "string", "minLength": 1, "maxLength": 256 },
+                    "source": { "type": "string", "maxLength": 256 },
+                    "value": {},
+                    "description": { "type": "string", "maxLength": 256 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "protectedParameters": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "protectedFields": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "fieldPreview": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "includeFields": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "acceptance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "checks": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "enum": ["integrity", "dependencies", "tag-bindings", "alarm-bindings", "screen-bindings", "checksum", "communication"] }
+            },
+            "requireAll": { "type": "boolean" }
+          }
+        },
+        "rollback": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "snapshotBeforeUpgrade": { "type": "boolean" },
+            "preserveOverrides": { "type": "boolean" },
+            "maxSnapshots": { "type": "integer", "minimum": 1, "maximum": 20 }
+          }
+        },
+        "batch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "continueOnFailure": { "type": "boolean" },
+            "maxConcurrency": { "type": "integer", "minimum": 1, "maximum": 8 },
+            "progressEvery": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
     }
   },
   "$defs": {

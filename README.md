@@ -112,8 +112,8 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 | [docs/gateway-governance.md](docs/gateway-governance.md) | 网关九态生命周期、版本/数据版本协商、缓存补传、证书告警、配置审计、远程升级/回退与诊断 |
 | [docs/quality/observability.md](docs/quality/observability.md) | OpenTelemetry Trace/指标矩阵、可控阈值告警与现场诊断包导出 |
 | [docs/history-capacity.md](docs/history-capacity.md) | 历史库容量规划与保留策略 |
-| [docs/history-backends.md](docs/history-backends.md) | 历史后端能力声明（SQLite 默认 / PostgreSQL 可选实验后端）与迁移工具 |
-| [docs/postgresql-history-operations.md](docs/postgresql-history-operations.md) | PostgreSQL 历史后端分区、归档、备份/恢复演练、主从方案与保留门禁运维手册 |
+| [docs/history-backends.md](docs/history-backends.md) | 历史后端能力声明（SQLite 默认 / PostgreSQL 显式可选，支持级别由生产准入证据决定）与迁移/准入工具 |
+| [docs/postgresql-history-operations.md](docs/postgresql-history-operations.md) | PostgreSQL 历史后端运维与生产可选准入手册：门禁证据、72h 长稳、迁移/双写、主从切换、PITR、容量推荐表与保留门禁 |
 | [docs/quality/history-backend-benchmark-2026-12-25.md](docs/quality/history-backend-benchmark-2026-12-25.md) | SQLite / PostgreSQL 历史后端容量与性能微基准 |
 | [docs/quality/p1-5-postgresql-history-acceptance-2026-12-25.md](docs/quality/p1-5-postgresql-history-acceptance-2026-12-25.md) | P1-5 PostgreSQL 生产级定位实施与验收记录（含 1000 万行实库证据） |
 | [docs/quality/p1-6-history-streaming-query-acceptance-2026-12-25.md](docs/quality/p1-6-history-streaming-query-acceptance-2026-12-25.md) | P1-6 历史查询流式化改造（QueryRawAsync、IAsyncEnumerable 默认、取消/上限/并发/显式分辨率/像素降采样）验收记录 |
@@ -121,6 +121,8 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 | [docs/cost-control.md](docs/cost-control.md) | AI / 脚本 / 历史查询 / 报表导出的成本限制：并发、优先级、预算、配额、后台作业与错误码 |
 | [docs/api-errors.md](docs/api-errors.md) | 统一 API 错误体、稳定错误码目录、traceId 关联与设备超时/业务拒绝排障 |
 | [docs/protocols/driver-plugin-sdk.md](docs/protocols/driver-plugin-sdk.md) | 第三方驱动插件 SDK v1：插件接口、版本/签名/SHA256、超时/重连/并发/批量、字节序/质量码映射与统一一致性测试 |
+| [docs/hmi-component-sdk.md](docs/hmi-component-sdk.md) | HMI 组件 SDK v1：声明式组件包、RSA 签名、参数/绑定/权限、国际化/主题、版本固定/升级/回滚与管理界面 |
+| [docs/business-semantics.md](docs/business-semantics.md) | OEE/SPC/追溯业务口径版本、工厂日历与时区/夏令时、来源指纹、修正审批、历史重算与差异报告 |
 | [docs/quality/migration-baseline.md](docs/quality/migration-baseline.md) | 迁移链基线与 squash 操作说明 |
 | [docs/quality/build-info.md](docs/quality/build-info.md) | 统一构建信息、发布包元数据与现场版本/数据库 schema 核对 |
 | [docs/quality/operator-diagnostics.md](docs/quality/operator-diagnostics.md) | 运维诊断手册 |

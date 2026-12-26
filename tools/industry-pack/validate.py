@@ -1455,8 +1455,10 @@ def _build_expected(ctx: TemplateContext, state: ParameterState) -> tuple[dict, 
         "dependencies": copy.deepcopy(template.get("dependencies", [])),
         "attachments": attachments,
         "checksum": checksum_payload(payload),
-        "payload": payload,
     }
+    if "lifecycle" in template:
+        manifest["lifecycle"] = copy.deepcopy(template["lifecycle"])
+    manifest["payload"] = payload
     return manifest, payload, errors
 
 

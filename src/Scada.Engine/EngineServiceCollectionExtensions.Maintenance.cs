@@ -11,6 +11,8 @@ public static partial class EngineServiceCollectionExtensions
         services.AddSingleton<DiagnosticService>();
         services.AddSingleton<BackupScheduler>();
         services.AddSingleton<BackupSchedulerService>();
+        services.AddSingleton<BackupDrillScheduler>();
+        services.AddSingleton<BackupDrillSchedulerService>();
         services.AddSingleton(sp =>
         {
             var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings>>().Value;

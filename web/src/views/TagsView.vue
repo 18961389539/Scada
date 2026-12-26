@@ -717,6 +717,11 @@ function addressLabel(tag: Tag): string {
 const toInput = tagToInput
 
 let loadVersion = 0, disposed = false
+let activeLoad: AbortController | null = null
+function isCancelError(error: unknown): boolean {
+  const err = error as { code?: string; name?: string } | null
+  return err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError'
+}
 let loadedKey = ''
 async function load(force = false): Promise<void> {
   if (disposed) return
@@ -724,6 +729,9 @@ async function load(force = false): Promise<void> {
   // 强制加载用于刷新按钮与写操作之后：数据可能变了，但筛选/页码/排序签名没变。
   if (!force && key === loadedKey) return
   const version = ++loadVersion
+  activeLoad?.abort()
+  const controller = new AbortController()
+  activeLoad = controller
   loading.value = true
   clearSelection()
   const query = { ...requestedQuery.value }
@@ -734,7 +742,8 @@ async function load(force = false): Promise<void> {
       skip: (requestedPage - 1) * pageSize.value,
       take: pageSize.value,
       sort: sortParam.value,
-      order: orderParam.value
+      order: orderParam.value,
+      signal: controller.signal
     })
     if (version !== loadVersion) return
     tagTotal.value = result.total
@@ -755,15 +764,16 @@ async function load(force = false): Promise<void> {
     loadError.value = ''
     loadErrorForbidden.value = false
   } catch (error) {
-    if (version !== loadVersion) return
+    if (version !== loadVersion || controller.signal.aborted || isCancelError(error)) return
     loadError.value = errorMessage(error, tr('tagsView.failedLoadTags'))
     loadErrorForbidden.value = isForbiddenError(error)
   } finally {
+    if (activeLoad === controller) activeLoad = null
     if (version === loadVersion) loading.value = false
   }
 }
 watch(requestKey, () => { void load() })
-onBeforeUnmount(() => { disposed = true; loadVersion++ })
+onBeforeUnmount(() => { disposed = true; loadVersion++; activeLoad?.abort(); activeLoad = null })
 function onSearchKey(event: KeyboardEvent): void { event.preventDefault(); if (!event.isComposing && event.keyCode !== 229) void applyQuery() }
 async function applyQuery(): Promise<void> { if (!await catalog.apply()) await load(true) }
 async function resetFilters(): Promise<void> { if (!await catalog.apply(true)) await load(true) }

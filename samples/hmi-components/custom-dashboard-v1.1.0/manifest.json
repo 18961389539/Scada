@@ -1,0 +1,343 @@
+{
+  "schemaVersion": 1,
+  "packageKind": "hmi-component",
+  "id": "example.custom-dashboard",
+  "version": "1.1.0",
+  "sdkVersion": 1,
+  "minimumHostVersion": "2026.1",
+  "name": "自定义仪表盘",
+  "description": "自定义仪表盘 1.1：增加副标题参数，用于验证签名升级、固定版本解析和回滚。",
+  "category": "custom",
+  "kind": "dashboard",
+  "size": {
+    "defaultWidth": 440,
+    "defaultHeight": 290,
+    "minWidth": 240,
+    "minHeight": 160
+  },
+  "params": [
+    {
+      "key": "title",
+      "type": "string",
+      "label": "仪表盘标题",
+      "description": "显示在卡片顶部的标题文本。",
+      "required": true,
+      "default": "锅炉运行监盘",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    {
+      "key": "subtitle",
+      "type": "string",
+      "label": "副标题",
+      "description": "1.1 版本新增的副标题。",
+      "required": false,
+      "default": "实时运行概览",
+      "maxLength": 80
+    },
+    {
+      "key": "decimals",
+      "type": "number",
+      "label": "小数位数",
+      "description": "主测点与参考测点的显示精度。",
+      "required": false,
+      "default": 1,
+      "min": 0,
+      "max": 4
+    },
+    {
+      "key": "warningThreshold",
+      "type": "number",
+      "label": "预警阈值",
+      "description": "显示的预警参考值（百分比）。",
+      "required": false,
+      "default": 80,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "key": "accent",
+      "type": "color",
+      "label": "强调色",
+      "description": "用于徽标和进度条的文字强调色。",
+      "required": false,
+      "default": "#63e6be"
+    },
+    {
+      "key": "showQuality",
+      "type": "boolean",
+      "label": "显示质量说明",
+      "description": "在底部显示数据质量提示开关状态。",
+      "required": false,
+      "default": true
+    },
+    {
+      "key": "density",
+      "type": "enum",
+      "label": "展示密度",
+      "description": "仪表盘的配置密度。",
+      "required": false,
+      "default": "comfortable",
+      "options": [
+        "comfortable",
+        "compact"
+      ]
+    }
+  ],
+  "bindings": [
+    {
+      "key": "primary",
+      "type": "tag",
+      "label": "主测点",
+      "required": true,
+      "dataTypes": [
+        "Float",
+        "Double",
+        "Int32",
+        "Int16"
+      ]
+    },
+    {
+      "key": "reference",
+      "type": "tag",
+      "label": "参考测点",
+      "required": false,
+      "dataTypes": [
+        "Float",
+        "Double",
+        "Int32",
+        "Int16"
+      ]
+    }
+  ],
+  "permissions": [
+    "view",
+    "realtime.read"
+  ],
+  "subscription": {
+    "mode": "realtime",
+    "throttleMs": 250
+  },
+  "lifecycle": {
+    "mount": "subscribe",
+    "update": "reactive",
+    "unmount": "release",
+    "pauseWhenHidden": true
+  },
+  "i18n": {
+    "zh-CN": {
+      "name": "自定义仪表盘",
+      "description": "1.1 版本增加副标题参数并支持完整升级回滚演示。",
+      "param.title.label": "仪表盘标题",
+      "param.subtitle.label": "副标题",
+      "param.decimals.label": "小数位数",
+      "param.warningThreshold.label": "预警阈值",
+      "param.accent.label": "强调色",
+      "param.showQuality.label": "显示质量说明",
+      "param.density.label": "展示密度",
+      "binding.primary.label": "主测点",
+      "binding.reference.label": "参考测点",
+      "realtime": "实时",
+      "metric": "主指标",
+      "reference": "参考值",
+      "threshold": "预警阈值",
+      "densityLabel": "布局",
+      "qualityHint": "质量策略",
+      "sdkBadge": "HMI 组件 SDK v1.1"
+    },
+    "en-US": {
+      "name": "Custom dashboard",
+      "description": "Version 1.1 adds a subtitle parameter for upgrade and rollback acceptance.",
+      "param.title.label": "Dashboard title",
+      "param.subtitle.label": "Subtitle",
+      "param.decimals.label": "Decimal places",
+      "param.warningThreshold.label": "Warning threshold",
+      "param.accent.label": "Accent color",
+      "param.showQuality.label": "Show quality hint",
+      "param.density.label": "Display density",
+      "binding.primary.label": "Primary tag",
+      "binding.reference.label": "Reference tag",
+      "realtime": "Realtime",
+      "metric": "Primary metric",
+      "reference": "Reference",
+      "threshold": "Warning threshold",
+      "densityLabel": "Layout",
+      "qualityHint": "Quality policy",
+      "sdkBadge": "HMI Component SDK v1.1"
+    }
+  },
+  "themes": {
+    "dark": {
+      "surface": "#0f172a",
+      "surfaceAlt": "#172554",
+      "border": "#334155",
+      "accent": "#63e6be"
+    },
+    "light": {
+      "surface": "#ffffff",
+      "surfaceAlt": "#eff6ff",
+      "border": "#cbd5e1",
+      "accent": "#2563eb"
+    },
+    "highContrast": {
+      "surface": "#000000",
+      "surfaceAlt": "#161616",
+      "border": "#ffff00",
+      "text": "#ffffff",
+      "muted": "#f8fafc",
+      "accent": "#ffff00",
+      "success": "#00ff7f",
+      "warning": "#ffbf00",
+      "danger": "#ff3b30"
+    }
+  },
+  "view": {
+    "type": "stack",
+    "padding": 14,
+    "gap": 10,
+    "background": "theme.surface",
+    "border": "theme.border",
+    "radius": 12,
+    "children": [
+      {
+        "type": "row",
+        "align": "center",
+        "justify": "between",
+        "gap": 8,
+        "padding": 0,
+        "children": [
+          {
+            "type": "stack",
+            "gap": 2,
+            "padding": 0,
+            "children": [
+              {
+                "type": "text",
+                "text": "{{params.title}}",
+                "variant": "title",
+                "color": "theme.text"
+              },
+              {
+                "type": "text",
+                "text": "{{params.subtitle}}",
+                "variant": "small",
+                "tone": "muted"
+              }
+            ]
+          },
+          {
+            "type": "badge",
+            "text": "{{i18n.realtime}}",
+            "tone": "accent"
+          }
+        ]
+      },
+      {
+        "type": "stack",
+        "padding": 10,
+        "gap": 4,
+        "radius": 8,
+        "background": "theme.surfaceAlt",
+        "border": "theme.border",
+        "children": [
+          {
+            "type": "text",
+            "text": "{{i18n.metric}} · {{i18n.sdkBadge}}",
+            "variant": "caption",
+            "tone": "muted"
+          },
+          {
+            "type": "value",
+            "binding": "primary",
+            "variant": "metric",
+            "tone": "accent",
+            "precisionParam": "decimals",
+            "showUnit": true,
+            "showQuality": true
+          },
+          {
+            "type": "bar",
+            "binding": "primary",
+            "min": 0,
+            "max": 100,
+            "tone": "accent"
+          }
+        ]
+      },
+      {
+        "type": "row",
+        "align": "center",
+        "justify": "between",
+        "gap": 8,
+        "padding": 0,
+        "children": [
+          {
+            "type": "stack",
+            "gap": 2,
+            "padding": 0,
+            "children": [
+              {
+                "type": "text",
+                "text": "{{i18n.threshold}}",
+                "variant": "caption",
+                "tone": "muted"
+              },
+              {
+                "type": "text",
+                "text": "{{params.warningThreshold}} %",
+                "variant": "body",
+                "tone": "warning"
+              }
+            ]
+          },
+          {
+            "type": "stack",
+            "gap": 2,
+            "padding": 0,
+            "children": [
+              {
+                "type": "text",
+                "text": "{{i18n.reference}}",
+                "variant": "caption",
+                "tone": "muted"
+              },
+              {
+                "type": "value",
+                "binding": "reference",
+                "variant": "body",
+                "precisionParam": "decimals",
+                "showUnit": true,
+                "showQuality": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "divider",
+        "color": "theme.border"
+      },
+      {
+        "type": "row",
+        "justify": "between",
+        "align": "center",
+        "gap": 8,
+        "padding": 0,
+        "children": [
+          {
+            "type": "text",
+            "text": "{{i18n.densityLabel}}: {{params.density}}",
+            "variant": "small",
+            "tone": "muted"
+          },
+          {
+            "type": "text",
+            "text": "{{i18n.qualityHint}}: {{params.showQuality}} · {{params.accent}}",
+            "variant": "small",
+            "tone": "muted"
+          }
+        ]
+      }
+    ]
+  }
+}

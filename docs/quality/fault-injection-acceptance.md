@@ -91,3 +91,17 @@
 | 8 | 月库切换失败 | 已提交月不重复、失败月保留补写 | 目标 `raw_202611.db` 被同名目录占据 | `MonthRolloverFailureKeepsFailedMonthQueuedAndReplayIsIdempotent`（`SkippedAppliedBatches=1`，两月各 2 点） |
 | 9 | 聚合任务中途退出 | 未确认窗口保留并在重启回补 | 首个 5 分钟聚合提交后抛取消异常 | `AggregationTaskExitMidRunLeavesPendingWindowsAndRestartBackfillsWithoutDuplicates`（待办保留，重启后 5 分钟/小时聚合完整且不重复） |
 | 10 | 备份过程中写入数据 | 备份可校验、可恢复、数据一致 | 持续写真实历史库与 spool 同时执行真实备份 | `BackupWhileHistoryAndSpoolAreWrittenVerifiesAndRestoresConsistentData`（校验通过、恢复 `Ok`、`integrity_check=ok`、恢复 spool 补传成功） |
+
+## 6. 主备高可用故障演练专项（P1-18）
+
+P1-18 在既有主备、租约、心跳、见证节点与接管能力上增加真实故障演练与可归档报告，验收记录见 [p1-18-ha-fault-drill-acceptance-2026-12-26.md](p1-18-ha-fault-drill-acceptance-2026-12-26.md)。演练矩阵覆盖 15 个场景：主节点断电/进程被杀/网络隔离、备节点网络隔离、两节点同时失联、见证不可用、时钟偏移、租约超时、数据库/网关连接断开、网络恢复重新加入、双主风险，以及接管期间控制请求/报警事件/历史写入。验收标准 8 项：单写者、接管状态明确、失败不抖动、旧主被 fence、控制不重复、报警不重复、日志/接口可确认、报告可归档校验。
+
+| 能力 | 自动化验收 |
+| --- | --- |
+| 真实双进程故障演练 | `Scada.Server.Tests`：`HaTakeoverSimulationTests`（共享文件见证 + 双向 TCP 代理 + `Process.Kill` + 重启回归 + 网关握手重定向 + 控制/报警/历史一致性 + API 归档/读取/磁盘校验），1/1 通过 |
+| 确定性故障注入 | `HaCoordinatorFaultDrillTests`：时钟偏移/租约边界、接管时数据库断开重试不抖动且任期不变、双实例时钟偏差内无双主，3/3 通过 |
+| 演练报告归档 | `HaFaultDrillArchiveTests`：JSON/Markdown/`checksums.sha256`、列表/读取/校验、篡改拒绝、无效/重复报告拒绝，2/2 通过 |
+| 归档接口 | `GET /api/ha/fault-drills`、`GET /api/ha/fault-drills/{id}`、`POST /api/ha/fault-drills/archive`；`global-system` 权限、写分类、`OperationLog` 审计；OpenAPI 契约 `api:types:check` 通过（59 个契约文件一致，509/919 有响应类型） |
+| 报告归档目录 | `<StateDir>/fault-drills/ha-fault-drill-<时间>-<Id>/`：`ha-fault-drill.json`、`ha-fault-drill.md`、`checksums.sha256`；原子落盘，保留最近 100 份 |
+
+运行脚本/CI 建议直接按类过滤 `HaTakeoverSimulationTests`、`HaCoordinatorFaultDrillTests`、`HaFaultDrillArchiveTests`；双进程用例在测试机约 1–2 分钟。演练为单机多进程共享见证与代理模拟，生产上线前仍需在真实双机执行预检与切换演练并导出报告外置归档。

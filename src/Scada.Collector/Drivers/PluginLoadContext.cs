@@ -14,6 +14,7 @@ namespace Scada.Collector.Drivers;
 internal sealed class PluginLoadContext(string pluginRoot, DriverPluginPolicy policy, ILogger log) : AssemblyLoadContext(isCollectible: true)
 {
     private readonly string _pluginRoot = pluginRoot;
+    public string RootPath => _pluginRoot;
 
     protected override Assembly? Load(AssemblyName assemblyName)
     {

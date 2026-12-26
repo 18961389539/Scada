@@ -1,12 +1,26 @@
 # 构建与测试基线快照（2026-12）
 
 > 对应 R0-2。目的：在启动 M1/M2 改造前记录一份可对比的构建、测试与代码规模基线；后续每个里程碑结束时按同一口径复测并追加到本文件。
-> 运行环境（历史测量时）：Windows 11 / PowerShell 7.6.4，本机 `.NET SDK 10.0.302 / 10.0.103 / 8.0.425`（当时 `global.json` 固定 `10.0.401`，见 §2 说明），Node 未安装 `web/node_modules`。
-> 校准（2026-12-25）：当前 `global.json` 已固定 `10.0.302`（`rollForward: latestPatch`），本机已安装 `10.0.302`，上述 `10.0.401` 与“仓库目录外执行 dotnet”均为历史测量时的环境描述，不再适用于当前基线。
+> 运行环境（2026-12 历史测量）：Windows 11 / PowerShell 7.6.4，Node 未安装 `web/node_modules`；SDK 版本以仓库根 `global.json` 为唯一事实来源（当前 .NET SDK 与生成基线见下方自动生成块），本历史快照不再重复声明旧 SDK 号。
+> 历史记录（不参与当前基线）：本文件 §1～§5 的代码规模、测试声明数与构建耗时是 2026-12-19 的测量快照，仅用于趋势对比；当前提交号、SDK、迁移状态与三轴任务状态以文首自动生成块及 `docs/quality/status.md` 为准。
+
+<!-- BEGIN GENERATED:baseline-current -->
+> 自动生成，勿手改；唯一状态来源：`docs/quality/status/task-status.json`；生成器：`tools/ci/generate-status-docs.mjs`。
+> 当前统一基线：`main@faf45d8` · 版本 `0.1.0` · 构建时间 `2026-12-26T03:28:27Z` · .NET SDK `10.0.302`（与 `global.json` 一致） · 迁移 Config `35` / Runtime `35` / History `1`。
+> 三轴口径：**代码已完成**（实现与代码审查）≠ **模拟器已通过**（自动化测试/模拟器/CI）≠ **真实现场已通过**（固定机/真实设备/真实 Ubuntu/现场证据）；现场待验证的项目不得表述为“生产已验收”。
+
+| 当前项 | 值 | 来源 |
+|---|---|---|
+| 统一基线提交 | `main@faf45d8` | `build-info.json` |
+| 版本 / 构建时间 | `0.1.0` / `2026-12-26T03:28:27Z` | `build-info.json` |
+| .NET SDK | `.NET SDK 10.0.302`（`global.json` sdk.version，rollForward=`latestPatch`） | `global.json` |
+| 迁移状态 | Config 35（`20261226001013_AddScriptPublicationSignature`）/ Runtime 35（`20261226000937_AddScriptExecutionIsolationAudit`）/ History 1（`20261213121037_InitialHistory`） | `tools/migration-baseline/manifest.json` |
+| 测试 / CI 状态 | 以 `docs/quality/status/task-status.json` 的 `ciJobs` 绑定与 CI 产物 `ci-status.json` / `VERSION_ACCEPTANCE_SUMMARY.md` 为准 | `tools/ci/generate-status-docs.mjs --ci-status` / `tools/ci/generate-acceptance-summary.mjs` |
+<!-- END GENERATED:baseline-current -->
 
 ## 1. 代码基线
 
-- Git：`main` @ `a1d8c3c`（浅克隆），基线测量时叠加本次 M0/R1 改动（未提交）。
+- Git：历史测量时基线为路线图早期起点（旧提交号已清理，不再作为当前基线）；当前统一基线见文首自动生成块与 `build-info.json`。
 - 后端源码：`src/` 下 800 个 `.cs/.xaml` 文件，155,378 行（不含 `bin/obj`）。
 - 后端测试：`tests/` 下 351 个 `.cs` 文件，49,081 行。
 - 前端：`web/src` 372 文件 / 102,693 行；`web/tests` 187 文件 / 28,118 行（Playwright 179 个 spec、Vitest 74 个文件）。
@@ -48,7 +62,7 @@
 | 结果 | 0 警告 / 0 错误 |
 | 全量构建耗时（首次/干净还原后） | 约 85 s（8 核开发机，冷启动） |
 | 增量构建耗时 | 约 18 s |
-| 已知环境坑（历史测量时） | ① 当时 `global.json` 固定 `10.0.401`，本机缺失时需在仓库目录外执行 `dotnet`；现已改为 `10.0.302` 且本机已安装；② `System.CodeDom 6.0.0` / `System.IO.Packaging 8.0.1` 的 buildTransitive 警告在 net10.0 下会被当错误，必须传 `-p:SuppressTfmSupportBuildWarnings=true` |
+| 已知环境坑（历史测量时） | ① 历史测量时曾出现 `global.json` 与已安装 SDK 不一致，现已统一为 `global.json` 当前值并由 `check-dotnet-version.mjs` 门禁校验；现已改为 `10.0.302` 且本机已安装；② `System.CodeDom 6.0.0` / `System.IO.Packaging 8.0.1` 的 buildTransitive 警告在 net10.0 下会被当错误，必须传 `-p:SuppressTfmSupportBuildWarnings=true` |
 
 本次改动后定向验证（2026-12-19）：
 
@@ -85,7 +99,7 @@
 ## 5. 复现步骤
 
 ```powershell
-# 在仓库目录外执行（绕开 global.json 对 10.0.401 的固定要求）
+# 在仓库根目录执行（global.json 由 CI 与 check-dotnet-version.mjs 统一校验）
 dotnet build D:\code\scada\Scada.sln -c Release --no-restore --nologo -p:SuppressTfmSupportBuildWarnings=true
 dotnet test  D:\code\scada\tests\Scada.Core.Tests\Scada.Core.Tests.csproj -c Release --no-build --nologo
 
@@ -125,3 +139,5 @@ npm run api:types:check
 | 2026-12-22 | 评审项 03 操作审计增加持久化失败补偿机制：新增 `ControlAuditService`/`ControlAuditOutbox`/`ControlAuditRecoveryService`（运行库写入失败时落本地原子补偿队列，后台每 5 秒幂等补写，只写审计不重放设备动作）；每条控制请求分配 `CommandId`，设备写入前持久化意图、完成后记录结果，`OperationLog` 新增 `EventPhase` 与唯一索引 `(CommandId, EventPhase)`（迁移 `AddControlAuditRecovery`）；高风险数值/文本/点动按下在意图无法持久化时拒绝下发，点动释放与声光保留紧急放行；执行异常与重启遗留 Intent 补记 `Unknown` 结果；健康探测暴露待补偿数量/最早积压时间；移除控制审计路径多余的配置库访问并补齐英文翻译；新增 `ControlAuditRecoveryTests` 6 例；验证结果：隔离副本 `ControlAuditRecoveryTests` 6/6 通过（运行库只读落补偿/重启恢复/自动补写/幂等不重复/设备写入 0/Unknown/高风险拒绝与紧急放行），相关文件中文提示英文对照与占位符校验 0 缺项；`HundredQueuedRecoveryLeasesDrainWithoutDeadlock` 复测通过（96% CPU 并发负载下 100/100），`Scada.Server` 全量构建被并行会话在途错误（AlarmFloodEndpoints/IndustryPack/ProjectPrecheck）阻断，本项 Health 文件无编译错误 |
 | 2026-12-22 | 评审建议五 统一三档工业级性能验收基准并建立 12 类故障注入验收矩阵：新增 `EnduranceBaseline.cs`（基准唯一来源：小型 10 设备/1,000 测点/3 实时客户端/8h、中型 50/10,000/10/72h、大型 200/50,000/30/168h；平均 CPU 分别 <40%/<60%/<70%、页面实时延迟 P95 分别 <300/<500/<1000ms；三档均稳态内存增长≤10%、未解释数据丢失/重复控制/未处理异常/进程崩溃=0；固定负载：采集周期分布小型 500ms×30%+1000ms×50%+2000ms×20%、中型 1000ms×30%+2000ms×40%+5000ms×30%、大型 2000ms×20%+5000ms×40%+10000ms×40%，历史存储比例 50%（500/5,000/25,000 点），测点变化率 20%，历史库初始 0 行，模拟网络延迟 5/10/20ms，长时用例归档参数 50ms/256/内存 20 万条/128MB/暂存 256MB；负载指纹 `9A52159B401D0B39`/`E029A5C9D64BBE42`/`EA23F1E676EAC606`）；新增 `EnduranceWorkload.cs`（`NetworkLatencyDriver`/`ChangeRateDriver`/`WorkloadDriverFactory`），`LongRunningAcquisitionTests` 按设备周期分布驱动并在报告写入负载指纹、基准规模、周期分布、历史存储比例、变化率、初始行数、模拟网络延迟计数器；`EnduranceProfile` 对齐基准（实时客户端 3/10/30、历史归档 500/5,000/25,000），`EnduranceMonitor` 拆分「未处理异常」「进程崩溃」门、CPU 与端到端延迟按档位阈值判定；新增 `PowerLossFaultTests`（PLC 断电隔离，其他设备持续采集）、`StorageFaultTests`（SQLITE_BUSY 锁定期间 spool 暂存解锁补传零丢失零重复；SQLITE_FULL 写满时 `SystemWatch` 告警 `history_writer_degraded`、内存有界、损失明确记录且 Unaccounted=0、恢复后继续写入）、`ConfigSnapshotCorruptionTests`（配置库损坏拒绝加载并保留上次可用快照）、`AiInterfaceFailureTests`（AI 接口持续 500 时核心业务正常）、`web/tests/browser-crash-recovery.spec.ts`（页面渲染进程崩溃后新开浏览器上下文凭持久化存储自动进入 /realtime 并恢复刷新、会话有效），`web/tests/endurance-latency.spec.ts` 页面 P95 门按 `SCADA_ENDURANCE_PAGE_P95_MS` 或 `SCADA_ENDURANCE_SCALE` 取 300/500/1000ms；`endurance-scenarios.json` 正式场景扩至 14 个（本次新增断电/数据库锁定/磁盘写满 3 个，`EnduranceReportIntegrityTests` 同步），新增 `EnduranceBaselineTests` 锁定基准表、固定负载与指纹；新增 `docs/quality/fault-injection-acceptance.md`（三档基准表+固定负载口径+12 类故障注入验收矩阵与用例映射），更新 `docs/quality/endurance-testing.md`；验证结果：`Scada.Data.Tests`/`Scada.Server.Tests` 相关项目构建 0 错误，`EnduranceBaselineTests` 6/6、`PowerLossFaultTests` 1/1、`StorageFaultTests` 2/2、`ConfigSnapshotCorruptionTests` 1/1、`AiInterfaceFailureTests` 1/1、`browser-crash-recovery.spec.ts` 1/1（Edge，44.2s）、`endurance-latency.spec.ts` 1/1（Edge，1.0m）、`Scada.Endurance.Tests` regression 全量 37/37 通过；正式 small/medium/large 8h/72h/168h 仍需在固定测试机标定后回填正式标准 |
 | 2026-12-22 | 改进项 18 配置管理增加版本对比与回滚：配置库统一版本模型 `ConfigVersion` 新增 `ChangeReason`/`PreviousVersionId`（迁移 `AddConfigVersionReasonAndLineage`，旧行回填 Note）、新增 `ConfigVersionStore`；`ProjectPackage` 支持旧版工程包自动兼容并列兼容升级项，`ProjectService` 在发布/导入/回滚前自动追加 `pre-publish`/`pre-import`/`pre-rollback` 快照、追加统一版本并校验目标版本完整性，审计记录操作人与变更原因（`ProjectFormat.Json` 保留中文）；新增 `ProjectDiffRows` 输出对象/属性/原值/新值逐属性差异，`ProjectPrecheck` 输出配置合法性、删除测点引用、版本完整性、旧包兼容、发布前快照、失败原子性、历史与控制隔离、操作人审计 8 项预检查及保证声明；`ProjectDeleteApplier` 删除测点前扫描画面草稿/已发布画面/图库模板/报警规则/顺控/配方/控制策略/计算任务/报表模板/产线/声光面板/SPC/追溯/检验标准/计算测点全部引用并列出全部位置，同时忽略同次删除的计算测点依赖；`TagUsageService` 扩展 `CategoryLabel`/`Describe`/`DescribeAll` 与新增模块的引用扫描、批量替换保护；`ProjectEndpoints` 导入请求保留原始 JSON 以识别旧包并支持版本原因过滤/响应；前端 `ProjectView` 增加差异表、快照/回滚/导入原因输入、版本变更原因列、预检查与残留引用/兼容升级展示，补齐中英文文案；`docs/configuration-planes.md` 新增 2.1 节；新增 `ConfigVersionAcceptanceTests` 4 例覆盖任意两版本/反向/current 差异、删除被引用测点全引用位置与非法回滚阻断、非法配置阻断与运行时重载失败旧快照继续运行、旧包兼容与回滚不回滚历史生产数据且不自动执行历史控制动作；验证结果：真实仓库 `ConfigVersionAcceptanceTests` 4/4、`ProjectApiTests` 19/19、`Scada.Data.Tests` 46/47（1 例并行会话 OEE 运行表未入清理目录既有失败），`TagUsageTests` 8/9（1 例并行会话画面发布警告确认既有失败），`LocalizationTests` 4/5（本项新增提示已补英文并清理 `i18n-baseline.json` 中 `规则 #{0}`、`BaselineCeiling` 614→613；覆盖门禁被并行会话 423 条未翻译新增提示阻断，本项条目不在其中），前端 `i18n:check`（6898 keys/426 files）、改动文件 `eslint`、`npm run build-only` 通过；`vue-tsc` 对改动 `ProjectView.vue`/`api/project.ts` 无报错（并行会话其他文件既有错误）；真实 `Scada.Server`/`Scada.Server.Tests` 构建通过 |
+
+| 2026-12-26 | 清理路线图/验收文档漂移：新增 `docs/quality/status/task-status.json` 单一状态来源与 `tools/ci/generate-status-docs.mjs` 自动生成基线块（提交号、SDK、迁移、三轴任务状态），历史测量数据明确标注为历史快照 |

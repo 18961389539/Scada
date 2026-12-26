@@ -129,6 +129,7 @@ Prometheus 文本接口 `/metrics` 与 OTLP Meter（`Scada.Collector`、`Scada.O
 | 系统 | `scada_db_connection_pool_max_connections`、`scada_db_operations_total` | 数据库连接池配置与关键操作 |
 | 系统 | `scada_signalr_connections`、`scada_signalr_websocket_messages_in/out_total`、`..._per_second` | SignalR 连接与消息速率（Hub filter + 实际出站发送） |
 | 系统 | `scada_disk_free_bytes`、`scada_disk_total_bytes`、`scada_disk_free_ratio`、`scada_backup_last_success_timestamp_seconds`、`scada_backup_last_drill_ok`、`scada_certificate_min_days_to_expiry`、`scada_certificates_expiring/expired` | 磁盘、备份、证书 |
+| SLO | `scada_slo_device_online_ratio`、`scada_slo_collection_timeout_rate`（明细 `scada_collector_poll_timeouts_total{protocol}`）、`scada_slo_history_write_latency_ms`、`scada_slo_alarm_ack_delay_seconds`、`scada_slo_control_success_rate`、`scada_gateway_pending_batches_total`、`scada_history_days_until_disk_warn`、`scada_certificate_min_days_to_expiry` | 现场 SLO / 阈值 SLI；无样本为 `NaN`；详见 `operator-diagnostics.md` §8 |
 
 ### 6.3 可配置阈值告警
 
@@ -142,6 +143,10 @@ Prometheus 文本接口 `/metrics` 与 OTLP Meter（`Scada.Collector`、`Scada.O
 - `MetricAlertService` 每 15 秒渲染一次 `/metrics` 文本并逐条套用规则，最多保留 500 条命中；命中写入
   `IHealthContributor`（`/health` 告警 code=`metric_threshold_{ruleId}`）。默认规则覆盖控制失败、
   联锁拒绝、历史写入/查询异常、报警洪水、网关死信/积压、缓存积压与磁盘低水位，正常空载不误报。
+- 现场 SLO 与告警增强（任务 7）：`GET /api/metrics/slos` 返回 8 项 SLO 状态/错误预算；每条默认规则与
+  SLO/Worker 告警均绑定处理手册（`runbookId`/`runbookUrl`/`suggestedAction`），并携带评估 TraceId 与
+  `diagnosticBundleUrl`；`GET /api/metrics/runbooks`、`GET /api/metrics/runbooks/{id}` 登录可读。
+  结构化字段、SLO 口径、默认规则表与现场排查流程见 `docs/quality/operator-diagnostics.md` §8。
 
 ### 6.4 现场诊断包
 
@@ -151,5 +156,6 @@ Prometheus 文本接口 `/metrics` 与 OTLP Meter（`Scada.Collector`、`Scada.O
 - `metrics.prom`：导出瞬间完整 Prometheus 指标文本；
 - `metric-thresholds.json`：当前阈值配置与修订；
 - `metric-alerts.json`：最近一次阈值评估与命中项；
+- `runbooks.json`：处理手册目录与逐步处置（`steps`/`suggestedAction`/`relatedMetrics`），与 `metric-alerts.json` 中的 `runbookUrl` 对应；
 - `history-gaps.json`：缺口汇总及逐窗口 `TagId/From/To/Kind/Detail/LostSamples`；
 - 日志读取改为共享读写模式，活动中的 Serilog 日志文件被写句柄占用时不再导致整个诊断包导出失败。

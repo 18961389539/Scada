@@ -59,14 +59,16 @@ public static class HaFaultDrillMatrix
         var acceptance = report.Acceptance ?? [];
         if (scenarios.Count > 0)
         {
-            var duplicate = scenarios.GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+            var duplicate = scenarios.Where(x => x is not null).GroupBy(x => x.Id ?? "", StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault(g => g.Count() > 1);
             if (duplicate is not null) problems.Add($"场景重复：{duplicate.Key}");
             foreach (var scenario in scenarios)
             {
+                if (scenario is null) { problems.Add("场景项为空"); continue; }
                 if (string.IsNullOrWhiteSpace(scenario.Id)) problems.Add("场景缺少 Id");
                 if (string.IsNullOrWhiteSpace(scenario.Name)) problems.Add($"场景 {scenario.Id} 缺少名称");
-                if (scenario.Passed && scenario.Checks.Any(x => !x.Passed))
+                var checks = scenario.Checks ?? [];
+                if (scenario.Passed && checks.Any(x => x is null || !x.Passed))
                     problems.Add($"场景 {scenario.Id} 标记通过但包含失败检查项");
                 if (scenario.DurationMs < 0) problems.Add($"场景 {scenario.Id} 耗时不能为负");
             }
@@ -78,9 +80,15 @@ public static class HaFaultDrillMatrix
 
         if (acceptance.Count > 0)
         {
-            var duplicate = acceptance.GroupBy(x => x.Code, StringComparer.OrdinalIgnoreCase)
+            var duplicate = acceptance.Where(x => x is not null).GroupBy(x => x.Code ?? "", StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault(g => g.Count() > 1);
             if (duplicate is not null) problems.Add($"验收项重复：{duplicate.Key}");
+            foreach (var item in acceptance)
+            {
+                if (item is null) { problems.Add("验收项为空"); continue; }
+                if (string.IsNullOrWhiteSpace(item.Code)) problems.Add("验收项缺少 Code");
+                if (string.IsNullOrWhiteSpace(item.Description)) problems.Add($"验收项 {item.Code} 缺少说明");
+            }
         }
         else
         {
@@ -95,16 +103,20 @@ public static class HaFaultDrillMatrix
 
     public static bool CoversFullMatrix(HaFaultDrillReport report)
     {
-        var scenarioIds = (report.Scenarios ?? []).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var acceptanceCodes = (report.Acceptance ?? []).Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scenarioIds = (report.Scenarios ?? []).Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Id))
+            .Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var acceptanceCodes = (report.Acceptance ?? []).Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Code))
+            .Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return RequiredScenarios.All(x => scenarioIds.Contains(x.Id))
             && RequiredAcceptance.All(x => acceptanceCodes.Contains(x.Code));
     }
 
     public static IReadOnlyList<string> MissingForFullMatrix(HaFaultDrillReport report)
     {
-        var scenarioIds = (report.Scenarios ?? []).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var acceptanceCodes = (report.Acceptance ?? []).Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scenarioIds = (report.Scenarios ?? []).Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Id))
+            .Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var acceptanceCodes = (report.Acceptance ?? []).Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Code))
+            .Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return RequiredScenarios.Where(x => !scenarioIds.Contains(x.Id)).Select(x => "scenario:" + x.Id)
             .Concat(RequiredAcceptance.Where(x => !acceptanceCodes.Contains(x.Code)).Select(x => "acceptance:" + x.Code))
             .ToArray();
@@ -342,6 +354,7 @@ public sealed class HaFaultDrillArchive
             problems.Add("缺少 checksums.sha256");
             return;
         }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in File.ReadAllLines(checksums))
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
@@ -352,6 +365,16 @@ public sealed class HaFaultDrillArchive
             }
             var expected = line[..64];
             var file = line[65] is ' ' or '*' ? line[66..] : line[65..].TrimStart();
+            if (string.IsNullOrWhiteSpace(file))
+            {
+                problems.Add("checksums.sha256 包含空路径");
+                continue;
+            }
+            if (!seen.Add(file))
+            {
+                problems.Add($"checksums.sha256 包含重复路径：{file}");
+                continue;
+            }
             var path = Path.GetFullPath(Path.Combine(directory, file));
             if (!path.StartsWith(Path.GetFullPath(directory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
@@ -367,6 +390,9 @@ public sealed class HaFaultDrillArchive
             if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
                 problems.Add($"摘要不符：{file}");
         }
+        foreach (var required in new[] { JsonFileName, MarkdownFileName })
+            if (!seen.Contains(required))
+                problems.Add($"checksums.sha256 缺少条目：{required}");
     }
 
     private static string RenderMarkdown(HaFaultDrillReport report, byte[] jsonBytes)

@@ -1,6 +1,6 @@
 # 架构说明
 
-> 适用基线：`main` @ `d8379bd`（2026-12-25，迁移链与落地步骤见 `docs/quality/landing-plan-2026-12-25.md`；`a1d8c3c` 为 2026-12 历史起点）；随代码演进更新。本文只描述当前事实，不写未来设想（路线图见 `docs/roadmap.md`）。
+> 适用基线：`main` @ `faf45d8`（当前统一基线以 `build-info.json` 与 `docs/quality/status.md` 为准；迁移链与落地步骤见 `docs/quality/landing-plan-2026-12-25.md`）；随代码演进更新。本文只描述当前事实，不写未来设想（路线图见 `docs/roadmap.md`）。
 
 ## 1. 定位与运行形态
 
@@ -96,7 +96,7 @@ Scada 是一套单站点优先的工业监控平台，由以下进程/组件构�
   1. 部署平面：站点配置文件 `data/appsettings.Site.json`、环境变量、命令行（数据目录、JWT 密钥、监听地址、HA、备份口令等本机项，不进备份）。
   2. 厂级运营组态：配置库（测点/设备、报警规则、画面、计算任务、权限、工厂日历）。
   3. 运行时：运行库与历史库（报警事件、回执、审计、历史数据）。
-- 备份恢复（P1-16）：`BackupService` 生成包含三库/历史/HMI/配方/脚本/驱动协议/模板/权限/证书引用、`manifest.json`、`checksums.sha256`、`restore-plan.json` 的完整包；恢复闭环执行版本与迁移兼容校验、文件完整性、预演、当前环境回滚点、迁移、数量/关键关系校验、自动健康检查与失败回滚。`tools/Scada.BackupTool` 提供 `verify` / `plan` / `drill` / `restore`（`--replace` 原地替换）/ `reencrypt`，在线接口提供只读 `POST /api/maintenance/backups/{fileName}/restore-plan`；详见 `docs/backup-recovery.md`。主备复制与密钥环说明见 `docs/high-availability.md`。
+- 备份恢复（P1-16）：`BackupService` 生成包含三库/历史/HMI/配方/脚本/驱动协议/模板/权限/证书引用、`manifest.json`、`checksums.sha256`、`restore-plan.json` 的完整包；恢复闭环执行版本与迁移兼容校验、文件完整性、预演、当前环境回滚点、迁移、数量/关键关系校验、自动健康检查与失败回滚。`BackupDrillScheduler` 独立执行周完整性校验与月度隔离恢复（恢复后抽查趋势/报警/报表/权限/追溯，记录 RPO/RTO，失败自动生成 `backup-issue-tickets.json` 问题单），`BackupOfflineRoot` 保存加密离线副本。`tools/Scada.BackupTool` 提供 `verify` / `plan` / `drill` / `restore`（`--replace` 原地替换）/ `keycheck` / `reencrypt`，在线接口提供只读 `POST /api/maintenance/backups/{fileName}/restore-plan`；详见 `docs/backup-recovery.md`。主备复制与密钥环说明见 `docs/high-availability.md`。
 - 跨库约定：查询不做跨库 `JOIN`/`ATTACH`，分库取数后按稳定 ID 组合；跨库写操作保存阶段进度与可重试标识（审计发件箱 `SourceId` 幂等 + `Attempts/NextAttemptTs`、网关收件箱认领与 `ProcessedThrough`、历史 `(TagId,Ts)` 幂等）。审计发件箱暴露积压条数与最老待投递时间（`AuditOutboxHealthSnapshot.OldestPendingTs`，健康告警与 `/metrics` 的 `scada_audit_outbox_*`）。
 - 一致性对账与故障隔离（P0-7/P0-8）：`ConsistencyService` 每 60 秒只读检查审计发件箱超时积压、网关 Outbox 序号连续性与孤立控制命令，结果落 `ConsistencyChecks`（每类唯一一行）；`/api/consistency/checks` 只读、`/api/consistency/repair` 需系统权限且按 `CorrelationId` 幂等并写 `OperationLog` 审计，网关序号缺口只报告等待重传、不补造数据。`WorkerHealthRegistry` 按核心安全/核心数据/非核心分级登记后台服务，`/ready` 在核心熔断时返回 503 摘流，非核心（AI/报表）失败不影响就绪。
 - 工程变更（`ProjectService` / `ProjectPlanner` / `ProjectApplier`）：导出、导入、版本快照与回滚共用“预览 → 校验基准 → 事务应用 → 发布”流程；预览凭据绑定现场基线 SHA、目标包内容、方向与冲突策略，期间任何配置变化都返回 409 要求重新预览。发布结果把“配置已保存”（版本落库）、“运行时已加载”（重载成功）、“网关已应用”（各启用网关已确认当前配置修订）分为三个阶段展示。预览与回滚响应附 `ProjectImpactAnalyzer` 计算的影响面（受影响的可写点、在用配方、运行画面、报警规则、活动批次）；回滚完成后返回 `ProjectRollbackVerification`，核对运行快照版本、设备连接、网关应用状态，并确认站点级监听地址与本机凭据保持原值（部署平面与本机凭据不进入工程包、不被回滚覆盖）。

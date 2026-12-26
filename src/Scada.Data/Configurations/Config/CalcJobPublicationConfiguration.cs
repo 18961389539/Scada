@@ -16,6 +16,11 @@ public sealed class CalcJobPublicationConfiguration : IEntityTypeConfiguration<C
         entity.HasIndex(x => x.JobId);
         entity.Property(x => x.UserName).HasMaxLength(100);
         entity.Property(x => x.Approver).HasMaxLength(100);
+        entity.Property(x => x.ScriptHash).HasMaxLength(64);
+        entity.Property(x => x.LibraryHash).HasMaxLength(64);
+        entity.Property(x => x.Signature).HasMaxLength(2048);
+        entity.Property(x => x.SigningKeyId).HasMaxLength(64);
+        entity.Property(x => x.ApprovalStatus).HasMaxLength(32);
         entity.HasOne<CalcJob>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.Cascade);
     }
 }

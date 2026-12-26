@@ -73,7 +73,8 @@ public static partial class AiFaultDiagnosis
             var k = report.Kpi;
             var refs = new List<AiFaultDiagnosisRecordRef>();
             var corrections = await rt.ProductionCountCorrections.AsNoTracking()
-                .Where(x => x.LineId == line.Id && x.PeriodFrom < to && x.PeriodTo > from)
+                .Where(x => x.LineId == line.Id && x.PeriodFrom < to && x.PeriodTo > from
+                    && (x.Status == CorrectionApprovalStatuses.Approved || x.Status == ""))
                 .OrderBy(x => x.PeriodFrom).ThenBy(x => x.Id).Take(MaxEvidenceRecords + 1).ToListAsync(ct);
             corrCount += corrections.Count;
             foreach (var c in corrections.Take(MaxEvidenceRecords))

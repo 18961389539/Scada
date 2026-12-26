@@ -7,7 +7,9 @@ param(
   [Parameter(Mandatory)][string]$InstallRoot,
   [string]$Version = (Get-Date -Format 'yyyyMMddHHmmss'),
   [switch]$RequireSignature,
-  [string]$PublicKeyPath = ''
+  [string]$PublicKeyPath = '',
+  [string]$ScriptUser = 'ScadaScript',
+  [switch]$SkipScriptIsolation
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ScadaService.Common.ps1')
@@ -27,6 +29,10 @@ Stop-Service $meta.ServiceName
 $snapshot = Save-DbSnapshot $meta.DataPath
 @{ Release = $previous; Snapshot = $snapshot } | ConvertTo-Json | Set-Content (Join-Path $InstallRoot 'previous.json')
 Set-CurrentRelease -InstallRoot $InstallRoot -Release $release
+if (-not $SkipScriptIsolation) {
+  & (Join-Path $PSScriptRoot 'Install-ScadaScriptIsolation.ps1') -InstallRoot $InstallRoot -DataPath $meta.DataPath `
+    -ServiceName $meta.ServiceName -ScriptUser $ScriptUser
+}
 Start-Service $meta.ServiceName
 try { Wait-Healthy -Port $meta.Port; Write-Host "已升级到 $Version（上一版本 $previous）" }
 catch { Write-Warning "新版本未就绪，自动回滚：$_"; & (Join-Path $PSScriptRoot 'Rollback-ScadaService.ps1') -InstallRoot $InstallRoot -RestoreDatabase; exit 1 }

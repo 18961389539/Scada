@@ -81,7 +81,10 @@ public sealed partial class PostgresHistoryBackend
     public async Task<HistoryBackendStatusView> GetStatusAsync(CancellationToken ct = default)
     {
         var generatedAt = _clock();
+        var readiness = PostgresProductionReadiness.Evaluate(ReadinessEvidenceRoot, _serverInfo?.Major, _serverInfo?.Version, generatedAt);
+        RefreshCapabilities(readiness);
         var capabilities = Capabilities;
+        var experimental = !readiness.ProductionOptional;
         var capabilityItems = HistoryBackendCapabilityCatalog.ForPostgres(capabilities);
         List<PostgresPartitionInfo> partitions;
         try
@@ -104,13 +107,17 @@ public sealed partial class PostgresHistoryBackend
         foreach (var corrupt in archiveStatuses.Where(x => x.Status == PostgresHistoryArchive.StatusCorrupt))
             warnings.Add($"pg_history_archive_corrupt: 归档 {corrupt.ArchiveId} 校验异常：{corrupt.Error ?? "状态为 Corrupt"}");
         warnings.AddRange(backup.Warnings);
+        if (experimental)
+            warnings.Add($"pg_production_admission_pending: {readiness.Summary}；证据目录 {readiness.EvidenceRoot}，准入条件见 docs/postgresql-history-operations.md");
         return new HistoryBackendStatusView(
             generatedAt,
             "postgresql",
-            "PostgreSQL（可选实验后端）",
-            Experimental: true,
-            SupportLevel: "experimental",
-            ExperimentalNotice,
+            experimental ? "PostgreSQL（可选实验后端）" : "PostgreSQL（生产可选后端）",
+            Experimental: experimental,
+            SupportLevel: readiness.SupportLevel,
+            experimental
+                ? ExperimentalNotice + " " + readiness.Summary + "。"
+                : $"PostgreSQL 已满足生产可选准入（{readiness.ServerVersion ?? "unknown"}，{readiness.Summary}）；SQLite 仍为默认历史后端，本后端保持显式开启（History:Backend=postgresql）。",
             capabilities,
             capabilityItems,
             "PostgreSQL 分区表：HistoryValue / Agg5Min / AggHour 按 UTC 月 RANGE(Ts) 分区，附元数据表",

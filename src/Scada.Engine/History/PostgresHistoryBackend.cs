@@ -25,25 +25,26 @@ public sealed partial class PostgresHistoryBackend : IHistoryBackend, IHistoryAg
     private readonly ConfigurableHistoryRetentionPolicy _policy;
     private readonly ILogger _logger;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly (int Major, string Version)? _serverInfo;
+    private HistoryBackendCapabilities _capabilities;
     private long _skippedAppliedBatches;
 
     public PostgresHistoryArchive Archive { get; }
     public PostgresHistoryBackupService Backups { get; }
 
-    public HistoryBackendCapabilities Capabilities { get; } = new(
-        ProviderId: "postgresql",
-        SupportsRaw: true,
-        SupportsFiveMinuteAggregates: true,
-        SupportsHourAggregates: true,
-        SupportsRetentionPreview: true,
-        SupportsArchive: true,
-        SupportsBackupPacking: true,
-        SupportsReplication: false,
-        SupportsIdempotentBatchWrite: true,
-        SupportsCompression: true,
-        SupportsPartitioning: true,
-        SupportsConcurrentQueries: true,
-        Experimental: true);
+    /// <summary>
+    /// 能力声明。Experimental 由生产可选准入门禁推导：证据目录 6 项证据全部通过且匹配当前服务器主版本时为 false
+    /// （supportLevel=production-optional），否则保持 true（实验后端）。GetStatusAsync 会按最新证据刷新。
+    /// </summary>
+    public HistoryBackendCapabilities Capabilities => Volatile.Read(ref _capabilities);
+
+    internal (int Major, string Version)? ServerInfo => _serverInfo;
+
+    public int? ServerMajor => _serverInfo?.Major;
+
+    public string? ServerVersion => _serverInfo?.Version;
+
+    internal string ReadinessEvidenceRoot => PostgresProductionReadiness.ResolveEvidenceRoot(_settings);
 
     public long SkippedAppliedBatches => Interlocked.Read(ref _skippedAppliedBatches);
 
@@ -57,8 +58,49 @@ public sealed partial class PostgresHistoryBackend : IHistoryBackend, IHistoryAg
         _logger = logger ?? NullLogger<PostgresHistoryBackend>.Instance;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         PostgresHistorySchema.EnsureSchema(_connectionString, _clock());
+        _serverInfo = TryDetectServerInfo(_connectionString);
+        var initialReadiness = PostgresProductionReadiness.Evaluate(ReadinessEvidenceRoot, _serverInfo?.Major, _serverInfo?.Version, _clock());
+        _capabilities = CreateCapabilities(experimental: !initialReadiness.ProductionOptional);
         Backups = new PostgresHistoryBackupService(_connectionString, _settings, _logger, _clock);
         Archive = new PostgresHistoryArchive(_connectionString, _settings, _logger, _clock, Backups);
+    }
+
+    private static HistoryBackendCapabilities CreateCapabilities(bool experimental) => new(
+        ProviderId: "postgresql",
+        SupportsRaw: true,
+        SupportsFiveMinuteAggregates: true,
+        SupportsHourAggregates: true,
+        SupportsRetentionPreview: true,
+        SupportsArchive: true,
+        SupportsBackupPacking: true,
+        SupportsReplication: false,
+        SupportsIdempotentBatchWrite: true,
+        SupportsCompression: true,
+        SupportsPartitioning: true,
+        SupportsConcurrentQueries: true,
+        Experimental: experimental);
+
+    private static (int Major, string Version)? TryDetectServerInfo(string connectionString)
+    {
+        try
+        {
+            using var connection = new NpgsqlConnection(connectionString);
+            connection.Open();
+            using var command = new NpgsqlCommand("SELECT current_setting('server_version_num')::int, current_setting('server_version')", connection);
+            using var reader = command.ExecuteReader();
+            return reader.Read() ? (reader.GetInt32(0) / 10000, reader.GetString(1)) : null;
+        }
+        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    private void RefreshCapabilities(PostgresProductionReadinessView readiness)
+    {
+        var expectedExperimental = !readiness.ProductionOptional;
+        if (Capabilities.Experimental != expectedExperimental)
+            Volatile.Write(ref _capabilities, CreateCapabilities(experimental: !readiness.ProductionOptional));
     }
 
     private NpgsqlConnection Open()

@@ -125,3 +125,11 @@
 4. **`/api/history/plan` 边界**：该只读计划接口仍由 SQLite 文件式 `IHistoryQueryPlanner` 生成，PostgreSQL 下的分区/归档状态请查 `/api/maintenance/history/backend`；统一查询接口 `/api/history` 已按后端无关方式工作。
 5. **归档后迟到数据**：当前策略是保留在线迟到分区并在清理中 deferred、再次归档同月拒绝覆盖；若现场频繁出现归档月迟到回补，需要后续评估“归档修订/合并”流程。
 6. **UI 验证范围**：`vue-tsc`、`i18n:check`、API 契约生成已通过；未在本任务执行浏览器端 E2E 截图（其他任务负责前端 E2E 门禁）。
+
+## 8. 后续状态（2026-12-26 生产可选准入闭环）
+
+本记录的历史结论（仍为实验后端、不宣告生产准入）在 2026-12-25 成立。2026-12-26 增设 `PostgresProductionReadiness` 六项证据门禁与
+`Scada.HistoryBenchmark soak/dual-write/capacity/readiness/record-drill`、`Scada.HistoryMigrate preflight`/证据输出，并在运维手册补齐
+72h 长稳、主从切换、PITR、迁移/回切、双写对比与生产容量推荐表；运行时按证据自动在 `experimental` 与 `production-optional` 间切换。
+仓库仍不携带现场证据，当前基线保持 `experimental`；后续现场执行与验收要求见
+[postgresql-production-admission-acceptance-2026-12-26.md](postgresql-production-admission-acceptance-2026-12-26.md)。

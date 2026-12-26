@@ -117,7 +117,10 @@
           :page="manualPage"
           :loading="manualLoading"
           :error="manualError"
+          :can-approve="canApprove"
           @search="loadManualRecords"
+          @approve="row => decideManual(row, true)"
+          @reject="row => decideManual(row, false)"
         />
       </el-tab-pane>
 
@@ -221,9 +224,12 @@
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { useRoute } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { can } from '../access/policies'
-import type { TraceabilityJob } from '../api/traceability'
+import { traceabilityApi, type TraceabilityJob, type TraceabilityManualRecord } from '../api/traceability'
 import { useAuthStore } from '../stores/auth'
+import { errorMessage } from '../api/http'
+import { tr } from '../i18n'
 import { formatTime } from '../utils'
 import TraceabilityFilter from './traceability/TraceabilityFilter.vue'
 import TraceabilityTable from './traceability/TraceabilityTable.vue'
@@ -349,6 +355,7 @@ const {
 })
 
 const canConfigure = computed(() => can(auth.user, 'Configure') && can(auth.user, 'Control'))
+const canApprove = computed(() => can(auth.user, 'Configure'))
 const canControl = computed(() => can(auth.user, 'Control'))
 const tagName = (id: number): string => tags.value.find(tag => tag.id === id)?.name ?? `#${id}`
 
@@ -387,6 +394,32 @@ function openHistory(sn: string): void {
 function onManualSaved(sn: string): void {
   if (tab.value === 'manualRecords') void loadManualRecords(1)
   openHistory(sn)
+}
+
+async function decideManual(row: TraceabilityManualRecord, approve: boolean): Promise<void> {
+  let note = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      tr(approve ? 'businessSemantics.approvalNotePrompt' : 'businessSemantics.rejectionNotePrompt'),
+      tr(approve ? 'businessSemantics.approve' : 'businessSemantics.reject'),
+      {
+        confirmButtonText: tr(approve ? 'businessSemantics.approve' : 'businessSemantics.reject'),
+        cancelButtonText: tr('common.cancel'),
+        inputPlaceholder: tr('businessSemantics.approvalNote')
+      }
+    )
+    note = result.value ?? ''
+  } catch {
+    return
+  }
+  try {
+    if (approve) await traceabilityApi.approveManualRecord(row.id, note || undefined)
+    else await traceabilityApi.rejectManualRecord(row.id, note || undefined)
+    ElMessage.success(tr(approve ? 'businessSemantics.approved' : 'businessSemantics.rejected'))
+    await loadManualRecords(manualPage.value)
+  } catch (requestError) {
+    manualError.value = errorMessage(requestError, tr('traceability.saveFailed'))
+  }
 }
 
 function onJobSaved(): void {

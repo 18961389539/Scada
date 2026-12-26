@@ -92,6 +92,12 @@ public static class ScadaSettingsValidation
         Int(nameof(settings.BackupRetentionDays), settings.BackupRetentionDays, 0, 36_500, "备份保留天数不能为负");
         Int(nameof(settings.BackupKeepLatest), settings.BackupKeepLatest, 1, 1000, "备份至少保留 1 份");
         Int(nameof(settings.FullBackupIntervalHours), settings.FullBackupIntervalHours, 0, 87_600, "全量备份间隔须在 0～87600 小时之间");
+        Int(nameof(settings.BackupVerifyIntervalDays), settings.BackupVerifyIntervalDays, 0, 3_650, "备份完整性校验周期须在 0～3650 天之间（0=关闭）");
+        Int(nameof(settings.BackupIsolatedRestoreIntervalDays), settings.BackupIsolatedRestoreIntervalDays, 0, 3_650, "隔离恢复演练周期须在 0～3650 天之间（0=关闭）");
+        Int(nameof(settings.BackupRpoTargetMinutes), settings.BackupRpoTargetMinutes, 0, 525_600, "备份 RPO 目标须在 0～525600 分钟之间（0=不设目标）");
+        Int(nameof(settings.BackupRtoTargetMinutes), settings.BackupRtoTargetMinutes, 0, 525_600, "备份 RTO 目标须在 0～525600 分钟之间（0=不设目标）");
+        if (!string.IsNullOrWhiteSpace(settings.BackupOfflineRoot) && settings.BackupOfflineRoot.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            Fail("settings.BackupOfflineRoot", nameof(settings.BackupOfflineRoot), "备份离线归档目录包含无效路径字符");
         for (var i = 0; i < settings.BackupTargets.Count; i++)
         {
             var target = settings.BackupTargets[i];
@@ -169,6 +175,14 @@ public static class ScadaSettingsValidation
         Int(nameof(settings.CommandTimeoutMs), settings.CommandTimeoutMs, 1, 600_000, "命令超时须在 1～600000ms 之间");
         Int(nameof(settings.ControlFeedbackPollMs), settings.ControlFeedbackPollMs, 1, 60_000, "控制反馈轮询间隔须在 1～60000ms 之间");
         Int(nameof(settings.ConfigRefreshSeconds), settings.ConfigRefreshSeconds, 1, 3600, "配置刷新周期须在 1～3600 秒之间");
+        Int(nameof(settings.DriverPluginMaxConcurrentOperations), settings.DriverPluginMaxConcurrentOperations, 1, 256, "驱动插件最大并发操作数须在 1～256 之间");
+        Int(nameof(settings.DriverPluginMaxOperationsPerSecond), settings.DriverPluginMaxOperationsPerSecond, 0, 1_000_000, "驱动插件每秒调用配额须在 0～1000000 之间");
+        Int(nameof(settings.DriverPluginFailureThreshold), settings.DriverPluginFailureThreshold, 1, 1_000, "驱动插件异常隔离阈值须在 1～1000 之间");
+        Int(nameof(settings.DriverPluginQuarantineMs), settings.DriverPluginQuarantineMs, 1, 86_400_000, "驱动插件隔离冷却时间须在 1～86400000ms 之间");
+        Int(nameof(settings.DriverPluginMaxPackageFiles), settings.DriverPluginMaxPackageFiles, 1, 10_000, "驱动插件包文件数上限须在 1～10000 之间");
+        Long(nameof(settings.DriverPluginMaxPackageBytes), settings.DriverPluginMaxPackageBytes, 1024, 4L * 1024 * 1024 * 1024, "驱动插件包大小上限须在 1KB～4GB 之间");
+        if (!string.IsNullOrWhiteSpace(settings.HmiComponentRoot) && settings.HmiComponentRoot.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            Fail("settings.hmiComponentRoot", nameof(settings.HmiComponentRoot), "HMI 组件根目录包含无效路径字符");
         // 采集自适应调度/故障隔离：退避上下限颠倒会让重连频率失控，降速倍数为 0 会除零或越界。
         Int(nameof(settings.CollectorReconnectBaseMs), settings.CollectorReconnectBaseMs, 50, 600_000, "采集重连基础退避须在 50～600000ms 之间");
         Int(nameof(settings.CollectorReconnectMaxMs), settings.CollectorReconnectMaxMs, settings.CollectorReconnectBaseMs, 3_600_000, "采集重连最大退避须不小于基础退避且不超过 3600000ms");

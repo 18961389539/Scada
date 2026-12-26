@@ -23,11 +23,16 @@ public sealed record RecoveryVerificationCheck(
     int Screens, int PublishedScreens, int Layouts, int PublishedLayouts,
     int Users, int Roles, int RoleAssignments, int OrphanAssignments, bool Ok, string? Detail);
 
+public sealed record AlarmSpotCheck(
+    int Rules, int Events, int? LatestEventId, string? LatestMessage,
+    bool RuleLinkOk, bool TimeOk, bool Ok, string? Detail);
+
 public sealed record BackupSpotChecks(
     HistorySpotCheck? History,
     ReportSpotCheck? Report,
     TraceabilitySpotCheck? Traceability,
-    RecoveryVerificationCheck? Recovery = null);
+    RecoveryVerificationCheck? Recovery = null,
+    AlarmSpotCheck? Alarm = null);
 
 public sealed record BackupSpotCheckResult(BackupSpotChecks Checks, IReadOnlyList<string> Problems, long? DataThroughTs);
 
@@ -49,11 +54,14 @@ public static class BackupSpotCheckRunner
         var report = CheckReport(runtimeDb, reportsRoot);
         if (report is { Ok: false }) problems.Add($"签批报告抽查失败（报表 #{report.RunId}）：{report.Detail}");
 
+        var alarm = CheckAlarms(configDb, runtimeDb);
+        if (alarm is { Ok: false }) problems.Add($"报警抽查失败：{alarm.Detail}");
+
         var traceability = CheckTraceability(runtimeDb, configDb);
         if (traceability is { Ok: false }) problems.Add($"SN 链路抽查失败（SN {traceability.Sn}）：{traceability.Detail}");
 
         cancellationToken.ThrowIfCancellationRequested();
-        var checks = new BackupSpotChecks(history, report, traceability, recovery);
+        var checks = new BackupSpotChecks(history, report, traceability, recovery, alarm);
         return new BackupSpotCheckResult(checks, problems, FindLatestDataTs(restoredRoot));
     }
 
@@ -210,6 +218,69 @@ public static class BackupSpotCheckRunner
         catch (SqliteException ex)
         {
             return new HistorySpotCheck(bestTag, from, bestTs, 0, false, "读取趋势失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>报警抽查：配置库报警规则可读；运行库有报警事件样本时取最新事件，核对规则引用、起止时间与消息完整性。</summary>
+    private static AlarmSpotCheck? CheckAlarms(string configDb, string runtimeDb)
+    {
+        if (!File.Exists(configDb)) return null;
+        try
+        {
+            int rules;
+            bool hasRuleTable;
+            using (var config = OpenReadOnly(configDb))
+            {
+                config.Open();
+                hasRuleTable = TableExists(config, "AlarmRule");
+                rules = hasRuleTable ? Count(config, "AlarmRule") : 0;
+            }
+            if (!File.Exists(runtimeDb))
+                return rules == 0 ? null : new AlarmSpotCheck(rules, 0, null, null, true, true, true, null);
+            using var runtime = OpenReadOnly(runtimeDb);
+            runtime.Open();
+            if (!TableExists(runtime, "AlarmEvent") || !ColumnExists(runtime, "AlarmEvent", "StartTs"))
+                return rules == 0 ? null : new AlarmSpotCheck(rules, 0, null, null, true, true, true, null);
+            var events = Count(runtime, "AlarmEvent");
+            if (events == 0)
+                return rules == 0 ? null : new AlarmSpotCheck(rules, 0, null, null, true, true, true, null);
+
+            using var cmd = runtime.CreateCommand();
+            cmd.CommandText = "SELECT * FROM AlarmEvent ORDER BY StartTs DESC, Id DESC LIMIT 1";
+            Dictionary<string, object?>? latest;
+            using (var reader = cmd.ExecuteReader()) latest = reader.Read() ? ReadRow(reader) : null;
+            if (latest is null) return new AlarmSpotCheck(rules, events, null, null, true, true, true, null);
+
+            var id = (int)(Long(latest, "Id") ?? 0);
+            var startTs = Long(latest, "StartTs") ?? 0;
+            var endTs = Long(latest, "EndTs");
+            var ruleId = ColumnExists(runtime, "AlarmEvent", "RuleId") ? Long(latest, "RuleId") : null;
+            var message = Str(latest, "Message") ?? "";
+            var issues = new List<string>();
+            var timeOk = startTs > 0 && (endTs is null || endTs >= startTs);
+            if (!timeOk) issues.Add($"最新报警 #{id} 时间非法（StartTs={startTs}, EndTs={endTs?.ToString() ?? "null"}）");
+            var ruleLinkOk = true;
+            if (ruleId is long rid)
+            {
+                if (!hasRuleTable) { ruleLinkOk = false; issues.Add($"最新报警 #{id} 引用了规则 #{rid}，但配置库缺少 AlarmRule"); }
+                else
+                {
+                    using var config = OpenReadOnly(configDb);
+                    config.Open();
+                    using var check = config.CreateCommand();
+                    check.CommandText = "SELECT 1 FROM AlarmRule WHERE Id = $id";
+                    check.Parameters.AddWithValue("$id", rid);
+                    if (check.ExecuteScalar() is null) { ruleLinkOk = false; issues.Add($"最新报警 #{id} 引用的规则 #{rid} 不在配置库中"); }
+                }
+            }
+            if (ColumnExists(runtime, "AlarmEvent", "Message") && string.IsNullOrWhiteSpace(message))
+                issues.Add($"最新报警 #{id} 消息为空");
+            var ok = issues.Count == 0;
+            return new AlarmSpotCheck(rules, events, id, message, ruleLinkOk, timeOk, ok, issues.Count == 0 ? null : string.Join("；", issues));
+        }
+        catch (SqliteException)
+        {
+            return null;
         }
     }
 

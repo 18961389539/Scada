@@ -5,9 +5,9 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import ElementPlus from 'unplugin-element-plus/vite'
 
-// 追溯页按页签/弹窗懒加载的业务块：首屏和安装 PWA 时都不需要，
+// 按页签/弹窗懒加载的业务块：首屏和安装 PWA 时都不需要，
 // 访问对应页签后再由 runtimeCaching 缓存，避免把整页所有面板塞进预缓存。
-const traceabilityLazyChunks = [
+const deferredFeatureChunks = [
   'TraceabilityLifecyclePanel',
   'TraceabilityJobDialog',
   'TraceabilityScanPanel',
@@ -19,7 +19,9 @@ const traceabilityLazyChunks = [
   'TraceabilityBindLotDialog',
   'TraceabilityJobConfigPanel',
   'TraceabilityExportDialog',
-  'TraceabilityVersionDialog'
+  'TraceabilityVersionDialog',
+  'HmiComponentManagerPanel',
+  'BusinessSemanticsView'
 ]
 
 export default defineConfig(({ mode }) => ({
@@ -46,7 +48,7 @@ export default defineConfig(({ mode }) => ({
           '**/editor.worker*',
           '**/zh-*.js',
           '**/en-*.js',
-          ...traceabilityLazyChunks.flatMap(name => [`**/${name}-*.js`, `**/${name}-*.css`])
+          ...deferredFeatureChunks.flatMap(name => [`**/${name}-*.js`, `**/${name}-*.css`])
         ],
         navigateFallback: 'index.html',
         // 实时接口、SignalR 与健康检查必须直连服务端，不能被 SW 接管。
@@ -54,7 +56,7 @@ export default defineConfig(({ mode }) => ({
         runtimeCaching: [
           {
             urlPattern: new RegExp(
-              `/assets/(?:vendor-monaco|editor\\.worker|zh|en|${traceabilityLazyChunks.join('|')})-[^/]*\\.(?:js|css)$`
+              `/assets/(?:vendor-monaco|editor\\.worker|zh|en|${deferredFeatureChunks.join('|')})-[^/]*\\.(?:js|css)$`
             ),
             handler: 'CacheFirst',
             options: {

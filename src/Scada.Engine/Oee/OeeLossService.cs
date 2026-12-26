@@ -109,7 +109,8 @@ public sealed class OeeLossService(
             .ToListAsync(ct);
         var products = await db.ProductionProducts.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var corrections = await runtime.ProductionCountCorrections.AsNoTracking()
-            .Where(x => lineIds.Contains(x.LineId) && x.PeriodFrom < to && x.PeriodTo > from)
+            .Where(x => lineIds.Contains(x.LineId) && x.PeriodFrom < to && x.PeriodTo > from
+                && (x.Status == CorrectionApprovalStatuses.Approved || x.Status == ""))
             .ToListAsync(ct);
         if (productId is int pid) corrections = corrections.Where(c => c.ProductId == pid).ToList();
 

@@ -14,6 +14,7 @@ using Scada.Server.Endpoints;
 using Scada.Server.Traceability.Dtos;
 using Scada.Server.Traceability.Mappers;
 using Scada.Server.Traceability.Policies;
+using Scada.Server.Semantics;
 
 namespace Scada.Server.Traceability.Commands;
 
@@ -22,14 +23,14 @@ public static class TraceabilityJobCommands
     public static Task<IResult> CreateAsync(TraceabilityJobRequest request, HttpContext http,
         IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
         TraceabilityService service, TraceabilityScannerHost scanners, IConfiguredSerialProfiles serialProfiles,
-        CancellationToken ct) =>
-        SaveAsync(null, request, http, factory, runtimeFactory, service, scanners, serialProfiles, ct);
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveAsync(null, request, http, factory, runtimeFactory, service, scanners, serialProfiles, semantics, ct);
 
     public static Task<IResult> UpdateAsync(int id, TraceabilityJobRequest request, HttpContext http,
         IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
         TraceabilityService service, TraceabilityScannerHost scanners, IConfiguredSerialProfiles serialProfiles,
-        CancellationToken ct) =>
-        SaveAsync(id, request, http, factory, runtimeFactory, service, scanners, serialProfiles, ct);
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveAsync(id, request, http, factory, runtimeFactory, service, scanners, serialProfiles, semantics, ct);
 
     public static async Task<IResult> ScanAsync(int id, TraceabilityScanRequest request, HttpContext http,
         IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
@@ -73,7 +74,7 @@ public static class TraceabilityJobCommands
     private static async Task<IResult> SaveAsync(int? id, TraceabilityJobRequest request, HttpContext http,
         IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
         TraceabilityService service, TraceabilityScannerHost scanners, IConfiguredSerialProfiles serialProfiles,
-        CancellationToken ct)
+        BusinessSemanticsService semantics, CancellationToken ct)
     {
         if (request.SnTagIds is null || request.Fields is null || request.Fields.Any(field => field is null))
             return ApiProblem.BadRequest("请选择 SN 寄存器并至少配置一个采集字段");
@@ -146,6 +147,7 @@ public static class TraceabilityJobCommands
                     JobId = job.Id, Revision = job.Revision, SnapshotJson = snapshot,
                     CreatedTs = ScadaTime.NowMs(), CreatedBy = http.User.GetUserName()
                 });
+                await semantics.RecordTraceabilityVersionAsync(db, job, http.User.GetUserName(), "追溯任务配置版本", ct);
                 await db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);
             }

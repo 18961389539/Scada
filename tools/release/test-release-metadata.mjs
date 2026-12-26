@@ -59,18 +59,34 @@ try {
 
   const assets = join(temp, 'assets')
   const output = join(temp, 'release-output')
+  const ciStatusPath = join(temp, 'ci-status.json')
+  writeFileSync(ciStatusPath, JSON.stringify({
+    schemaVersion: 1, commit, sdk: buildInfo.sdk, runUrl: 'https://github.com/example/scada/actions/runs/9',
+    jobSummary: { total: 3, success: 3, failure: 0 }, tests: { suiteCount: 2, total: 20, passed: 20, failed: 0 },
+    artifacts: [{ path: 'results.trx', sha256: 'abc123' }], migration: { configLast: migration.current?.Config ?? null }
+  }))
   mkdirSync(assets, { recursive: true })
   copyFileSync(zip, join(assets, 'scada-test.zip'))
   copyFileSync(`${zip}.sha256`, join(assets, 'scada-test.zip.sha256'))
   const docs = spawnSync(process.execPath, [
     join(root, 'tools/release/generate-release-docs.mjs'),
     '--version', '0.1.0', '--commit', commit, '--build', '42',
-    '--assets', assets, '--output', output
+    '--assets', assets, '--output', output, '--ci-status', ciStatusPath
   ], { cwd: root, encoding: 'utf8' })
   assert.equal(docs.status, 0, `${docs.stdout}\n${docs.stderr}`)
-  for (const name of ['sbom.spdx.json', 'migration-report.json', 'release-notes.md', 'checksums.txt', 'SHA256SUMS.txt']) {
+  for (const name of ['sbom.spdx.json', 'migration-report.json', 'release-notes.md', 'checksums.txt', 'SHA256SUMS.txt', 'VERSION_ACCEPTANCE_SUMMARY.md']) {
     assert.ok(existsSync(join(output, name)), `汇总发布目录缺少 ${name}`)
   }
+  const acceptance = readFileSync(join(output, 'VERSION_ACCEPTANCE_SUMMARY.md'), 'utf8')
+  const releaseData = JSON.parse(readFileSync(join(output, 'release.json'), 'utf8'))
+  assert.ok(acceptance.includes(commit) && acceptance.includes('0.1.0'), '版本验收摘要必须可追溯到提交与版本')
+  assert.ok(acceptance.includes(String(buildInfo.sdk ?? '')), '版本验收摘要必须包含与 global.json 一致的 SDK')
+  assert.equal(releaseData.traceability.commit, commit)
+  assert.equal(releaseData.traceability.sdk, buildInfo.sdk)
+  assert.equal(releaseData.acceptanceSummary, 'VERSION_ACCEPTANCE_SUMMARY.md')
+  assert.equal(releaseData.traceability.ciStatus.tests.total, 20)
+  assert.ok(acceptance.includes('CI 状态：提交') && acceptance.includes('测试套件 2 个'))
+  assert.ok(readFileSync(join(output, 'SHA256SUMS.txt'), 'utf8').includes('VERSION_ACCEPTANCE_SUMMARY.md'))
 
   unlinkSync(join(stage, 'sbom.spdx.json'))
   const negative = spawnSync(process.execPath, [

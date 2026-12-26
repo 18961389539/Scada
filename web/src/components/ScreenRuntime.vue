@@ -7,6 +7,7 @@
       <el-tag v-if="offlineSimulation" type="success" size="small" data-test="runtime-offline-simulation">{{ $t('designerEfficiency.previewOfflineBadge') }}</el-tag>
       <el-tag v-if="lockoutSummaryCount" type="danger" size="small" data-test="runtime-lockout-summary">{{ $t('controlLockout.screenSummary', [lockoutSummaryCount]) }}</el-tag>
       <el-tag v-if="monitorMode" type="info" size="small" data-test="runtime-monitor-mode">{{ $t('runtimeImprovements.monitorReadOnly') }}</el-tag>
+      <el-tag v-if="controlLinkBlocked && !offlineSimulation" type="warning" size="small" data-test="runtime-control-blocked">{{ $t('controlLink.paused') }}</el-tag>
       <el-tag v-if="mobileReadOnly" type="info" size="small" data-test="mobile-readonly">{{ $t('screenRuntime.mobileReadOnly') }}</el-tag>
       <template v-if="!offlineSimulation">
         <el-tag v-if="replayMode" type="warning" size="small" data-test="runtime-replay-mode">{{ $t('screenReplay.active', [formatTime(replayAt ?? 0)]) }}</el-tag>
@@ -59,6 +60,7 @@
       <p v-if="sequenceError" class="runtime-status-item danger" data-test="runtime-sequence-error">{{ sequenceError }}</p>
       <p v-if="recipeError" class="runtime-status-item danger" data-test="runtime-recipe-error">{{ recipeError }}</p>
       <p v-if="commandError" class="runtime-status-item danger" data-test="runtime-command-error">{{ commandError }}</p>
+      <p v-if="controlLinkBlocked && !offlineSimulation" class="runtime-status-item warn" data-test="runtime-control-link-blocked">{{ controlLinkMessage }}</p>
       <p v-if="newerRevision" class="runtime-status-item info" data-test="runtime-new-version">
         <span>{{ $t('screenRuntime.newVersion', [newerRevision]) }}</span>
         <span class="tiny">{{ $t('screenHandoff.controlsPaused') }}</span>
@@ -146,6 +148,7 @@ import type { HistoryPoint, TagValue } from '../types'
 import { useAuthStore } from '../stores/auth'
 import { can, canGlobal } from '../access/policies'
 import { hubState as realtimeHubState, onHubEvent, onHubReconnected, onTagSubscriptionStateChange, retryDeniedSubscriptions, subscribeTags, tagSubscriptionState, type TagSubscription } from '../realtime/hub'
+import { useControlLink } from '../realtime/controlLink'
 import { createFrameBatcher } from '../realtime/frameBatcher'
 import { usePolling } from '../composables/usePolling'
 import { derivePagePresence, isForbiddenError, useBrowserOnline } from '../composables/pagePresence'
@@ -185,6 +188,7 @@ const props = withDefaults(defineProps<{ screenId?: number; previewDocument?: Sc
   offlineSimulation?: boolean; simulationValues?: Record<number, TagValue> }>(), { expectedRevision: null, depth: 0, preview: false, publishedPreview: false, asOfTs: null, historicRevision: null, navigateMode: 'router', compact: false, fill: false, initialZoom: .75, toolbarMode: 'default', monitorMode: false, replayAt: null, autoRefresh: false, suspended: false, highlightTagIds: () => [], offlineSimulation: false, simulationValues: () => ({}) })
 const emit = defineEmits<{ navigate: [screenId: number]; popup: [screenId: number]; 'screen-loaded': [screen: { id: number; name: string; tagIds: number[]; publishedRevision: number | null } | null]; 'data-trust': [snapshot: WorkspaceTrustSnapshot]; 'render-cost': [ms: number] }>()
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
+const { blocked: controlLinkBlocked, message: controlLinkMessage } = useControlLink()
 const highlightTagIds = computed(() => props.highlightTagIds ?? [])
 const commandError = ref('')
 const detail = ref<ScreenDetail | null>(null), loading = ref(false), error = ref(''), valueError = ref('')
@@ -314,7 +318,7 @@ const usesLibrary = computed(() => draftPreview.value && (document.value?.nodes 
 const catalogs = useScreenCatalogs({ isDisposed: () => disposed, monitorMode: () => props.monitorMode, runtimeNodes })
 const { devices, deviceError, tagsById, tagError, freshnessError, canControlBoundTag, needsDeviceCatalog, tagMeta, sampleMaxAge, loadTags, loadDevices, deviceCatalogBlocks } = catalogs
 const usesAlarms = computed(() => runtimeNodes.value.some(node => ['alarm-banner', 'alarm-list', 'alarm-stats'].includes(node.type)))
-const boundIds = computed(() => [...new Set(runtimeNodes.value.flatMap(n => [n.tagId, n.alarmTagId, n.animation?.tagId, n.action.type === 'command' ? n.action.tagId : null, ...(n.commands ?? []).map(command => command.tagId), ...(n.tags ?? [])].filter((x): x is number => !!x)))])
+const boundIds = computed(() => [...new Set(runtimeNodes.value.flatMap(n => [n.tagId, n.alarmTagId, n.animation?.tagId, n.action.type === 'command' ? n.action.tagId : null, ...(n.commands ?? []).map(command => command.tagId), ...(n.tags ?? []), ...(n.componentBindings ?? []).map(binding => binding.tagId)].filter((x): x is number => !!x)))])
 const { lockouts: activeLockouts } = useActiveLockouts()
 const tagLockoutsMap = computed(() => {
   const map: Record<number, { kind: string; reason: string; placedBy?: string }[]> = {}
@@ -442,7 +446,7 @@ watch(connected, (value, previous) => {
   reportRuntime('connectionLost', tr('screenRuntime.reconnectingSnapshotRefresh'))
   if (!props.suspended && !replayMode.value) void poll()
 })
-const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || deniedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value || versionDrift.value))
+const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || deniedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value || versionDrift.value || (controlLinkBlocked.value && !props.offlineSimulation)))
 watch(boundIds, () => { if (props.suspended || props.offlineSimulation) return; void resubscribe(); void poll() })
 watch(() => props.simulationValues, snapshot => { if (props.offlineSimulation && !disposed) applySimulationValues(snapshot) })
 watch(lineTagIds, () => { void loadHistory() })
@@ -518,10 +522,10 @@ function refreshDeniedTags(): void {
   }
   deniedTagIds.value = next
 }
-function canCommandTag(tagId: number | null): boolean { return !replayMode.value && canControlBoundTag(tagId) }
+function canCommandTag(tagId: number | null): boolean { return !controlLinkBlocked.value && !replayMode.value && canControlBoundTag(tagId) }
 // 配方控件按模板区域及全部参数测点的控制权限预判；服务端在预检查与下发时再次完整校验。
 function canControlRecipeTemplate(templateId: number): boolean {
-  if (props.monitorMode || replayMode.value || controlBlockedOnMobile()) return false
+  if (props.monitorMode || replayMode.value || controlBlockedOnMobile() || controlLinkBlocked.value) return false
   const template = recipeTemplates.value.find(item => item.id === templateId)
   if (!template || !can(auth.user, 'Control', template.areaId)) return false
   return template.parameters.every(parameter => canControlBoundTag(parameter.tagId))
@@ -549,6 +553,7 @@ const recipeDialogVisible = ref(false), recipeTarget = ref<Recipe | null>(null)
 let recipePollTimer: number | undefined
 function openRecipeDownload(_node: ScreenNode, recipeId: number): void {
   if (blockStale()) return
+  if (controlLinkBlocked.value) { commandError.value = controlLinkMessage.value; return }
   if (replayMode.value) { commandError.value = tr('screenReplay.readOnly'); return }
   if (isPreview.value) { commandError.value = tr('screenRuntime.previewModeHint'); return }
   if (props.monitorMode) { commandError.value = tr('runtimeImprovements.monitorReadOnly'); return }
@@ -581,6 +586,7 @@ async function watchRecipeDownload(id: number): Promise<void> {
 // 脚本动作：只运行已发布任务，区域控制权限由服务端复核。
 async function startScript(node: ScreenNode): Promise<void> {
   if (blockStale()) return
+  if (controlLinkBlocked.value) { commandError.value = controlLinkMessage.value; return }
   if (isPreview.value) { commandError.value = tr('screenRuntime.previewModeHint'); return }
   if (props.monitorMode) { commandError.value = tr('runtimeImprovements.monitorReadOnly'); return }
   if (nodeIsBusy(node.id)) return
@@ -601,6 +607,7 @@ async function startScript(node: ScreenNode): Promise<void> {
 // 顺控动作：确认后走服务端顺控启动端点（区域控制权限、审批与审计由服务端执行）。
 async function startSequence(node: ScreenNode): Promise<void> {
   if (blockStale()) return
+  if (controlLinkBlocked.value) { commandError.value = controlLinkMessage.value; return }
   if (isPreview.value) { commandError.value = tr('screenRuntime.previewModeHint'); return }
   if (props.monitorMode) { commandError.value = tr('runtimeImprovements.monitorReadOnly'); return }
   if (nodeIsBusy(node.id)) return
@@ -934,6 +941,11 @@ function onVisibilityChange(): void { if (window.document.visibilityState === 'h
 // 默认静默预检查后直接下发，结果用非阻塞通知呈现；仅控制点显式要求“操作确认”时才弹确认框。
 async function activateCommand(node: ScreenNode, value: number, operation?: string, phase?: string, fixedRequestId?: string, mode: 'write' | 'momentary' = 'write'): Promise<{ ok: boolean; requestId?: string }> {
   if (blockStale()) return { ok: false }
+  if (controlLinkBlocked.value) {
+    commandError.value = controlLinkMessage.value
+    setFeedback(node.id, 'rejected', tr('screenUx.rejected'))
+    return { ok: false }
+  }
   if (replayMode.value) { commandError.value = tr('screenReplay.readOnly'); return { ok: false } }
   if (isPreview.value) { commandError.value = tr('screenRuntime.previewModeHint'); return { ok: false } }
   if (props.monitorMode) { commandError.value = tr('runtimeImprovements.monitorReadOnly'); return { ok: false } }

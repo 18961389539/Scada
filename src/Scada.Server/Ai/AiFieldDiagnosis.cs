@@ -700,7 +700,8 @@ public static class AiFieldDiagnosis
         if (jobId is int jf) recordsQuery = recordsQuery.Where(x => x.JobId == jf);
         var recordsAll = await recordsQuery.OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id).Take(200).ToListAsync(ct);
 
-        var manualsQuery = runtime.TraceabilityManualRecords.AsNoTracking().Where(x => x.Sn == snValue && x.Ts >= fromMs && x.Ts <= toMs);
+        var manualsQuery = runtime.TraceabilityManualRecords.AsNoTracking().Where(x => x.Sn == snValue && x.Ts >= fromMs && x.Ts <= toMs
+            && (x.Status == CorrectionApprovalStatuses.Approved || x.Status == ""));
         if (jobId is int jf2) manualsQuery = manualsQuery.Where(x => x.JobId == jf2);
         var manualsAll = await manualsQuery.OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id).Take(100).ToListAsync(ct);
 

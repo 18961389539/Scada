@@ -87,6 +87,9 @@
 | `invalid_cursor` | 400 | business | false | 分页游标无效、被篡改或与筛选条件不匹配。 |
 | `invalid_trace_id` | 400 | business | false | 审计回放追踪号为空或过长。 |
 | `unsupported_api_version` | 400 | configuration | false | `X-Scada-Api-Version` 不受支持；查看 `X-Scada-Api-Version` 响应头当前版本。 |
+| `api_version_sunset` | 410 | configuration | false | API 版本已过 `Sunset` 日期；`details.sunsetOn`/`successor` 指向升级目标。 |
+| `invalid_idempotency_key` | 400 | business | false | `Idempotency-Key` 为空或超过 128 个字符。 |
+| `invalid_precondition` | 400 | business | false | `If-Match` 不是强 ETag、与请求体 `revision` 冲突或用于不支持的请求形态；`details.header=If-Match`。 |
 | `payload_too_large` | 413 | business | false | 请求体超过上限，`details.maxRequestBytes`/`maxBodyBytes`。 |
 | `request_too_large` | 413 | business | false | 兼容码，含义同上。 |
 | `unsupported_media_type` | 415 | business | false | 请求 `Content-Type` 不受支持。 |
@@ -123,6 +126,7 @@
 | `concurrency_conflict` | 409 | business | false | 数据库并发写入冲突（`DbUpdateConcurrencyException`）；刷新后重试。 |
 | `database_conflict` | 409 | business | false | 数据库约束/唯一键冲突。 |
 | `idempotency_key_conflict` | 409 | business | false | 相同 `Idempotency-Key` 对应了不同请求内容。 |
+| `idempotency_in_progress` | 409 | communication | true | 相同 `Idempotency-Key` 的首个请求仍在处理中；按 `Retry-After` 等待后重试，或查询首次结果。 |
 
 ### 数据库与基础设施
 
@@ -173,6 +177,16 @@
 > 业务模块还可定义自己的稳定错误码（例如 `recipe.simulated`、`warnings_require_confirmation`、
 > `diagnosis_job_conflict`、`audit_dead_letter_not_found` 等）。它们保持既有拼写不变；未在核心目录登记的码
 > 仍按 HTTP 状态码给出默认 `category` 与 `retryable`，并可在对应模块文档或 OpenAPI 契约中查到。
+
+## ETag 与条件请求
+
+内部单资源配置响应（返回值含 `revision` 或 `version`）统一附加**强 ETag** `"rev-<revision>"`。
+
+- `GET/HEAD` 携带 `If-None-Match: "rev-<revision>"` 且版本未变时返回 `304 Not Modified`，保留 ETag 头。
+- 配置写请求携带 `If-Match: "rev-<revision>"` 时，服务端将其转换为现有 `ConfigRevision`/实体 `revision` 校验：版本已变化返回 `409 config_revision_conflict`（`issues` 保留 `config.revision.conflict` 兼容旧前端）；弱 ETag（`W/"..."`）、多值、格式非法或与正文 `revision` 不一致返回 `400 invalid_precondition`。
+- 省略 `If-Match` 时旧客户端仍可按原方式使用正文 `revision`（或省略 revision 的兼容模式）。
+- 统一幂等指纹包含 `If-Match` 值：同一 `Idempotency-Key` 换用不同前置条件不会错误重放旧结果。
+- 正式版本周期与弃用策略见 [api-changelog.md](api-changelog.md)；`GET /api/system/api-compatibility` 返回机读契约。
 
 ## 排障流程
 

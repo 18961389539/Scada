@@ -8,7 +8,7 @@ public class ScreenNodeRegistryTests
     [Fact]
     public void RegistryMatchesValidatorTypes()
     {
-        Assert.Equal(49, ScreenNodeRegistry.Types.Count);
+        Assert.Equal(50, ScreenNodeRegistry.Types.Count);
         Assert.True(ScreenNodeRegistry.Types.SetEquals(ScreenValidator.NodeTypes));
     }
 
@@ -35,7 +35,7 @@ public class ScreenNodeRegistryTests
         var path = Path.Combine(Repo.Root(), "tests", "fixtures", "screen-node-types.json");
         var types = JsonSerializer.Deserialize<string[]>(File.ReadAllText(path))!;
 
-        Assert.Equal(49, types.Length);
+        Assert.Equal(50, types.Length);
         Assert.Equal(types.Order(StringComparer.Ordinal), ScreenNodeRegistry.Types.Order(StringComparer.Ordinal));
     }
 
@@ -55,6 +55,7 @@ public class ScreenNodeRegistryTests
         Assert.True(ScreenNodeRegistry.Has("knob", ScreenNodeFeature.Positional | ScreenNodeFeature.RequiresCommand));
         Assert.False(ScreenNodeRegistry.Has("switch", ScreenNodeFeature.Momentary));
         Assert.True(ScreenNodeRegistry.Has("template", ScreenNodeFeature.TemplateInstance | ScreenNodeFeature.Placeholder));
+        Assert.True(ScreenNodeRegistry.Has("component", ScreenNodeFeature.ComponentInstance));
         Assert.False(ScreenNodeRegistry.Has(null, ScreenNodeFeature.TemplateInstance));
         Assert.False(ScreenNodeRegistry.Has("unknown", ScreenNodeFeature.TemplateInstance));
     }

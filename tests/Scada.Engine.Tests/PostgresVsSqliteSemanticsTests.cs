@@ -17,6 +17,46 @@ public sealed class PostgresVsSqliteSemanticsTests
     private static bool Skip => string.IsNullOrWhiteSpace(PostgresTestDatabase.BaseConnectionString);
 
     [Fact]
+    public async Task PostgresAndSqliteShareCommonCapabilityAndEmptyRangeSemantics()
+    {
+        if (Skip) return;
+        using var dir = new TempDir();
+        var settings = PostgresHistoryTestSupport.Settings(dir.Path);
+        var options = Options.Create(settings);
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var pg = PostgresHistoryTestSupport.Backend(db.ConnectionString, settings);
+        var sqlite = new HistoryStore(new HistoryDbFactory(options), options);
+
+        foreach (var capabilities in new[] { pg.Capabilities, sqlite.Capabilities })
+        {
+            Assert.True(capabilities.SupportsRaw);
+            Assert.True(capabilities.SupportsFiveMinuteAggregates);
+            Assert.True(capabilities.SupportsHourAggregates);
+            Assert.True(capabilities.SupportsRetentionPreview);
+            Assert.True(capabilities.SupportsArchive);
+            Assert.True(capabilities.SupportsBackupPacking);
+            Assert.True(capabilities.SupportsIdempotentBatchWrite);
+            Assert.True(capabilities.SupportsPartitioning);
+        }
+        Assert.Equal(pg.Capabilities.SupportsIdempotentBatchWrite, sqlite.Capabilities.SupportsIdempotentBatchWrite);
+        Assert.Equal(pg.Capabilities.SupportsArchive, sqlite.Capabilities.SupportsArchive);
+
+        var ts = new DateTimeOffset(2026, 10, 15, 10, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        foreach (var backend in new IHistoryBackend[] { pg, sqlite })
+        {
+            Assert.Empty(await backend.QueryRawAsync([], ts, ts, default));
+            Assert.Empty(await backend.QueryRawAsync([1], ts + 1, ts - 1, default));
+            Assert.Empty(await backend.QueryAggregate5MinAsync([1], ts + 1, ts - 1, default));
+            Assert.Empty(await backend.QueryAggregatePointsAsync([1], ts + 1, ts - 1, HistoryResolution.FiveMinute, default));
+            Assert.Empty(await backend.QueryRawAggregatesAsync(ts + 1, ts - 1, default));
+            Assert.Empty(await backend.Query5MinAggregatesAsync(ts + 1, ts - 1, default));
+            Assert.Empty(await backend.LastBeforeAsync([1], ts - 10_000, default));
+            Assert.Empty(await CollectAsync(backend.ReadAsync([1], ts, ts, HistoryResolution.Raw, default)));
+            Assert.Empty(await backend.ListPendingWindowsAsync(true, ts, 10, default));
+        }
+    }
+
+    [Fact]
     public async Task PostgresAndSqliteReturnSameQuerySemanticsBeforeAndAfterArchive()
     {
         if (Skip) return;

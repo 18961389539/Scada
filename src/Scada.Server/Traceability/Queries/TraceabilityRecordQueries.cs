@@ -155,12 +155,15 @@ public static class TraceabilityRecordQueries
     }
 
     public static async Task<IResult> ListManualRecordsAsync(
-        string? sn, string? cycleNo, int? jobId, long? from, long? to, int? page, int? pageSize, int? limit, string? cursor,
+        string? sn, string? cycleNo, int? jobId, long? from, long? to, string? status, int? page, int? pageSize, int? limit, string? cursor,
         HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
         CancellationToken ct)
     {
         if (sn?.Length > 200 || from > to) return ApiProblem.BadRequest("序列号或时间范围无效。");
         if (cycleNo?.Length > 100) return ApiProblem.BadRequest("循环号无效。");
+        var normalizedStatus = status?.Trim();
+        if (!string.IsNullOrEmpty(normalizedStatus) && normalizedStatus is not ("Pending" or "Approved" or "Rejected"))
+            return ApiProblem.BadRequest("补录审批状态无效。");
         long? cursorTs = null; long? cursorId = null;
         if (!string.IsNullOrEmpty(cursor))
         {
@@ -179,6 +182,7 @@ public static class TraceabilityRecordQueries
         if (jobId is int id) query = query.Where(row => row.JobId == id);
         if (from is long start) query = query.Where(row => row.Ts >= start);
         if (to is long end) query = query.Where(row => row.Ts <= end);
+        if (!string.IsNullOrEmpty(normalizedStatus)) query = query.Where(row => row.Status == normalizedStatus);
         var currentPage = Math.Clamp(page ?? 1, 1, 100000);
         var size = PageLimits.Resolve(access, pageSize ?? limit);
         var total = await query.CountAsync(ct);

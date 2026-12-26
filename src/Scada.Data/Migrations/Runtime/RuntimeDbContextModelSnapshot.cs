@@ -702,11 +702,138 @@ namespace Scada.Data.Migrations.Runtime
                     b.ToTable("AuthSessionRevocationEvents", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.BusinessRecomputeRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AfterHash")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("AfterJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("{}");
+
+                    b.Property<int?>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("BaselineVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("BaselineVersionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BeforeHash")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("BeforeJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("{}");
+
+                    b.Property<long>("CalendarVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("CandidateVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("CandidateVersionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DiffJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("[]");
+
+                    b.Property<string>("Domain")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("DurationMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("FromTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("InputDigest")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("completed");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("TimeZoneId")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("ToTs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Domain", "CreatedTs");
+
+                    b.HasIndex("Domain", "Scope", "FromTs");
+
+                    b.ToTable("BusinessRecomputeRun", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.CalcJobExecution", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("ApprovalStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("CorrelationId")
                         .HasMaxLength(100)
@@ -727,11 +854,21 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("InputDigest")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("JobId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("LibraryVersions")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OutputDigest")
+                        .IsRequired()
+                        .HasMaxLength(128)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("PolicyVersion")
@@ -742,7 +879,15 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<long?>("PublicationId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ScriptHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("ScriptRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("SignatureVerified")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("Success")
@@ -2951,6 +3096,17 @@ namespace Scada.Data.Migrations.Runtime
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ApprovalNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApprovedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ApprovedTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -2979,13 +3135,38 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ReasonCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Other");
+
                     b.Property<double>("RejectDelta")
                         .HasColumnType("REAL");
+
+                    b.Property<bool>("RequiresApproval")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("RuleVersionId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<double>("ScrapDelta")
                         .HasColumnType("REAL");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Approved");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("Status");
 
                     b.HasIndex("LineId", "PeriodFrom");
 
@@ -4311,6 +4492,16 @@ namespace Scada.Data.Migrations.Runtime
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
 
+                    b.Property<string>("RuleSetHash")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("RuleVersion")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("SubgroupSize")
                         .HasColumnType("INTEGER");
 
@@ -4520,6 +4711,17 @@ namespace Scada.Data.Migrations.Runtime
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ApprovalNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApprovedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ApprovedTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("AreaId")
                         .HasColumnType("INTEGER");
 
@@ -4582,6 +4784,9 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("RequiresApproval")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Sn")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -4593,6 +4798,13 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(20)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("Manual");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Approved");
 
                     b.Property<long>("Ts")
                         .HasColumnType("INTEGER");
@@ -4606,6 +4818,8 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasIndex("AttemptId");
 
                     b.HasIndex("OriginalRecordId");
+
+                    b.HasIndex("Status");
 
                     b.HasIndex("AreaId", "Ts");
 
@@ -4851,6 +5065,13 @@ namespace Scada.Data.Migrations.Runtime
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("RuleSnapshotHash")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
 

@@ -162,6 +162,7 @@
 
       <div v-else class="alarm-table-wrap alarm-desktop-table" role="region" :aria-label="$t('alarmWorkbench.table')" :aria-busy="loading" :data-presence="pagePresence" data-test="alarm-table-region">
       <el-table
+        v-if="!virtualAlarmMode"
         ref="tableRef"
         v-loading="loading"
         :data="alarms"
@@ -259,6 +260,61 @@
           </template>
         </el-table-column>
       </el-table>
+      <div
+        v-else
+        ref="alarmVirtualRef"
+        class="alarm-virtual"
+        role="grid"
+        :aria-rowcount="alarms.length"
+        data-test="alarm-virtual-table"
+        @scroll.passive="onAlarmVirtualScroll"
+      >
+        <div class="alarm-virtual-header" role="row">
+          <span class="av-check" role="columnheader" />
+          <span role="columnheader">{{ $t('alarmsView.status') }} / {{ $t('alarmsView.level') }}</span>
+          <span role="columnheader">{{ $t('alarmsView.alarmText') }}</span>
+          <span role="columnheader">{{ $t('alarmsView.value') }}</span>
+          <span role="columnheader">{{ $t('alarmsView.start') }} / {{ $t('alarmsView.duration') }}</span>
+          <span role="columnheader">{{ $t('alarmsView.actions') }}</span>
+        </div>
+        <div class="alarm-virtual-canvas" role="rowgroup" :style="{ height: `${alarmWindow.totalHeight}px` }">
+          <div
+            v-for="(row, index) in visibleAlarms"
+            :key="row.id"
+            class="alarm-virtual-row"
+            :class="rowClass({ row, rowIndex: alarmWindow.start + index })"
+            role="row"
+            data-test="alarm-virtual-row"
+            :style="{ transform: `translateY(${alarmWindow.offset + index * ALARM_ROW_HEIGHT}px)`, height: `${ALARM_ROW_HEIGHT}px` }"
+          >
+            <span class="av-check" role="gridcell">
+              <el-checkbox v-if="tab === 'live' && canAck" :model-value="selectedAckable.some(item => item.id === row.id)" :disabled="!canSelectAlarm(row)" @change="toggleVirtualAlarmSelect(row, $event)" />
+            </span>
+            <span class="av-tags" role="gridcell">
+              <el-tag :class="{ 'tag-quiet': !alarmStateType(row.state) }" :type="alarmStateType(row.state)" size="small" data-test="alarm-state">{{ alarmStateLabels[row.state ?? 'Normal'] }}</el-tag>
+              <el-tag class="alarm-level-tag" :data-level="row.level" :type="levelType(row.level)" size="small" effect="plain">{{ levelLabel(row.level) }}</el-tag>
+              <el-tag v-if="row.simulated" size="small" effect="plain" type="warning" data-test="alarm-simulated">{{ $t('alarmsView.simulated') }}</el-tag>
+              <el-tag v-if="row.firstOut" size="small" effect="dark" type="danger" data-test="first-out">{{ $t('alarmsView.firstOut') }}</el-tag>
+              <el-tag v-if="row.firstUp" size="small" effect="dark" type="warning" data-test="first-up">{{ $t('alarmsView.firstUp') }}</el-tag>
+              <el-tag v-if="row.shelved || row.suppressed || row.chattering" class="flag-muted" size="small" effect="plain" type="info">{{ $t('uxImprove.flags') }}</el-tag>
+            </span>
+            <span class="av-main" role="gridcell">
+              <span class="alarm-message" :data-alarm-id="row.id">{{ alarmMessage(row) }}</span>
+              <span class="tiny muted av-ellipsis">{{ alarmSource(row) }}</span>
+            </span>
+            <span class="mono" role="gridcell">{{ alarmValueText(row) }}</span>
+            <span role="gridcell">
+              <span>{{ formatTime(row.startTs) }}</span>
+              <span class="tiny muted"> · {{ duration(row) }}</span>
+            </span>
+            <span class="alarm-row-actions" role="gridcell">
+              <el-button v-if="!row.ackTs && canAckAlarm(row)" link type="primary" :disabled="batchRunning" data-test="ack" @click="openAck(row)">{{ $t('alarmsView.confirm') }}</el-button>
+              <el-button link type="primary" data-test="alarm-fault-analysis" @click="openFaultAnalysis(row)">{{ $t('alarmsView.faultAnalysis') }}</el-button>
+              <el-button link data-test="timeline" @click="chooseRowAction(() => openTimeline(row))">{{ $t('alarmsView.records') }}</el-button>
+            </span>
+          </div>
+        </div>
+      </div>
       </div>
       <!-- 手机/平板用卡片替代 7 列表格：横滑表格在现场基本不可读 -->
       <div v-if="tab !== 'shelved'" class="alarm-mobile-list" data-test="alarm-mobile-cards">
@@ -415,7 +471,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import AlarmFloodBanner from '../components/AlarmFloodBanner.vue'
@@ -425,7 +481,9 @@ import AlarmAckDialog from '../components/AlarmAckDialog.vue'
 import AlarmBatchResult from '../components/AlarmBatchResult.vue'
 import AlarmIncidentDrawer from '../components/AlarmIncidentDrawer.vue'
 import { useAlarmsView } from '../composables/useAlarmsView'
-const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, simulatedFilter, liveSort, route, clearTagFilter, pageIssues, pagePresence, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, ackPaused, ackResuming, resumePausedAck, dismissAckPaused, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
+import { useVirtualRows } from '../composables/useVirtualRows'
+import type { AlarmEvent } from '../types'
+const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, selected, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, simulatedFilter, liveSort, route, clearTagFilter, pageIssues, pagePresence, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, ackPaused, ackResuming, resumePausedAck, dismissAckPaused, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
 // 窄屏筛选展开状态只影响显示，不进入地址栏；选完状态后自动收起
 const statesExpanded = ref(false)
 const incidentOpen = ref(false)
@@ -442,6 +500,22 @@ function openFaultAnalysis(row: { id: number; deviceId?: number | null }): void 
   const query: Record<string, string> = { alarmId: String(row.id) }
   if (row.deviceId != null) query.deviceId = String(row.deviceId)
   void router.push({ path: '/fault-analysis', query })
+}
+
+// 大页报警表（每页 500 行）改用视口渲染：DOM 行数固定在几十行，页面切换/滚动不随页大小线性变重。
+const ALARM_VIRTUAL_THRESHOLD = 200
+const ALARM_ROW_HEIGHT = 72
+const virtualAlarmMode = computed(() => tab.value !== 'shelved' && alarms.value.length > ALARM_VIRTUAL_THRESHOLD)
+const { containerRef: alarmVirtualRef, window: alarmWindow, onScroll: trackAlarmVirtualScroll, reset: resetAlarmVirtual } =
+  useVirtualRows(() => alarms.value.length, { rowHeight: ALARM_ROW_HEIGHT, overscan: 6, fallbackViewportHeight: 640 })
+const visibleAlarms = computed(() => alarms.value.slice(alarmWindow.value.start, alarmWindow.value.end))
+function onAlarmVirtualScroll(): void { trackAlarmVirtualScroll() }
+watch([() => alarms.value, tab, livePage, historyPage], () => resetAlarmVirtual())
+function toggleVirtualAlarmSelect(row: AlarmEvent, value: unknown): void {
+  const next = new Set(selected.value.map(item => item.id))
+  if (Boolean(value)) next.add(row.id)
+  else next.delete(row.id)
+  onSelectionChange(alarms.value.filter(item => next.has(item.id)))
 }
 </script>
 
@@ -529,6 +603,47 @@ function openFaultAnalysis(row: { id: number; deviceId?: number | null }): void 
   min-height: 160px;
   min-width: 0;
 }
+.alarm-virtual {
+  height: 100%;
+  overflow: auto;
+  border: 1px solid var(--scada-border);
+  border-radius: var(--scada-radius-sm);
+  background: var(--scada-panel);
+  font-size: 12px;
+}
+.alarm-virtual-header,
+.alarm-virtual-row {
+  display: grid;
+  grid-template-columns: 42px 160px minmax(240px, 1.6fr) 110px 170px 220px;
+  align-items: center;
+  column-gap: 8px;
+  padding: 0 8px;
+}
+.alarm-virtual-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 32px;
+  background: var(--scada-panel-muted);
+  color: var(--scada-text-secondary);
+  font-weight: 600;
+  border-bottom: 1px solid var(--scada-border);
+}
+.alarm-virtual-canvas { position: relative; }
+.alarm-virtual-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-bottom: 1px solid var(--scada-border);
+  background: var(--scada-panel);
+}
+.alarm-virtual-row:hover { background: var(--scada-panel-hover); }
+.alarm-virtual-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alarm-virtual-row .av-tags { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; overflow: hidden; }
+.alarm-virtual-row .av-main { display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.alarm-virtual-row .av-check { display: flex; justify-content: center; }
+.alarm-virtual-row .alarm-row-actions { display: flex; align-items: center; gap: 2px; overflow: visible; }
 .alarm-list-summary { display: flex; align-items: center; flex-wrap: wrap; flex: none; gap: 8px 12px; margin: 0 0 10px; }
 /* 快捷键提示靠右：只在桌面显示，移动端没有键盘流程 */
 .alarm-kbd-tip { margin-left: auto; white-space: nowrap; }

@@ -1,0 +1,1161 @@
+{
+  "schemaVersion": 1,
+  "description": "路线图与落地计划唯一任务状态来源。代码/模拟器/真实现场三轴独立，生成 docs/roadmap.md、docs/quality/landing-plan-2026-12-25.md、docs/quality/baseline-2026-12.md 与 docs/quality/status.md 中的状态块；由 tools/ci/generate-status-docs.mjs 校验。",
+  "legend": {
+    "code": {
+      "done": "代码已完成",
+      "partial": "代码部分完成/有明确剩余项",
+      "not-started": "未开始"
+    },
+    "simulator": {
+      "passed": "模拟器/自动化测试已通过",
+      "pending": "模拟器/自动化测试待补",
+      "failed": "模拟器/自动化测试失败",
+      "not-applicable": "不适用"
+    },
+    "field": {
+      "passed": "真实现场已通过",
+      "pending": "真实现场待验证",
+      "failed": "真实现场失败",
+      "not-applicable": "不适用"
+    }
+  },
+  "tasks": [
+    {
+      "id": "R0-1",
+      "title": "根 README 与架构说明",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "not-applicable",
+      "field": "not-applicable",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "README.md",
+        "docs/architecture.md"
+      ],
+      "note": "已落地；文档基线由 quality-docs 门禁校验"
+    },
+    {
+      "id": "R0-2",
+      "title": "性能/容量基线快照",
+      "scope": "roadmap",
+      "code": "partial",
+      "simulator": "not-applicable",
+      "field": "pending",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "docs/quality/baseline-2026-12.md",
+        "docs/postgresql-history-operations.md",
+        "docs/quality/history-backend-benchmark-2026-12-25.md"
+      ],
+      "note": "历史微基准与容量模型已落地；固定机运行时指标与现场数据待回填"
+    },
+    {
+      "id": "R0-3",
+      "title": "Core 依赖守护与 UTC 检查",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "code-standards"
+      ],
+      "evidence": [
+        "tools/ci/check-architecture.mjs",
+        "docs/architecture.md"
+      ],
+      "note": "架构依赖白名单与 UTC 门禁在 CI 执行"
+    },
+    {
+      "id": "R1-1",
+      "title": "测点值 / 时间 / 错误模型收口",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/quality/interface-semantics.md"
+      ],
+      "note": "TagValue 元数据、排序与错误分类已由后端测试覆盖"
+    },
+    {
+      "id": "R1-2",
+      "title": "内部 API 版本化 + 统一错误体",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "api-contract",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/api-errors.md",
+        "docs/api-changelog.md",
+        "docs/quality/interface-semantics.md"
+      ],
+      "note": "ApiProblem/版本头/幂等中间件与契约门禁已落地"
+    },
+    {
+      "id": "R1-3",
+      "title": "资源级授权收口",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/p0-4-access-model-acceptance-2026-12-25.md"
+      ],
+      "note": "统一授权模型与越权用例已验收"
+    },
+    {
+      "id": "R1-4",
+      "title": "幂等键与审计统一",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/interface-semantics.md",
+        "docs/quality/data-upgrade-drill.md"
+      ],
+      "note": "统一 Idempotency-Key、审计与跨库一致性回归通过"
+    },
+    {
+      "id": "R1-5",
+      "title": "查询 / 导出 / AI 的配额与并发隔离",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/cost-control.md"
+      ],
+      "note": "CostControl 分区并发/配额/后台作业已覆盖"
+    },
+    {
+      "id": "R1-6",
+      "title": "网关 mTLS、证书与密钥生命周期",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/gateway-governance.md",
+        "docs/security-configuration.md",
+        "docs/high-availability.md"
+      ],
+      "note": "自动化 mTLS/证书轮换/吊销验证通过；真实现场证书链与网关部署待演练"
+    },
+    {
+      "id": "R1-7",
+      "title": "脚本最小权限运行与审计闭环",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/script-isolation.md"
+      ],
+      "note": "Worker 隔离自检/Job Object/cgroup 与策略审计通过；现场低权限部署待演练"
+    },
+    {
+      "id": "R1-8",
+      "title": "前端令牌与浏览器安全收尾",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend"
+      ],
+      "evidence": [
+        "web/src/api/http.storage.test.ts",
+        "docs/security-configuration.md"
+      ],
+      "note": "令牌移出持久存储、CSP 与安全存储测试通过"
+    },
+    {
+      "id": "R1-9",
+      "title": "采集发布链路背压与诊断补齐",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/history-capacity.md",
+        "docs/quality/fault-injection-acceptance.md"
+      ],
+      "note": "背压/诊断/隔离自动化通过；真实 PLC 负载与现场时延待现场验证"
+    },
+    {
+      "id": "R2-1",
+      "title": "报警 / 控制 / 设备状态机与去重",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/p1-9-alarm-state-machine-acceptance.md",
+        "docs/quality/p0-10-control-final-execution-acceptance.md"
+      ],
+      "note": "状态机/去重/回读自动化通过；真实设备联锁待现场"
+    },
+    {
+      "id": "R2-2",
+      "title": "故障恢复 E2E 与安全回归套件",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "acceptance",
+        "endurance-regression"
+      ],
+      "evidence": [
+        "docs/quality/fault-injection-acceptance.md",
+        "docs/quality/p1-18-ha-fault-drill-acceptance-2026-12-26.md"
+      ],
+      "note": "故障注入与回归套件通过；现场网络/电力故障演练待现场"
+    },
+    {
+      "id": "R2-3",
+      "title": "协议样本库与解析器模糊测试",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/quality/protocol-matrix-acceptance-2026-12-26.md",
+        "docs/quality/protocol-corpus.md"
+      ],
+      "note": "样本库/fuzz/模拟器矩阵通过；真实协议设备验收待现场"
+    },
+    {
+      "id": "R2-4",
+      "title": "长任务后台作业化",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/cost-control.md"
+      ],
+      "note": "报表/历史/导出/AI 后台作业与取消已覆盖"
+    },
+    {
+      "id": "R2-5",
+      "title": "前端大数据量、弱网与状态补齐",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend",
+        "e2e"
+      ],
+      "evidence": [
+        "docs/quality/web-weak-network-acceptance.md",
+        "docs/quality/web-reconnect-buffer.md"
+      ],
+      "note": "虚拟滚动/弱网/重连缓冲测试通过"
+    },
+    {
+      "id": "R2-6",
+      "title": "实时通道与主备切换体验",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend",
+        "e2e"
+      ],
+      "evidence": [
+        "docs/quality/p1-8-realtime-continuity-acceptance.md",
+        "docs/high-availability.md"
+      ],
+      "note": "重连恢复与主备切换提示测试通过"
+    },
+    {
+      "id": "R2-7",
+      "title": "配置热更新与脚本发布的预览/回滚",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/configuration-planes.md"
+      ],
+      "note": "校验/差异预览/版本回滚测试通过"
+    },
+    {
+      "id": "R2-8",
+      "title": "备份恢复演练与数据库恢复测试",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-server",
+        "endurance-regression"
+      ],
+      "evidence": [
+        "docs/quality/p1-16-backup-recovery-acceptance-2026-12-26.md",
+        "docs/backup-recovery.md"
+      ],
+      "note": "自动化备份恢复/回滚通过；真实站点备份演练待现场"
+    },
+    {
+      "id": "R2-9",
+      "title": "网关与桌面诊断闭环",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/quality/operator-diagnostics.md",
+        "docs/quality/desktop-self-healing.md"
+      ],
+      "note": "诊断包/自愈测试通过；真机桌面长稳待现场"
+    },
+    {
+      "id": "R2-10",
+      "title": "Linux 后端 CI 矩阵与测试卫生",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/b3-linux-platform-acceptance-2026-12-25.md"
+      ],
+      "note": "Linux CI 矩阵通过；真实 Ubuntu 主机部署待现场"
+    },
+    {
+      "id": "R3-1",
+      "title": "发布物签名与升级回滚",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/quality/p0-acceptance-record-2026-12-24.md",
+        "docs/recovery-checklist.md"
+      ],
+      "note": "签名/升级回滚自动化通过；现场部署升级演练待现场"
+    },
+    {
+      "id": "R3-2",
+      "title": "行业包与工具 Schema 化",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "industry-packs",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/industry-pack-lifecycle.md"
+      ],
+      "note": "模板校验/兼容/预览回滚通过"
+    },
+    {
+      "id": "R3-3",
+      "title": "统一驱动接口与插件注册",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/protocols/driver-plugin-sdk.md",
+        "docs/quality/driver-plugin-lifecycle-acceptance-2026-12-26.md"
+      ],
+      "note": "插件生命周期/签名测试通过；第三方现场驱动包待验证"
+    },
+    {
+      "id": "R3-4",
+      "title": "AI/MCP 四级权限与站点隔离",
+      "scope": "roadmap",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/ai-diagnosis-closed-loop.md",
+        "docs/security-configuration.md"
+      ],
+      "note": "AI/MCP 授权与审计测试通过"
+    },
+    {
+      "id": "R3-5",
+      "title": "性能基准与容量门槛",
+      "scope": "roadmap",
+      "code": "partial",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "endurance-regression"
+      ],
+      "evidence": [
+        "docs/quality/p0-21-stability-acceptance-2026-12-26.md",
+        "docs/quality/endurance-testing.md"
+      ],
+      "note": "回归基准/门槛脚本已落地；固定机 8h/72h/168h 正式档未执行"
+    },
+    {
+      "id": "R3-6",
+      "title": "HMI 组件 SDK 与自定义仪表板",
+      "scope": "roadmap",
+      "code": "partial",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend",
+        "e2e"
+      ],
+      "evidence": [
+        "docs/hmi-component-sdk.md",
+        "docs/quality/item-13-hmi-component-sdk-acceptance-2026-12-26.md"
+      ],
+      "note": "组件 SDK 已落地；角色化首页/自定义仪表板按需扩展"
+    },
+    {
+      "id": "R3-7",
+      "title": "OEE/SPC 规则组件化与重算",
+      "scope": "roadmap",
+      "code": "partial",
+      "simulator": "pending",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/production-loss-cost.md"
+      ],
+      "note": "OEE 损失分析与规则已实现；SPC 规则组件化/长期重算待补"
+    },
+    {
+      "id": "B0",
+      "title": "B0 迁移基线、文档一致性与版本兼容",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "docs/quality/b0-migration-baseline-acceptance-2026-12-25.md"
+      ],
+      "note": "清单/兼容矩阵/文档门禁与合成检查点通过；真实 N-2/N-1 正式检查点待登记"
+    },
+    {
+      "id": "B0-T1",
+      "title": "迁移清单生成器",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "tools/migration-baseline/manifest.json",
+        "tools/migration-baseline/manifest.py"
+      ],
+      "note": "manifest.py --check 纳入 quality-docs"
+    },
+    {
+      "id": "B0-T2",
+      "title": "文档基线校准",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "docs/quality/b0-migration-baseline-acceptance-2026-12-25.md",
+        "docs/quality/build-info.md"
+      ],
+      "note": "文档提交号/SDK 由生成器与基线门禁统一校验"
+    },
+    {
+      "id": "B0-T3",
+      "title": "正式检查点登记",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "tools/migration-baseline/compatibility.json",
+        "tools/migration-baseline/check_compatibility.py"
+      ],
+      "note": "登记机制与门禁已落地；formalReleases 待正式发布登记"
+    },
+    {
+      "id": "B0-T4",
+      "title": "N-2/N-1 升级与回退矩阵",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/p1-17-migration-matrix-acceptance-2026-12-26.md",
+        "docs/quality/data-upgrade-drill.md"
+      ],
+      "note": "合成检查点/迁移矩阵通过；真实脱敏库待现场"
+    },
+    {
+      "id": "B0-T5",
+      "title": "squash 决策",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "not-applicable",
+      "field": "not-applicable",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "docs/quality/migration-baseline.md"
+      ],
+      "note": "已记录：保留兼容链，不再 squash"
+    },
+    {
+      "id": "B1",
+      "title": "B1 登录会话持久化与跨节点撤销",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b1-session-persistence-acceptance-2026-12-25.md"
+      ],
+      "note": "7 场景/6 用例与跨节点回归通过"
+    },
+    {
+      "id": "B1-T1",
+      "title": "会话存储抽象接口",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b1-session-persistence-acceptance-2026-12-25.md"
+      ],
+      "note": "接口与内存替身保持"
+    },
+    {
+      "id": "B1-T2",
+      "title": "刷新令牌/撤销持久化模型",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b1-session-persistence-acceptance-2026-12-25.md"
+      ],
+      "note": "仅哈希存储、轮换与索引通过"
+    },
+    {
+      "id": "B1-T3",
+      "title": "跨节点撤销与 SignalR 治理",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b1-session-persistence-acceptance-2026-12-25.md"
+      ],
+      "note": "节点事件总线与连接清理通过"
+    },
+    {
+      "id": "B1-T4",
+      "title": "场景验收用例",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b1-session-persistence-acceptance-2026-12-25.md"
+      ],
+      "note": "7/7 场景通过"
+    },
+    {
+      "id": "B2",
+      "title": "B2 前端构建内存与包体治理",
+      "scope": "landing",
+      "code": "partial",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend"
+      ],
+      "evidence": [
+        "docs/quality/b2-frontend-build-acceptance-2026-12-25.md"
+      ],
+      "note": "契约拆分/4GB 堆/预算/发布解耦已验收；2GB 目标与大数据量 E2E 仍待补"
+    },
+    {
+      "id": "B2-T1",
+      "title": "契约拆分",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "api-contract",
+        "frontend"
+      ],
+      "evidence": [
+        "docs/quality/b2-frontend-build-acceptance-2026-12-25.md"
+      ],
+      "note": "按 tag 生成领域文件与漂移门禁通过"
+    },
+    {
+      "id": "B2-T2",
+      "title": "内存与构建稳定性",
+      "scope": "landing",
+      "code": "partial",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend"
+      ],
+      "evidence": [
+        "docs/quality/b2-frontend-build-acceptance-2026-12-25.md"
+      ],
+      "note": "4GB 统一堆 CI 通过；2GB 内目标未达成"
+    },
+    {
+      "id": "B2-T3",
+      "title": "路由与重型依赖隔离",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend"
+      ],
+      "evidence": [
+        "docs/quality/b2-frontend-build-acceptance-2026-12-25.md"
+      ],
+      "note": "重型依赖按需加载与 TS references 通过"
+    },
+    {
+      "id": "B2-T4",
+      "title": "包体预算扩展",
+      "scope": "landing",
+      "code": "partial",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend"
+      ],
+      "evidence": [
+        "docs/quality/b2-frontend-build-acceptance-2026-12-25.md"
+      ],
+      "note": "chunk/预缓存预算已接入；响应覆盖棘轮待补"
+    },
+    {
+      "id": "B2-T5",
+      "title": "发布解耦",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "frontend",
+        "acceptance"
+      ],
+      "evidence": [
+        "docs/quality/b2-frontend-build-acceptance-2026-12-25.md"
+      ],
+      "note": "发布只消费已验收前端产物"
+    },
+    {
+      "id": "B3",
+      "title": "B3 Linux 服务端矩阵与能力隔离",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/b3-linux-platform-acceptance-2026-12-25.md"
+      ],
+      "note": "Linux 条件编译/能力清单/CI 矩阵通过；真实 Ubuntu 主机验收归 B6"
+    },
+    {
+      "id": "B3-T1",
+      "title": "Windows 指纹适配化",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/b3-linux-platform-acceptance-2026-12-25.md"
+      ],
+      "note": "Linux 指纹源与条件引用通过；真机 Ubuntu 待现场"
+    },
+    {
+      "id": "B3-T2",
+      "title": "OutputType 与协议能力清单",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/b3-linux-platform-acceptance-2026-12-25.md"
+      ],
+      "note": "Linux 运行与结构化不支持错误通过；真机待现场"
+    },
+    {
+      "id": "B3-T3",
+      "title": "CI 矩阵分层",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/b3-linux-platform-acceptance-2026-12-25.md"
+      ],
+      "note": "Linux 可运行子集与 Windows 专属隔离通过"
+    },
+    {
+      "id": "B3-T4",
+      "title": "平台能力矩阵文档",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "quality-docs"
+      ],
+      "evidence": [
+        "docs/architecture.md",
+        "docs/linux-gateway-deployment.md"
+      ],
+      "note": "文档矩阵与运行时能力清单一致"
+    },
+    {
+      "id": "B4",
+      "title": "B4 跨库一致性与后台故障隔离",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "endurance-regression",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b4-consistency-isolation-acceptance-2026-12-25.md"
+      ],
+      "note": "Worker 熔断/readiness/对账与故障注入回归通过；真实现场主备演练待现场"
+    },
+    {
+      "id": "B4-T1",
+      "title": "WorkerHealthRegistry",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b4-consistency-isolation-acceptance-2026-12-25.md"
+      ],
+      "note": "Worker 分级健康与 readiness 降级通过"
+    },
+    {
+      "id": "B4-T2",
+      "title": "统一 CorrelationId 与幂等键",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/interface-semantics.md"
+      ],
+      "note": "跨库链路关联 ID 与写幂等已覆盖"
+    },
+    {
+      "id": "B4-T3",
+      "title": "一致性状态表与对账服务",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/b4-consistency-isolation-acceptance-2026-12-25.md"
+      ],
+      "note": "3 类只读对账与幂等修复授权通过"
+    },
+    {
+      "id": "B4-T4",
+      "title": "故障注入演练",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "endurance-regression"
+      ],
+      "evidence": [
+        "docs/quality/fault-injection-acceptance.md"
+      ],
+      "note": "6 类故障注入通过；真实故障演练归 P1-18/现场"
+    },
+    {
+      "id": "B5",
+      "title": "B5 正式性能与长期稳定性验收",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "endurance-regression"
+      ],
+      "evidence": [
+        "docs/quality/b5-endurance-acceptance-2026-12-25.md",
+        "docs/quality/p0-21-stability-acceptance-2026-12-26.md"
+      ],
+      "note": "固定机门槛/采样/回归通过；8h/72h/168h 正式档待固定机执行"
+    },
+    {
+      "id": "B6",
+      "title": "B6 真实 Ubuntu Gateway 现场验收",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/evidence/README.md",
+        "docs/quality/p0-acceptance-record-2026-12-24.md"
+      ],
+      "note": "打包/systemd/安装升级回退演练通过；真实 Ubuntu SAT 尚未执行"
+    },
+    {
+      "id": "B6-T1",
+      "title": "安装与启动",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/evidence/README.md"
+      ],
+      "note": "安装/启动/systemd 脚本与 CI 演练通过；真机 Ubuntu 待现场"
+    },
+    {
+      "id": "B6-T2",
+      "title": "离线与恢复",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/evidence/README.md"
+      ],
+      "note": "离线缓存/重传脚本通过；真实断网演练待现场"
+    },
+    {
+      "id": "B6-T3",
+      "title": "升级与可观测",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/evidence/README.md"
+      ],
+      "note": "升级回退与状态上报通过；真机待现场"
+    },
+    {
+      "id": "B6-T4",
+      "title": "72 小时连续运行",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "linux-backend"
+      ],
+      "evidence": [
+        "docs/quality/evidence/README.md"
+      ],
+      "note": "执行框架就绪；真实中心+真实 mTLS 72h SAT 待现场执行"
+    },
+    {
+      "id": "B7",
+      "title": "B7 P1 产品化与现场可运维补齐",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-server",
+        "backend-fast",
+        "frontend",
+        "api-contract",
+        "quality-docs"
+      ],
+      "evidence": [
+        "docs/quality/landing-plan-2026-12-25.md"
+      ],
+      "note": "各项代码/测试与验收记录齐备；现场准入项待现场完成"
+    },
+    {
+      "id": "B7-T1",
+      "title": "协议级现场验收",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast"
+      ],
+      "evidence": [
+        "docs/quality/protocol-matrix-acceptance-2026-12-26.md",
+        "docs/quality/protocol-acceptance-matrix.md"
+      ],
+      "note": "模拟器/样本/fuzz 矩阵通过；真实协议设备验收待现场"
+    },
+    {
+      "id": "B7-T2",
+      "title": "API 版本与错误模型",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "api-contract",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/api-compatibility-strategy-acceptance-2026-12-26.md",
+        "docs/api-changelog.md"
+      ],
+      "note": "稳定错误码/版本头/幂等/ETag/分页契约与门禁通过"
+    },
+    {
+      "id": "B7-T3",
+      "title": "监控告警与诊断包",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/observability.md"
+      ],
+      "note": "指标/告警/诊断包自动化通过；真实 OTLP/Prometheus 后端待现场"
+    },
+    {
+      "id": "B7-T4",
+      "title": "脚本执行沙箱",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/script-isolation.md"
+      ],
+      "note": "Worker 隔离/资源上限/策略审计通过；现场低权限账户部署待演练"
+    },
+    {
+      "id": "B7-T5",
+      "title": "PostgreSQL 生产准入",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "history-postgres-contract",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/postgresql-production-admission-acceptance-2026-12-26.md",
+        "docs/postgresql-history-operations.md"
+      ],
+      "note": "代码/逻辑测试与 PostgreSQL 自动化用例已备；6 项生产可选准入现场证据未采集（readiness 0/6）"
+    },
+    {
+      "id": "B7-T6",
+      "title": "HMI/趋势/大数据量",
+      "scope": "landing",
+      "code": "partial",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "frontend",
+        "e2e"
+      ],
+      "evidence": [
+        "docs/quality/web-weak-network-acceptance.md",
+        "docs/history-capacity.md"
+      ],
+      "note": "流式趋势/大表格/弱网已落地；固定机 50,000 测点与 100,000 行真实现场实测待执行"
+    },
+    {
+      "id": "B7-T7",
+      "title": "包运行时信任链",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "pending",
+      "ciJobs": [
+        "backend-fast",
+        "backend-server"
+      ],
+      "evidence": [
+        "docs/quality/driver-plugin-lifecycle-acceptance-2026-12-26.md",
+        "docs/recovery-checklist.md"
+      ],
+      "note": "签名/验签/回滚自动化通过；现场签名包部署演练待现场"
+    },
+    {
+      "id": "B7-T8",
+      "title": "CI 测试分层",
+      "scope": "landing",
+      "code": "done",
+      "simulator": "passed",
+      "field": "not-applicable",
+      "ciJobs": [
+        "quality-docs",
+        "code-standards",
+        "endurance-regression"
+      ],
+      "evidence": [
+        "docs/quality/endurance-testing.md",
+        "docs/quality/fault-injection-acceptance.md"
+      ],
+      "note": "ci/endurance/release 工作流分层与产物归档已落地"
+    },
+    {
+      "id": "B8",
+      "title": "B8 P2 条件启动",
+      "scope": "landing",
+      "code": "not-started",
+      "simulator": "not-applicable",
+      "field": "not-applicable",
+      "ciJobs": [],
+      "evidence": [
+        "docs/quality/landing-plan-2026-12-25.md"
+      ],
+      "note": "P2 条件项，无客户需求不预投入"
+    }
+  ]
+}

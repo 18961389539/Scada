@@ -9,6 +9,7 @@ using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Data;
 using Scada.Engine.Alarms;
+using Scada.Engine.Semantics;
 
 namespace Scada.Engine.Spc;
 
@@ -249,7 +250,7 @@ public sealed class SpcMonitorService(
             RangeUpperControlLimit = limits?.RangeUpperControlLimit, RangeLowerControlLimit = limits?.RangeLowerControlLimit,
             RuleCodes = string.Join(",", rules.Select(SpcRuleText.Code)),
             GapBefore = gapBefore, RangeValid = rangeValid, LimitsProvisional = limits?.Provisional ?? false,
-            Cp = cp, Cpk = cpk
+            Cp = cp, Cpk = cpk, RuleVersion = chart.ConfigVersion, RuleSetHash = BusinessSemanticsHash.SpcRuleHash(chart)
         };
         runtime.SpcSamples.Add(sample);
         await SaveWithRetryAsync(runtime, ct);

@@ -30,4 +30,9 @@ public static class CSharpScriptLimits
     public const int MinMaxOutputBytes = 1_024;
     // 帧内还要容纳协议字段（Id/PolicyVersion 等），输出预算不能顶满 MaxFrameBytes，否则写帧会失败。
     public const int MaxMaxOutputBytes = MaxFrameBytes - 8_192;
+    // 操作系统隔离硬限制：默认不允许脚本派生任何子进程；确有需要时由部署显式放宽。
+    public const int DefaultMaxChildProcesses = 0;
+    public const int MaxChildProcesses = 16;
+    public const int MinMemoryLimitMb = 128;
+    public const int MaxMemoryLimitMb = 2_048;
 }

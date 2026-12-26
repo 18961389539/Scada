@@ -12,7 +12,13 @@ using Scada.Engine.History;
 
 namespace Scada.Engine.Maintenance;
 
-public sealed record SystemWarning(string Code, string Message, string Severity = "warning");
+/// <summary>
+/// 结构化健康告警：除 code/message/severity 外，携带处理手册（runbook）链接、处置建议、关联 TraceId
+/// 与诊断包入口，现场工程师无需登录数据库即可按建议排查。旧调用方不传后四个字段时保持兼容。
+/// </summary>
+public sealed record SystemWarning(string Code, string Message, string Severity = "warning",
+    string? RunbookId = null, string? RunbookUrl = null, string? SuggestedAction = null, string? TraceId = null,
+    string? DiagnosticBundleUrl = null);
 public sealed record DiskCapacity(string Root, long? TotalBytes, long? FreeBytes);
 public sealed record HistoryCapacity(
     DateTimeOffset CheckedAt, long TotalBytes, long RawBytes, long AggregateBytes, long JournalBytes,

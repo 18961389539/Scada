@@ -10,7 +10,9 @@ namespace Scada.Core.Scripting;
 public static class ScriptPolicyIdentity
 {
     // 基础策略表（ScriptPolicy 的禁 API 清单）变化时必须提升此版本；与部署配置的 PolicyVersion 共同组成有效版本。
-    public const string BasePolicyVersion = "2";
+    // v3：补齐反射绕过（Type/Assembly/AppDomain/Activator/表达式树/dynamic）、
+    // 文本文件 API、压缩文件 API 与外部方法声明，并加入执行前签名/审批校验。
+    public const string BasePolicyVersion = "3";
 
     public static string Compose(string? configuredVersion, IEnumerable<string>? deniedTypes = null,
         IEnumerable<string>? deniedNamespaces = null, IEnumerable<string>? authorizedSerialProfiles = null,

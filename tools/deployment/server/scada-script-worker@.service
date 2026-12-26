@@ -1,0 +1,67 @@
+ # SCADA ScriptWorker Linux systemd 沙箱单元：每个连接启动一个独立 cgroup 的 Worker，stdin/stdout 即连接 socket。
+[Unit]
+Description=SCADA script worker sandbox (%i)
+After=local-fs.target
+Slice=scada-script.slice
+
+[Service]
+Type=simple
+User=@SCRIPT_USER@
+Group=@SCRIPT_GROUP@
+WorkingDirectory=@SCRIPT_WORK@
+EnvironmentFile=-@ENVFILE@
+Environment=SCADA_SCRIPT_TRANSPORT=stdio
+Environment=SCADA_SCRIPT_SYSTEMD_SANDBOX=1
+Environment=SCADA_SCRIPT_REQUIRE_RESTRICTED_IDENTITY=1
+Environment=SCADA_SCRIPT_EXPECT_USER=@SCRIPT_USER@
+Environment=SCADA_SCRIPT_ALLOW_NETWORK=0
+Environment=SCADA_SCRIPT_LOG_DIR=@SCRIPT_LOG@
+Environment=SCADA_SCRIPT_CACHE_DIR=@SCRIPT_CACHE@
+Environment=SCADA_SCRIPT_WORK_DIR=@SCRIPT_WORK@
+Environment=SCADA_SCRIPT_POLICY_VERSION=
+ExecStart=/usr/bin/env dotnet @PROGRAM@/ScriptWorker/Scada.ScriptWorker.dll --stdio
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Restart=no
+KillMode=control-group
+TimeoutStopSec=5
+OOMPolicy=kill
+LimitNOFILE=256
+MemoryMax=@MEMORY_MAX@
+MemorySwapMax=0
+CPUQuota=@CPU_QUOTA@
+TasksMax=@TASKS_MAX@
+RuntimeMaxSec=86400
+UMask=0077
+
+# 文件系统白名单：整机只读，只有脚本工作/缓存/日志目录可写；Server 数据、配置与其他业务目录不可见。
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+ReadOnlyPaths=@PROGRAM@
+ReadWritePaths=@SCRIPT_WORK@ @SCRIPT_CACHE@ @SCRIPT_LOG@
+InaccessiblePaths=-@SERVER_DATA@ -@SERVER_ETC@
+
+# 默认禁止网络：独立 network namespace + 拒绝所有 IP 地址族，只保留 AF_UNIX（systemd 连接自身使用）。
+PrivateNetwork=true
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+
+# 默认禁止访问任意设备，仅保留运行时基础设备与部署配置的串口设备。
+DevicePolicy=closed
+DeviceAllow=/dev/null rw
+DeviceAllow=/dev/zero rw
+DeviceAllow=/dev/urandom rw
+DeviceAllow=/dev/random rw
+# @SERIAL_DEVICE_ALLOW@

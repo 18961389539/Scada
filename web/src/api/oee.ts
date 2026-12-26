@@ -36,11 +36,14 @@ export interface DowntimeInput {
 export interface CountCorrectionInput {
   lineId: number; productId?: number | null; periodFrom: number; periodTo: number
   goodDelta: number; rejectDelta: number; scrapDelta: number; reason: string
+  reasonCode?: string; requireApproval?: boolean
 }
 export interface CountCorrectionRow {
   id: number; lineId: number; lineName?: string | null; productId?: number | null
   periodFrom: number; periodTo: number; goodDelta: number; rejectDelta: number; scrapDelta: number
   reason: string; createdBy: string; createdTs: number
+  reasonCode?: string; status?: string; requiresApproval?: boolean
+  approvedBy?: string | null; approvedTs?: number | null; approvalNote?: string | null; ruleVersionId?: number | null
 }
 export interface OeeThresholds {
   clampPerformance: boolean; targetAvailability: number; targetPerformance: number; targetQuality: number; targetOee: number; topN: number
@@ -191,6 +194,11 @@ export interface OeeCounterResetView {
 export interface OeeReport {
   kpi: OeeKpi; detailFrom: number; usedRollups: boolean; faultCountsStored?: boolean; trend: OeeKpi['byDay']; thresholds: OeeThresholds
   unmappedCodes?: OeeUnmappedCode[]; counterEvents?: OeeCounterEventRow[]; strictComparison?: OeeStrictComparison | null
+  provenance?: OeeProvenance | null
+}
+export interface OeeProvenance {
+  timeZoneId: string; calendarVersion: number; ruleSetHash: string; inputDigest: string; resultHash: string
+  computedAtTs: number; downtimeEventCount: number; excludedIntervalCount: number; correctionCount: number; rollupCount: number
 }
 
 export const oeeApi = {
@@ -213,7 +221,11 @@ export const oeeApi = {
   confirmDowntime: async (id: number, reasonId: number) => (await http.post(`/oee/downtimes/${id}/confirm`, { reasonId })).data,
   removeDowntime: async (id: number) => http.delete(`/oee/downtimes/${id}`),
   correct: async (body: CountCorrectionInput) => (await http.post('/oee/corrections', body)).data,
-  corrections: async (params: { from: number; to: number; lineId?: number }) => (await http.get<CountCorrectionRow[]>('/oee/corrections', { params })).data,
+  corrections: async (params: { from: number; to: number; lineId?: number; status?: string }) => (await http.get<CountCorrectionRow[]>('/oee/corrections', { params })).data,
+  approveCorrection: async (id: number, note?: string) =>
+    (await http.post<CountCorrectionRow>(`/oee/corrections/${id}/approve`, { note })).data,
+  rejectCorrection: async (id: number, note?: string) =>
+    (await http.post<CountCorrectionRow>(`/oee/corrections/${id}/reject`, { note })).data,
   declareCounterReset: async (body: { lineId: number; note?: string; ts?: number }) => (await http.post<OeeCounterResetView>('/oee/counters/reset', body)).data,
   counterEvents: async (params: { from: number; to: number; lineId?: number }) => (await http.get<OeeCounterEventRow[]>('/oee/counters/events', { params })).data,
   analytics: async (params: Record<string, unknown>) => (await http.get<OeeReport>('/oee/analytics', { params })).data,

@@ -29,6 +29,13 @@ import { modalOpen } from '../ui/overlay'
 export function useAlarmsView() {
   const auth = useAuthStore()
   let listSeq = 0, summarySeq = 0, timelineSeq = 0, disposed = false
+  let listAbort: AbortController | null = null
+  let summaryAbort: AbortController | null = null
+  let timelineAbort: AbortController | null = null
+  function isCancelled(error: unknown): boolean {
+    const err = error as { code?: string; name?: string } | null
+    return err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError'
+  }
   const {
     canAck, deviceAreas, sourceDevices, sourceTags, sourceCatalogLoading, sourceCatalogError,
     alarmSource, alarmValueText, loadSourceCatalog, canAckAlarm, canSilencePanel
@@ -569,15 +576,18 @@ export function useAlarmsView() {
 
   async function loadSummary(): Promise<void> {
     const seq = ++summarySeq
+    summaryAbort?.abort()
+    const controller = new AbortController()
+    summaryAbort = controller
     try {
-      const result = await alarmApi.summary()
+      const result = await alarmApi.summary(controller.signal)
       if (seq === summarySeq && !disposed) { summary.value = result; summaryError.value = '' }
     } catch (error) {
-      if (seq === summarySeq && !disposed) {
+      if (seq === summarySeq && !disposed && !controller.signal.aborted && !isCancelled(error)) {
         summary.value = null
         summaryError.value = errorMessage(error, tr('overviewView.summaryFailed'))
       }
-    }
+    } finally { if (summaryAbort === controller) summaryAbort = null }
   }
 
   function queryFilters(): Pick<AlarmPageQuery, 'level' | 'category' | 'keyword' | 'tagId' | 'tagIds' | 'simulated'> {
@@ -594,13 +604,16 @@ export function useAlarmsView() {
   async function load(background = false): Promise<void> {
     if (disposed || tab.value === 'history') return
     const seq = ++listSeq, mode = tab.value
+    listAbort?.abort()
+    const controller = new AbortController()
+    listAbort = controller
     if (!background) { loading.value = true; backgroundRefreshing.value = false }
     else backgroundRefreshing.value = true
     try {
       const [result, shelf] = await Promise.all([alarmApi.queryPage({
         live: true, priorityFirst: liveSort.value === 'priority', state: stateFilter.value === 'live' ? undefined : stateFilter.value, ...queryFilters(),
         offset: (livePage.value - 1) * livePageSize.value, limit: livePageSize.value
-      }), ruleApi.shelves()])
+      }, controller.signal), ruleApi.shelves()])
       if (disposed || seq !== listSeq || tab.value !== mode) return
       if (livePage.value > 1 && !result.items.length && result.total <= (livePage.value - 1) * livePageSize.value) {
         livePage.value = Math.max(1, Math.ceil(result.total / livePageSize.value))
@@ -615,10 +628,11 @@ export function useAlarmsView() {
       loadError.value = ''
       loadErrorForbidden.value = false
     } catch (error) {
-      if (disposed || seq !== listSeq || tab.value !== mode) return
+      if (disposed || seq !== listSeq || tab.value !== mode || controller.signal.aborted || isCancelled(error)) return
       loadError.value = errorMessage(error, tr('alarmsView.failedLoadAlarms'))
       loadErrorForbidden.value = isForbiddenError(error)
     } finally {
+      if (listAbort === controller) listAbort = null
       if (seq === listSeq) {
         loading.value = false
         backgroundRefreshing.value = false
@@ -687,6 +701,9 @@ export function useAlarmsView() {
   async function loadHistory(useDraftRange = false): Promise<void> {
     if (disposed || tab.value !== 'history') return
     const seq = ++listSeq
+    listAbort?.abort()
+    const controller = new AbortController()
+    listAbort = controller
     loading.value = true
     try {
       const range = !useDraftRange && loadedHistoryRange.value
@@ -704,7 +721,7 @@ export function useAlarmsView() {
         ...queryFilters(),
         offset: (historyPage.value - 1) * pageSize,
         limit: pageSize
-      })
+      }, controller.signal)
       if (disposed || seq !== listSeq || tab.value !== 'history') return
       alarms.value = result.items
       historyTotal.value = result.total
@@ -715,10 +732,11 @@ export function useAlarmsView() {
       // 查询成功后才把新时间范围/页码/页大小写回地址栏，弱网重载后仍恢复同一视图。
       syncUrl()
     } catch (error) {
-      if (disposed || seq !== listSeq || tab.value !== 'history') return
+      if (disposed || seq !== listSeq || tab.value !== 'history' || controller.signal.aborted || isCancelled(error)) return
       loadError.value = errorMessage(error, tr('alarmsView.failedLoadAlarms'))
       loadErrorForbidden.value = isForbiddenError(error)
     } finally {
+      if (listAbort === controller) listAbort = null
       if (seq === listSeq) loading.value = false
     }
   }
@@ -980,14 +998,20 @@ export function useAlarmsView() {
     timelineReturnId = alarm.id
     if (disposed) return
     const seq = ++timelineSeq
+    timelineAbort?.abort()
+    const controller = new AbortController()
+    timelineAbort = controller
     timelineAlarm.value = alarm
     timeline.value = null; timelineError.value = ''; timelineLoading.value = true; timelineVisible.value = true
     try {
-      const result = await alarmApi.timeline(alarm.id)
+      const result = await alarmApi.timeline(alarm.id, controller.signal)
       if (!disposed && seq === timelineSeq) timeline.value = result
     } catch (error) {
-      if (!disposed && seq === timelineSeq) timelineError.value = errorMessage(error, tr('alarmsView.failedLoadHandlingRecords'))
-    } finally { if (!disposed && seq === timelineSeq) timelineLoading.value = false }
+      if (!disposed && seq === timelineSeq && !controller.signal.aborted && !isCancelled(error)) timelineError.value = errorMessage(error, tr('alarmsView.failedLoadHandlingRecords'))
+    } finally {
+      if (timelineAbort === controller) timelineAbort = null
+      if (!disposed && seq === timelineSeq) timelineLoading.value = false
+    }
   }
   function retryTimeline(): void {
     if (timelineVisible.value && timelineAlarm.value && !timelineLoading.value) void openTimeline(timelineAlarm.value)
@@ -995,6 +1019,7 @@ export function useAlarmsView() {
   watch(timelineVisible, visible => {
     if (visible) return
     timelineSeq++
+    timelineAbort?.abort(); timelineAbort = null
     timelineLoading.value = false
     timeline.value = null
     timelineAlarm.value = null
@@ -1049,6 +1074,8 @@ export function useAlarmsView() {
     listSeq++
     summarySeq++
     timelineSeq++
+    listAbort?.abort(); summaryAbort?.abort(); timelineAbort?.abort()
+    listAbort = null; summaryAbort = null; timelineAbort = null
     disposeShortcuts?.()
     window.removeEventListener('keydown', onKeyboard)
     if (pushTimer !== undefined) window.clearTimeout(pushTimer)

@@ -22,7 +22,9 @@ public sealed record EtherNetIpIdentity(
 public static class EtherNetIpIdentityReader
 {
     private const ushort ListIdentity = 0x0063;
-    private const ushort IdentityItem = 0x0001;
+    // ODVA Identity Item type is 0x000C；旧样本/部分工具曾用 0x0001，解析时两者都接受。
+    private const ushort IdentityItem = 0x000C;
+    private const ushort LegacyIdentityItem = 0x0001;
     private const int EncapsulationHeader = 24;
 
     public static async Task<EtherNetIpIdentity?> ReadAsync(string host, int port, int timeoutMs, CancellationToken cancellationToken = default)
@@ -64,7 +66,7 @@ public static class EtherNetIpIdentityReader
             var length = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 2)..]);
             offset += 4;
             if (length > payload.Length - offset) return null;
-            if (type == IdentityItem) return ParseIdentity(payload.Slice(offset, length));
+            if (type is IdentityItem or LegacyIdentityItem) return ParseIdentity(payload.Slice(offset, length));
             offset += length;
         }
         return null;

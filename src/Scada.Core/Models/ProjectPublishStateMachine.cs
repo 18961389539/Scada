@@ -220,6 +220,7 @@ public static class ScriptTaskStateMachine
     public const string ScriptTerminationCanceled = "Canceled";
     public const string ScriptTerminationTimeout = "Timeout";
     public const string ScriptTerminationCpuLimit = "CpuLimit";
+    public const string ScriptTerminationMemoryLimit = "MemoryLimit";
     public const string ScriptTerminationWorkerExited = "WorkerExited";
     public const string ScriptTerminationCompileError = "CompileError";
     public const string ScriptTerminationPolicyRejected = "PolicyRejected";
@@ -272,6 +273,7 @@ public static class ScriptTaskStateMachine
     {
         ScriptTerminationTimeout => "script.timeout",
         ScriptTerminationCpuLimit => "script.cpu_limit",
+        ScriptTerminationMemoryLimit => "script.memory_limit",
         ScriptTerminationWorkerExited => "script.worker_exited",
         ScriptTerminationCompileError => "script.compile_error",
         ScriptTerminationPolicyRejected => "script.policy_rejected",

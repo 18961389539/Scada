@@ -8,9 +8,14 @@
 - `version`：版本号
 - `commit`：7 位基线提交号（与 git 提交前缀一致）
 - `buildTime`：ISO 8601 构建时间
-- `schema`：Config / Runtime / History 三库迁移条数（当前 `31 / 31 / 1`）
+- `sdk`：`.NET SDK` 版本（由 `global.json` 的 `sdk.version` 推导，必须与 `global.json` 一致）
+- `schema`：Config / Runtime / History 三库迁移条数（当前以 `tools/migration-baseline/manifest.json` 为准，例如 `35 / 35 / 1`）
 
-`tools/migration-baseline/manifest.json` 是迁移链事实源；`tools/ci/check-baseline.py` 校验 `build-info.json` 的 schema 条数与迁移清单一致，并扫描当前基线文档，发现过期基线提交即失败。历史验收记录须在文档头部显式标注“历史验收时点基线”，不会被误判为当前版本。
+`tools/migration-baseline/manifest.json` 是迁移链事实源；`tools/ci/check-baseline.py` 校验 `build-info.json` 的 schema 条数与迁移清单一致、`sdk` 与 `global.json` 一致，并扫描当前基线文档，发现过期基线提交即失败。历史验收记录须在文档头部显式标注“历史验收时点基线”或“历史记录（不参与当前基线）”，不会被误判为当前版本。
+
+任务状态以 `docs/quality/status/task-status.json` 为唯一来源，由 `tools/ci/generate-status-docs.mjs` 生成 `docs/roadmap.md`、`docs/quality/landing-plan-2026-12-25.md`、`docs/quality/baseline-2026-12.md` 中的状态块与 `docs/quality/status.md`。状态拆分为三轴：`code`（代码已完成）、`simulator`（模拟器/自动化测试已通过）、`field`（真实现场已通过）；`--check` 模式在 `quality-docs` 作业执行，并可通过 `--ci-status <ci-status.json>` 校验任务声明的 CI 作业结果与实际 CI 结果一致。CI 的 `acceptance-summary` 作业生成 `ci-status.json` 与 `VERSION_ACCEPTANCE_SUMMARY.md`（提交号、SDK、测试/作业状态、迁移状态、测试日志归档清单）。
+
+发布流水线在 `publish-release` 中优先下载同一提交的 CI `version-acceptance-summary` 产物（`--ci-status`），由 `tools/release/generate-release-docs.mjs` 写入发行目录的 `VERSION_ACCEPTANCE_SUMMARY.md` 与 `release.json.traceability`（commit、SDK、schema、build-info/migration-report SHA-256、Actions 运行链接、测试套件计数与日志产物 SHA-256），并随 `SHA256SUMS.txt` 一并归档。
 
 ## CI 自动生成与发布包
 

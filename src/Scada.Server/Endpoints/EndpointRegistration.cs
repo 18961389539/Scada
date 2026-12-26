@@ -8,12 +8,14 @@ using Scada.Server.Desktop;
 using Scada.Server.Devices;
 using Scada.Server.External.Rest;
 using Scada.Server.Health;
+using Scada.Server.Hmi;
 using Scada.Server.Infrastructure.Query;
 using Scada.Server.Licensing;
 using Scada.Server.Oee;
 using Scada.Server.Quality;
 using Scada.Server.Recipes;
 using Scada.Server.Screens;
+using Scada.Server.Semantics;
 using Scada.Server.Traceability;
 
 namespace Scada.Server.Endpoints;
@@ -25,7 +27,9 @@ public static class EndpointRegistration
     public static void MapScadaEndpoints(this IEndpointRouteBuilder app, bool externalApiEnabled, ScadaSettings settings)
     {
         // 所有接口共享审计补投过滤器：端点自己开事务时，提交后、响应写出前补一次发件箱投递。
-        var root = app.MapGroup("").AddEndpointFilter<Auth.AuditFlushFilter>();
+        var root = app.MapGroup("")
+            .AddEndpointFilter<Auth.AuditFlushFilter>()
+            .AddEndpointFilter<ApiCompatibilityFilter>();
 
         root.MapLicenseEndpoints();
         root.MapAuthEndpoints();
@@ -36,6 +40,7 @@ public static class EndpointRegistration
         root.MapSimulationEndpoints();
         root.MapAssetEndpoints();
         root.MapSpcEndpoints();
+        root.MapBusinessSemanticsEndpoints();
         root.MapQualityEndpoints();
         root.MapGatewayEndpoints();
         root.MapGatewayCertificateEndpoints();
@@ -94,6 +99,7 @@ public static class EndpointRegistration
         root.MapSecurityEndpoints();
         root.MapScreenEndpoints();
         root.MapHmiLibraryEndpoints();
+        root.MapHmiComponentEndpoints();
         root.MapHmiLayoutEndpoints();
         root.MapKioskPlaylistEndpoints();
         root.MapDesktopClientEndpoints();

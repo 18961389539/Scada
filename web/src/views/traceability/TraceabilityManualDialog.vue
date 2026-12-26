@@ -39,6 +39,10 @@
           <el-option value="DeviceRecovery" :label="$t('traceability.manualSources.DeviceRecovery')" />
         </el-select>
       </el-form-item>
+      <el-form-item :label="$t('businessSemantics.requireApproval')">
+        <el-switch v-model="form.requireApproval" data-test="trace-manual-require-approval" />
+        <span class="tiny muted">{{ $t('businessSemantics.approvalHint') }}</span>
+      </el-form-item>
       <div class="trace-field-heading">
         <h3>{{ $t('traceability.values') }}</h3>
         <el-button
@@ -139,7 +143,8 @@ async function saveManual(): Promise<void> {
       source: form.source,
       reason: form.reason.trim(),
       originalRecordId: form.originalRecordId ?? null,
-      cycleNo: form.cycleNo.trim() || null
+      cycleNo: form.cycleNo.trim() || null,
+      requireApproval: form.requireApproval
     })
     emit('update:modelValue', false)
     ElMessage.success(tr('traceability.manualSaved'))

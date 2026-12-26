@@ -17,6 +17,10 @@ public sealed record ProductionShiftRequest(string Name, int AreaId, int StartMi
 public sealed record DowntimeReasonRequest(string Code, string Name, int? AreaId, OeeLossCategory Category, bool IsPlanned, bool Enabled, long Revision = 0);
 public sealed record DowntimeEventRequest(int LineId, long StartTs, long? EndTs, int? ReasonId, LineState State, string? Note, bool Confirmed = true);
 public sealed record DowntimeConfirmRequest(int ReasonId);
-public sealed record CountCorrectionRequest(int LineId, int? ProductId, long PeriodFrom, long PeriodTo, double GoodDelta, double RejectDelta, double ScrapDelta, string Reason);
+public sealed record CountCorrectionRequest(int LineId, int? ProductId, long PeriodFrom, long PeriodTo, double GoodDelta, double RejectDelta, double ScrapDelta, string Reason,
+    string? ReasonCode = null, bool RequireApproval = false);
 public sealed record CountCorrectionView(long Id, int LineId, string? LineName, int? ProductId, long PeriodFrom, long PeriodTo,
-    double GoodDelta, double RejectDelta, double ScrapDelta, string Reason, string CreatedBy, long CreatedTs);
+    double GoodDelta, double RejectDelta, double ScrapDelta, string Reason, string CreatedBy, long CreatedTs,
+    string ReasonCode = "Other", string Status = "Approved", bool RequiresApproval = false,
+    string? ApprovedBy = null, long? ApprovedTs = null, string? ApprovalNote = null, long? RuleVersionId = null);
+public sealed record CorrectionDecisionRequest(string? Note);

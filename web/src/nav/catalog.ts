@@ -127,6 +127,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'project-generation', path: '/config/generation', titleKey: 'projectGeneration.title', keywordsKey: 'projectGeneration.keywords', icon: Files, group: 'config', policy: 'global-configure' },
   { id: 'calculations', path: '/config/calculations', titleKey: 'navMenu.calculatedTags', keywordsKey: 'nav.kw.calculations', icon: SetUp, group: 'config', policy: 'any-configure' },
   { id: 'oee-config', path: '/config/oee', titleKey: 'navMenu.oeeConfig', keywordsKey: 'nav.kw.oee', icon: DataBoard, group: 'config', policy: 'any-configure' },
+  { id: 'business-semantics', path: '/config/business-semantics', titleKey: 'navMenu.businessSemantics', keywordsKey: 'nav.kw.businessSemantics', icon: DataBoard, group: 'config', policy: 'global-configure' },
   { id: 'rules', path: '/config/rules', titleKey: 'navMenu.alarmRules', keywordsKey: 'nav.kw.rules', icon: Warning, group: 'config', policy: 'any-configure' },
   { id: 'notifications', path: '/config/notifications', titleKey: 'navMenu.alarmNotifications', keywordsKey: 'nav.kw.notifications', icon: Message, group: 'config', policy: 'any-configure' },
   { id: 'annunciators', path: '/config/annunciators', titleKey: 'navMenu.annunciator', keywordsKey: 'nav.kw.annunciators', icon: BellFilled, group: 'config', policy: 'annunciator' },

@@ -2,6 +2,7 @@ import { http } from './http'
 import type { CommandSubmissionResult } from './commandTypes'
 import { createCommandId } from './commandTypes'
 import type { ScreenDetail, ScreenDocument, ScreenIssue, ScreenSummary, ScreenValidationResponse } from '../screens/model'
+import { assertControlLinkOpen } from '../realtime/controlLink'
 
 export interface ScreenPublicationResult { revision: number; publishedRevision: number; versionId?: number | null; warning?: string | null; warnings?: ScreenIssue[] }
 export interface ScreenUsageLayout { id: number; name: string; publishedName: string | null; inDraft: boolean; inPublished: boolean }
@@ -51,6 +52,9 @@ export const screenApi = {
   reportRuntime: async (id: number, kind: string, message: string, publishedRevision?: number | null) =>
     await http.post(`/screens/${id}/runtime-report`, { kind, message, publishedRevision: publishedRevision ?? null }, { timeout: 15000 }),
   remove: async (id: number, revision: number) => http.delete(`/screens/${id}`, { params: { revision } }),
-  command: async (id: number, nodeId: string, publishedRevision: number, requestId: string = createCommandId(), confirmed = true, value?: number, operation?: string, phase?: string) =>
-    (await http.post<CommandSubmissionResult & { pending?: boolean; approvalId?: string | null }>(`/screens/${id}/actions/${nodeId}`, { publishedRevision, requestId, confirmed, value: value ?? null, operation: operation ?? null, phase: phase ?? null }, { timeout: 120000 })).data
+  command: async (id: number, nodeId: string, publishedRevision: number, requestId: string = createCommandId(), confirmed = true, value?: number, operation?: string, phase?: string) => {
+    // 点动释放是失电优先的安全动作：断线时仍允许尽力发送释放请求（服务端另有租约看门狗兜底）。
+    if (phase !== 'release') assertControlLinkOpen()
+    return (await http.post<CommandSubmissionResult & { pending?: boolean; approvalId?: string | null }>(`/screens/${id}/actions/${nodeId}`, { publishedRevision, requestId, confirmed, value: value ?? null, operation: operation ?? null, phase: phase ?? null }, { timeout: 120000 })).data
+  }
 }

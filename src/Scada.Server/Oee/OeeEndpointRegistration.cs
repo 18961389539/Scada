@@ -39,7 +39,14 @@ public static class OeeEndpointRegistration
         group.MapPost("/downtimes/{id:long}/confirm", OeeOperationCommands.ConfirmDowntimeAsync).RequireControlSession();
         group.MapDelete("/downtimes/{id:long}", OeeOperationCommands.DeleteDowntimeAsync).RequireControlSession();
         group.MapPost("/downtimes/import-alarms", OeeOperationCommands.ImportAlarmCandidatesAsync).MarkConfigurationWrite();
-        group.MapPost("/corrections", OeeOperationCommands.CreateCorrectionAsync).RequireControlSession();
+        group.MapPost("/corrections", OeeOperationCommands.CreateCorrectionAsync).RequireControlSession()
+            .Produces<CountCorrectionView>();
+        group.MapPost("/corrections/{id:long}/approve", OeeOperationCommands.ApproveCorrectionAsync)
+            .RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite()
+            .Produces<CountCorrectionView>();
+        group.MapPost("/corrections/{id:long}/reject", OeeOperationCommands.RejectCorrectionAsync)
+            .RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite()
+            .Produces<CountCorrectionView>();
         group.MapPost("/counters/reset", OeeOperationCommands.DeclareCounterResetAsync).RequireControlSession();
         group.MapGet("/counters/events", OeeConfigurationQueries.ListCounterEventsAsync)
             .Produces<List<CounterEventView>>();

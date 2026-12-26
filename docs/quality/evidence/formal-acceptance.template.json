@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "commit": "",
+  "releaseVersion": "",
+  "note": "复制为 docs/quality/evidence/formal-acceptance.json 并填入真实归档路径；三档正式长稳与 Ubuntu Gateway SAT 全部完成后才允许生成此文件。禁止用 regression/调试覆盖运行填充。",
+  "environment": {
+    "machineFreeze": "docs/quality/endurance/machine-freeze.json",
+    "baselineFreeze": "docs/quality/endurance/baseline-freeze.json"
+  },
+  "endurance": {
+    "small": {
+      "reportDir": "docs/quality/evidence/YYYY-MM-DD-B5/endurance-small",
+      "packageSha256": ""
+    },
+    "medium": {
+      "reportDir": "docs/quality/evidence/YYYY-MM-DD-B5/endurance-medium",
+      "packageSha256": ""
+    },
+    "large": {
+      "reportDir": "docs/quality/evidence/YYYY-MM-DD-B5/endurance-large",
+      "packageSha256": ""
+    }
+  },
+  "ubuntuSat": {
+    "evidenceDir": "docs/quality/evidence/YYYY-MM-DD-B6/ubuntu-sat",
+    "packageSha256": ""
+  }
+}

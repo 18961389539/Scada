@@ -184,7 +184,7 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         if (rollbackToRevision is not null)
         {
             // 回退到历史已发布版本只做原有发布态校验：新增的发布前检查规则不会让旧画面失效。
-            var issues = await ScreenPublication.ValidatePublishedAsync(db, document, screenId, cancellationToken);
+            var issues = await ScreenPublication.ValidatePublishedAsync(db, document, screenId, cancellationToken, validation.Catalog);
             if (issues.Count > 0)
             {
                 var message = ScreenPublication.RequiresRepublish(document) ? ScreenPublication.RepublishMessage : "回退校验未通过";

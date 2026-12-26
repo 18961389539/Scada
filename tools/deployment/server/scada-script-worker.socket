@@ -1,0 +1,15 @@
+[Unit]
+Description=SCADA script worker sandbox socket
+
+[Socket]
+ListenStream=@SOCKET_PATH@
+SocketMode=0660
+SocketUser=root
+SocketGroup=@SERVER_GROUP@
+DirectoryMode=0750
+RemoveOnStop=true
+Accept=yes
+Backlog=16
+
+[Install]
+WantedBy=sockets.target

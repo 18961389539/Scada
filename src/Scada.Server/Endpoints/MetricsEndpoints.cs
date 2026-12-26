@@ -43,6 +43,28 @@ public static class MetricsEndpoints
         governance.MapGet("/alerts", async (MetricAlertService alerts, CancellationToken ct) =>
             Results.Ok(alerts.Latest ?? await alerts.EvaluateAsync(ct)))
             .Produces<MetricAlertEvaluation>().MarkReadOnlyQuery();
+        governance.MapGet("/slos", async (MetricAlertService alerts, CancellationToken ct) =>
+        {
+            var evaluation = alerts.Latest ?? await alerts.EvaluateAsync(ct);
+            return Results.Ok(SloCatalog.Report(evaluation));
+        }).Produces<SloReport>().MarkReadOnlyQuery();
+
+        // 处理手册：告警/ SLO 中的 runbookUrl 指向这里；登录用户（含值班操作员）可读，便于现场按步骤处置。
+        app.MapGet("/api/metrics/runbooks", () => Results.Ok(new
+            {
+                diagnosticBundleUrl = OperationalRunbooks.DiagnosticBundleUrl,
+                traceLookupUrlTemplate = OperationalRunbooks.TraceLookupUrlTemplate,
+                runbooks = OperationalRunbooks.All
+            }))
+            .RequireAuthorization()
+            .Produces(StatusCodes.Status200OK).MarkReadOnlyQuery();
+        app.MapGet("/api/metrics/runbooks/{id}", (string id) =>
+            OperationalRunbooks.All.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase)) is { } runbook
+                ? Results.Ok(runbook)
+                : ApiProblem.NotFound($"未找到处理手册 {id}", code: "runbook_not_found"))
+            .RequireAuthorization()
+            .Produces<RunbookEntry>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status404NotFound).MarkReadOnlyQuery();
     }
 
     private static async Task<bool> AllowedAsync(HttpContext http, ScadaSettings settings)

@@ -16,6 +16,7 @@
       </div>
     </el-alert>
     <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
+    <el-alert v-if="controlLinkBlocked" type="warning" :closable="false" show-icon :title="controlLinkMessage" data-test="control-link-blocked" style="margin-bottom: 8px" />
     <el-alert v-if="mobileBlocked" type="warning" :closable="false" show-icon :title="$t('screenRuntime.mobileControlBlocked')" data-test="mobile-control-blocked" style="margin-bottom: 8px" />
     <el-tabs v-model="tab">
       <el-tab-pane :label="$t('controlView.pendingApproval2', [pending.length])" name="requests">
@@ -67,7 +68,7 @@
           </el-table-column>
           <el-table-column :label="$t('controlView.actions')" width="190"><template #default="{ row }">
             <template v-if="requestStatus(row.request) === 'Pending'">
-              <el-button v-if="!row.mine" size="small" type="primary" :disabled="mobileBlocked" :loading="deciding.has(row.request.id)" :data-test="`approve-${row.request.id}`" @click="decide(row, true)">{{ $t('controlView.approveExecution') }}</el-button>
+              <el-button v-if="!row.mine" size="small" type="primary" :disabled="mobileBlocked || controlLinkBlocked" :loading="deciding.has(row.request.id)" :data-test="`approve-${row.request.id}`" @click="decide(row, true)">{{ $t('controlView.approveExecution') }}</el-button>
               <el-button size="small" :disabled="mobileBlocked || deciding.has(row.request.id)" :data-test="`reject-${row.request.id}`" @click="decide(row, false)">{{ row.mine ? $t('controlView.withdraw') : $t('controlView.reject') }}</el-button>
             </template>
           </template></el-table-column>
@@ -82,7 +83,7 @@
           </el-select>
           <el-select v-model="lockForm.kind" style="width: 120px"><el-option value="NoOperate" :label="$t('controlView.doNotOperate')" /><el-option value="Maintenance" :label="$t('controlView.underMaintenance')" /></el-select>
           <el-input v-model="lockForm.reason" :placeholder="$t('controlView.tagOutReason')" style="width: 240px" maxlength="200" data-test="lock-reason" />
-          <el-button type="danger" :disabled="mobileBlocked || !lockForm.target || !lockForm.reason.trim() || actionBusy.has('lock:place')" :loading="actionBusy.has('lock:place')" data-test="lock-place" @click="placeLock()">{{ $t('controlView.tagOut') }}</el-button>
+          <el-button type="danger" :disabled="mobileBlocked || controlLinkBlocked || !lockForm.target || !lockForm.reason.trim() || actionBusy.has('lock:place')" :loading="actionBusy.has('lock:place')" data-test="lock-place" @click="placeLock()">{{ $t('controlView.tagOut') }}</el-button>
           <span class="spacer" /><el-checkbox v-model="showRemoved" @change="loadLockouts()">{{ $t('controlView.showRemovedTagOuts') }}</el-checkbox>
         </div>
         <p v-if="lockouts.length" class="tiny muted control-kbd-hint">{{ $t('controlUx.kbdLockouts') }}</p>
@@ -97,7 +98,7 @@
           <el-table-column :label="$t('controlView.tagOut')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.placedBy }} · {{ formatTime(row.placedTs) }}</span></template></el-table-column>
           <el-table-column :label="$t('controlView.removeTagOut')" min-width="160"><template #default="{ row }">
             <span v-if="row.removedTs" class="tiny">{{ row.removedBy }} · {{ formatTime(row.removedTs) }} · {{ row.removeReason }}</span>
-            <el-button v-else-if="canRemoveLock(row)" size="small" :disabled="mobileBlocked" :loading="actionBusy.has('lock:' + row.id)" :data-test="`unlock-${row.id}`" @click="removeLock(row)">{{ $t('controlView.removeTagOut') }}</el-button>
+            <el-button v-else-if="canRemoveLock(row)" size="small" :disabled="mobileBlocked || controlLinkBlocked" :loading="actionBusy.has('lock:' + row.id)" :data-test="`unlock-${row.id}`" @click="removeLock(row)">{{ $t('controlView.removeTagOut') }}</el-button>
           </template></el-table-column>
         </el-table>
         <el-button v-if="lockoutsMore" :loading="lockoutsLoadingOlder" data-test="lockouts-older" @click="loadOlderLockouts">{{ $t('designReview2.loadOlder') }}</el-button>
@@ -122,7 +123,7 @@
           </el-table-column>
           <el-table-column :label="$t('controlView.actions')" width="140"><template #default="{ row }">
             <el-button
-              v-if="canControlDevice(row.id)" size="small" :disabled="mobileBlocked || !modesReady"
+              v-if="canControlDevice(row.id)" size="small" :disabled="mobileBlocked || controlLinkBlocked || !modesReady"
               :loading="changingModes.has(row.id)" :data-test="`mode-${row.id}`" @click="toggleMode(row.id)">{{ !modesReady ? $t('operationsReview.modeUnknown') : $t('controlView.switch', [modeOf(row.id)?.mode === 'Local' ? $t('controlView.remote') : $t('controlView.local')]) }}</el-button>
           </template></el-table-column>
         </el-table>
@@ -136,8 +137,8 @@
           <el-table-column :label="$t('controlView.steps')" min-width="260" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ stepsSummary(row.steps) }}</span></template></el-table-column>
           <el-table-column :label="$t('controlView.approve2')" width="80" show-overflow-tooltip><template #default="{ row }">{{ row.dualApproval ? $t('controlView.dual') : '-' }}</template></el-table-column>
           <el-table-column :label="$t('controlView.actions')" width="300"><template #default="{ row }">
-            <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :disabled="mobileBlocked" :loading="actionBusy.has('start:' + row.id)" :data-test="`sequence-start-${row.id}`" @click="startSequence(row)">{{ $t('controlView.execute') }}</el-button>
-            <el-button v-if="canControlArea(row.areaId)" size="small" :disabled="mobileBlocked" :data-test="`sequence-start-batch-${row.id}`" @click="startAsBatch(row)">{{ $t('productionBatches.startAsBatch') }}</el-button>
+            <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :disabled="mobileBlocked || controlLinkBlocked" :loading="actionBusy.has('start:' + row.id)" :data-test="`sequence-start-${row.id}`" @click="startSequence(row)">{{ $t('controlView.execute') }}</el-button>
+            <el-button v-if="canControlArea(row.areaId)" size="small" :disabled="mobileBlocked || controlLinkBlocked" :data-test="`sequence-start-batch-${row.id}`" @click="startAsBatch(row)">{{ $t('productionBatches.startAsBatch') }}</el-button>
             <el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editSequence(row)">{{ $t('controlView.edit') }}</el-button>
             <el-button v-if="canConfigureArea(row.areaId)" size="small" type="danger" @click="removeSequence(row)">{{ $t('controlView.delete') }}</el-button>
           </template></el-table-column>
@@ -175,7 +176,7 @@
               <el-button size="small" link :data-test="`run-flow-${row.id}`" @click="openRunFlow(row)">{{ $t('controlView.flow') }}</el-button>
               <el-button
                 v-if="(row.status === 'Failed' || row.status === 'Aborted') && sequences.some(s => s.id === row.sequenceId) && canControlArea(row.areaId)"
-                size="small" link type="primary" :disabled="mobileBlocked" :data-test="`run-rerun-${row.id}`" @click="rerunRun(row)">{{ $t('controlUx.rerun') }}</el-button>
+                size="small" link type="primary" :disabled="mobileBlocked || controlLinkBlocked" :data-test="`run-rerun-${row.id}`" @click="rerunRun(row)">{{ $t('controlUx.rerun') }}</el-button>
               <el-button v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" :disabled="mobileBlocked" @click="abort(row)">{{ $t('controlView.abort') }}</el-button>
             </template>
           </el-table-column>
@@ -351,7 +352,7 @@
     </el-form>
     <template #footer>
       <el-button @click="fieldCheckVisible = false">{{ $t('controlUx.close') }}</el-button>
-      <el-button type="primary" :loading="fieldCheckBusy" :disabled="!fieldCheckNote.trim()" data-test="field-check-submit" @click="submitFieldCheck">{{ $t('controlUx.fieldCheckAction') }}</el-button>
+      <el-button type="primary" :loading="fieldCheckBusy" :disabled="!fieldCheckNote.trim() || controlLinkBlocked" data-test="field-check-submit" @click="submitFieldCheck">{{ $t('controlUx.fieldCheckAction') }}</el-button>
     </template>
   </el-dialog>
   </div>
@@ -379,6 +380,7 @@ import { usePolling } from '../composables/usePolling'
 import { tr } from '../i18n'
 import { registerShortcuts } from '../shortcuts/registry'
 import { modalOpen } from '../ui/overlay'
+import { useControlLink } from '../realtime/controlLink'
 
 // 流程图依赖 @vue-flow（压缩前约 320 KB），只在顺控编辑和运行详情对话框里出现，不随控制页首屏下载。
 const SequenceFlow = defineAsyncComponent(() => import('../components/sequence/SequenceFlow.vue'))
@@ -387,6 +389,7 @@ const SequenceEditorDialog = defineAsyncComponent(() => import('../components/co
 interface NamedDevice { id: number; name: string; areaId?: number | null }
 interface NamedTag { id: number; name: string; deviceId: number | null; writable: boolean; kind?: string }
 const auth = useAuthStore()
+const { blocked: controlLinkBlocked, message: controlLinkMessage } = useControlLink()
 const canConfigureArea = (areaId?: number | null) => can(auth.user, 'Configure', areaId)
 const canControlArea = (areaId?: number | null) => can(auth.user, 'Control', areaId)
 const mobileBlocked = computed(() => controlBlockedOnMobile())
@@ -598,8 +601,9 @@ async function guard(action: () => Promise<unknown>, fallback: string, target: {
 // 现场动作（启停顺控、挂牌/摘牌、就地远程切换、中止）的失败不能用「请稍后重试」：
 // 超时和断网时无法判断动作是否已经生效，照着重试可能让顺控启动两次、或让人以为
 // 挂牌已经挂上。commandErrorMessage 会明确说「结果未知，先核对」。
-async function guardCommand(action: () => Promise<unknown>, fallback: string, target: { value: string }): Promise<boolean> {
+async function guardCommand(action: () => Promise<unknown>, fallback: string, target: { value: string }, allowWhenBlocked = false): Promise<boolean> {
   target.value = ''
+  if (!allowWhenBlocked && controlLinkBlocked.value) { target.value = controlLinkMessage.value; return false }
   try { await action(); return true } catch (e) { target.value = commandErrorMessage(e, fallback); return false }
 }
 async function loadLockouts(): Promise<void> {
@@ -843,6 +847,7 @@ function openFieldCheck(step: ControlStepResult): void {
 async function submitFieldCheck(): Promise<void> {
   const run = runFlow.value, step = fieldCheckStep.value
   if (!run || !step || fieldCheckBusy.value) return
+  if (controlLinkBlocked.value) { actionError.value = controlLinkMessage.value; return }
   fieldCheckBusy.value = true
   try {
     const result = await controlApi.fieldCheck(run.id, step.index, fieldCheckResolution.value, fieldCheckNote.value)
@@ -1026,7 +1031,7 @@ async function loadOlderRuns(): Promise<void> {
 async function abort(row: ControlRun): Promise<void> {
   if (rejectMobileControl()) return
   try { await ElMessageBox.confirm(tr('controlView.stopsAfterCurrentWriteCompletes'), tr('controlView.abortRun', [row.id]), { type: 'warning' }) } catch { return }
-  await guardCommand(() => controlApi.abort(row.id), tr('controlView.abortFailed'), actionError); await refresh()
+  await guardCommand(() => controlApi.abort(row.id), tr('controlView.abortFailed'), actionError, true); await refresh()
 }
 
 // 操作许可审计：集中查看挂牌/摘牌、控制权切换、复核结果、顺控与写入留痕，可按区域和时间导出。

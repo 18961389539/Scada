@@ -17,7 +17,9 @@ namespace Scada.Server.Endpoints;
 public sealed record CSharpScriptCapabilitiesResponse(bool Enabled, int TimeoutMs, int CompileTimeoutMs, int WorkerCount, bool Licensed = true, int MaxSourceLength = 16384, int MaxInputs = 64, int MaxWrites = 16,
     string PolicyVersion = "", string ExecutorVersion = "", string IdentityKind = "service-account", bool RequireRestrictedIdentity = false,
     string WorkingDirectoryRoot = "", string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null, string[]? DeniedTypes = null,
-    int CpuTimeMs = 0, int MaxOutputBytes = 0, int MemoryLimitMb = 0);
+    int CpuTimeMs = 0, int MaxOutputBytes = 0, int MemoryLimitMb = 0, int MaxChildProcesses = 0,
+    bool AllowNetwork = false, string[]? AllowedDirectories = null, bool RequireScriptSignature = false,
+    string IsolationMode = "process");
 
 /// <summary>Contains compilation diagnostics or a snapshot-only preview with deferred write intentions.</summary>
 public sealed record CSharpScriptCheckResponse(bool Success, string[] OutputNames, Dictionary<string, double> Outputs, Dictionary<int, double> Writes, string[] Diagnostics, string? Error, double ElapsedMs, string[] Logs, string[] Trace, ScriptDiagnostic[] Spans, ScriptPreviewSample[] Inputs, ScriptError? ErrorDetail = null);
@@ -33,23 +35,24 @@ public static class CalcJobEndpoints
     public static void MapCalcJobEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/calc-jobs").RequireAuthorization();
-        group.MapGet("/csharp/capabilities", (ICSharpScriptRunner runner, Microsoft.Extensions.Options.IOptions<CSharpScriptOptions> options, LicenseService license) =>
+        group.MapGet("/csharp/capabilities", (ICSharpScriptRunner runner, Microsoft.Extensions.Options.IOptions<CSharpScriptOptions> options, LicenseService license, ScriptIsolationPolicyService isolation) =>
         {
             var value = options.Value;
-            var policyVersion = ScriptPolicyIdentity.Compose(value.PolicyVersion, value.DeniedTypes, value.DeniedNamespaces,
-                value.AuthorizedSerialProfiles, value.AuthorizedWriteTags);
             return TypedResults.Ok(new CSharpScriptCapabilitiesResponse(runner.Enabled, Math.Clamp(value.TimeoutMs, 100, 10000),
                 Math.Clamp(value.CompileTimeoutMs, 1000, 60000), Math.Clamp(value.WorkerCount, 1, 4),
                 license.Current.Features.Contains(LicenseFeatures.CSharpScripts),
-                PolicyVersion: policyVersion, ExecutorVersion: runner.ExecutorVersion ?? "",
-                IdentityKind: string.IsNullOrWhiteSpace(value.RunAsUser) ? "service-account" : "restricted",
+                PolicyVersion: isolation.PolicyVersion, ExecutorVersion: runner.ExecutorVersion ?? "",
+                IdentityKind: value.RequireSystemdSandbox ? "systemd-sandbox"
+                    : string.IsNullOrWhiteSpace(value.RunAsUser) ? "service-account" : "restricted",
                 RequireRestrictedIdentity: value.RequireRestrictedIdentity,
                 WorkingDirectoryRoot: string.IsNullOrWhiteSpace(value.WorkingDirectoryRoot) ? "" : Path.GetFullPath(value.WorkingDirectoryRoot),
                 AuthorizedSerialProfiles: value.AuthorizedSerialProfiles, AuthorizedWriteTags: value.AuthorizedWriteTags,
                 DeniedTypes: value.DeniedTypes,
                 CpuTimeMs: Math.Clamp(value.CpuTimeMs, Scada.Core.Scripting.CSharpScriptLimits.MinCpuTimeMs, Scada.Core.Scripting.CSharpScriptLimits.MaxCpuTimeMs),
                 MaxOutputBytes: Math.Clamp(value.MaxOutputBytes, Scada.Core.Scripting.CSharpScriptLimits.MinMaxOutputBytes, Scada.Core.Scripting.CSharpScriptLimits.MaxMaxOutputBytes),
-                MemoryLimitMb: Math.Clamp(value.MemoryLimitMb, 128, 2048)));
+                MemoryLimitMb: isolation.MemoryLimitMb, MaxChildProcesses: isolation.MaxChildProcesses,
+                AllowNetwork: isolation.AllowNetwork, AllowedDirectories: isolation.AllowedDirectories,
+                RequireScriptSignature: isolation.RequireScriptSignature, IsolationMode: isolation.IsolationMode));
         })
             .WithName("GetCSharpScriptCapabilities").WithSummary("Get C# script availability, execution limits, policy version and deployment authorization");
         foreach (var preview in new[] { false, true })

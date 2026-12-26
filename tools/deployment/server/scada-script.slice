@@ -1,0 +1,8 @@
+[Unit]
+Description=SCADA script worker isolation slice
+
+[Slice]
+CPUAccounting=true
+MemoryAccounting=true
+TasksAccounting=true
+TasksMax=@TASKS_MAX@

@@ -96,6 +96,8 @@ public class ConfigDbContext : DbContext
     public DbSet<ProductionShift> ProductionShifts => Set<ProductionShift>();
     public DbSet<DowntimeReason> DowntimeReasons => Set<DowntimeReason>();
     public DbSet<OeeConfig> OeeConfigs => Set<OeeConfig>();
+    public DbSet<BusinessRuleVersion> BusinessRuleVersions => Set<BusinessRuleVersion>();
+    public DbSet<FactoryCalendarVersion> FactoryCalendarVersions => Set<FactoryCalendarVersion>();
 
     public DbSet<AnnunciatorPanel> AnnunciatorPanels => Set<AnnunciatorPanel>();
     public DbSet<AnnunciatorOutput> AnnunciatorOutputs => Set<AnnunciatorOutput>();
@@ -205,6 +207,35 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.Location).HasMaxLength(500);
             entity.HasIndex(x => new { x.Scope, x.Key }).IsUnique();
             entity.HasIndex(x => x.ExpiresTs);
+        });
+
+        // 统一业务口径版本与工厂日历版本：OEE/SPC/追溯历史重算按不可变快照执行。
+        modelBuilder.Entity<BusinessRuleVersion>(entity =>
+        {
+            entity.ToTable("BusinessRuleVersion");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Domain).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.Scope).IsRequired().HasMaxLength(160);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(20).HasDefaultValue(BusinessRuleVersionStatuses.Active);
+            entity.Property(x => x.DefinitionJson).IsRequired();
+            entity.Property(x => x.DefinitionHash).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.TimeZoneId).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.Note).IsRequired().HasMaxLength(500).HasDefaultValue("");
+            entity.HasIndex(x => new { x.Domain, x.Scope, x.Version }).IsUnique();
+            entity.HasIndex(x => new { x.Domain, x.Scope, x.Status });
+        });
+        modelBuilder.Entity<FactoryCalendarVersion>(entity =>
+        {
+            entity.ToTable("FactoryCalendarVersion");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.TimeZoneId).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ShiftsJson).IsRequired();
+            entity.Property(x => x.DefinitionHash).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.Note).IsRequired().HasMaxLength(500).HasDefaultValue("");
+            entity.HasIndex(x => x.Version).IsUnique();
+            entity.HasIndex(x => x.CreatedTs);
         });
 
         // 新增实体沿用现有约定：不额外拆配置类，避免配置发现计数门禁被无意义地扰动。

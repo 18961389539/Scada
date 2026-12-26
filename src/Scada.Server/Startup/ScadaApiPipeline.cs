@@ -126,6 +126,8 @@ internal static class ScadaApiPipeline
         // 未改密会话先拦在授权之前：出厂口令不能靠“用户自觉”换掉。
         app.UseMiddleware<Scada.Server.Auth.MustChangePasswordMiddleware>();
         app.UseAuthorization();
+        // 配置写请求 If-Match → 请求体 revision：在授权之后、模型绑定前统一转换，复用现有配置版本并发校验。
+        app.UseMiddleware<Scada.Server.Endpoints.ApiPreconditionMiddleware>();
         app.UseMiddleware<Scada.Server.Licensing.LicenseGateMiddleware>();
         app.UseMiddleware<Scada.Server.Auth.ClientControlPolicy>();
         // /api 由 SPA 兜底排除在外：未匹配任何接口时补带路径的 404，已知接口的错误方法仍由路由框架返回 405。

@@ -28,7 +28,8 @@ public enum ScreenNodeFeature
     Silence = 1 << 18,
     Recipe = 1 << 19,
     RequiresCommand = 1 << 20,
-    Symbol = 1 << 21
+    Symbol = 1 << 21,
+    ComponentInstance = 1 << 22
 }
 
 public sealed record ScreenNodeSpec(string Type, ScreenNodeFeature Features, IReadOnlyList<string>? TableColumns = null);
@@ -89,7 +90,8 @@ public static class ScreenNodeRegistry
         new ScreenNodeSpec("silence", ScreenNodeFeature.Silence),
         new ScreenNodeSpec("selector", ScreenNodeFeature.Positional | ScreenNodeFeature.States | ScreenNodeFeature.RequiresCommand),
         new ScreenNodeSpec("knob", ScreenNodeFeature.Positional | ScreenNodeFeature.States | ScreenNodeFeature.RequiresCommand),
-        new ScreenNodeSpec("recipe", ScreenNodeFeature.Recipe)
+        new ScreenNodeSpec("recipe", ScreenNodeFeature.Recipe),
+        new ScreenNodeSpec("component", ScreenNodeFeature.ComponentInstance)
     }.ToFrozenDictionary(spec => spec.Type, StringComparer.Ordinal);
 
     public static IReadOnlySet<string> Types { get; } = Specs.Keys.ToFrozenSet(StringComparer.Ordinal);
@@ -114,7 +116,9 @@ public static class ScreenNodeRegistry
         nameof(ScreenNode.MaxHoldMs), nameof(ScreenNode.ResetMode), nameof(ScreenNode.SilenceMinutes),
         nameof(ScreenNode.RecipeTemplateId), nameof(ScreenNode.GaugeBands), nameof(ScreenNode.Setpoint),
         nameof(ScreenNode.TableColumns), nameof(ScreenNode.ChartOptions), nameof(ScreenNode.StyleClass), nameof(ScreenNode.HideOn),
-        nameof(ScreenNode.AnchorX), nameof(ScreenNode.AnchorY), nameof(ScreenNode.ScaleRule)
+        nameof(ScreenNode.AnchorX), nameof(ScreenNode.AnchorY), nameof(ScreenNode.ScaleRule),
+        nameof(ScreenNode.ComponentKey), nameof(ScreenNode.ComponentVersion), nameof(ScreenNode.ComponentBindings),
+        nameof(ScreenNode.ComponentParams), nameof(ScreenNode.ComponentTheme)
     }.ToFrozenSet(StringComparer.Ordinal);
 
     public static readonly FrozenSet<string> TransformedFields = new[]

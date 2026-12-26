@@ -22,6 +22,16 @@ LimitNOFILE=65536
 NoNewPrivileges=true
 ProtectSystem=full
 PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

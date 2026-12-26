@@ -6,6 +6,7 @@ export type NodeFeature =
   | 'control' | 'controlRange' | 'multiTag' | 'window' | 'chart' | 'chartOptions' | 'chartTarget'
   | 'states' | 'positional' | 'animation' | 'points' | 'panel' | 'jog' | 'reset' | 'silence'
   | 'recipe' | 'gauge' | 'table' | 'oee' | 'template' | 'placeholder' | 'symbol'
+  | 'component'
 
 export interface NodeSpec {
   labelKey: string
@@ -63,7 +64,8 @@ const SPECS = {
   silence: { labelKey: 'hmi.silence', features: ['typeSettings', 'silence', 'fontSize'], defaultFontSize: 14, defaultSize: [120, 56] },
   selector: { labelKey: 'hmi.selector', features: ['control', 'typeSettings', 'states', 'positional', 'fontSize'], defaultFontSize: 12, defaultSize: [220, 72] },
   knob: { labelKey: 'hmi.knob', features: ['control', 'typeSettings', 'states', 'positional', 'fontSize'], defaultFontSize: 12, defaultSize: [140, 140] },
-  recipe: { labelKey: 'hmi.recipe', features: ['typeSettings', 'recipe', 'fontSize'], defaultFontSize: 13, defaultSize: [300, 150] }
+  recipe: { labelKey: 'hmi.recipe', features: ['typeSettings', 'recipe', 'fontSize'], defaultFontSize: 13, defaultSize: [300, 150] },
+  component: { labelKey: 'hmiComponent.componentLabel', features: ['component'], defaultSize: [360, 220] }
 } as const satisfies Record<string, NodeSpec>
 
 export type NodeType = keyof typeof SPECS
@@ -108,8 +110,9 @@ export type NullableNodeField =
   | 'silenceMinutes' | 'recipeTemplateId' | 'fontSize' | 'align' | 'opacity' | 'borderWidth' | 'radius'
   | 'groupId' | 'gaugeBands' | 'setpoint' | 'tableColumns' | 'chartOptions'
   | 'params' | 'anchorX' | 'anchorY' | 'scaleRule'
-export type EmptyCollectionField = 'bindings' | 'tags' | 'tagBinds' | 'gaugeBands' | 'tableColumns' | 'hideOn'
-export type EmptyObjectField = 'texts' | 'chartOptions' | 'params'
+  | 'componentKey' | 'componentVersion' | 'componentBindings' | 'componentParams' | 'componentTheme'
+export type EmptyCollectionField = 'bindings' | 'tags' | 'tagBinds' | 'gaugeBands' | 'tableColumns' | 'hideOn' | 'componentBindings'
+export type EmptyObjectField = 'texts' | 'chartOptions' | 'params' | 'componentParams'
 export type FalseyNodeFlag = 'wrap' | 'autoFit' | 'bold' | 'locked' | 'hidden'
 
 export const NULLABLE_NODE_FIELDS: readonly NullableNodeField[] = [
@@ -117,8 +120,9 @@ export const NULLABLE_NODE_FIELDS: readonly NullableNodeField[] = [
   'animationBind', 'windowSec', 'lineId', 'animation', 'ownerId', 'points', 'states', 'source', 'target',
   'commands', 'releaseValue', 'pulseMs', 'maxHoldMs', 'resetMode', 'silenceMinutes', 'recipeTemplateId',
   'fontSize', 'align', 'opacity', 'borderWidth', 'radius', 'groupId', 'gaugeBands', 'setpoint',
-  'tableColumns', 'chartOptions', 'params', 'anchorX', 'anchorY', 'scaleRule'
+  'tableColumns', 'chartOptions', 'params', 'anchorX', 'anchorY', 'scaleRule',
+  'componentKey', 'componentVersion', 'componentBindings', 'componentParams', 'componentTheme'
 ]
-export const EMPTY_COLLECTION_FIELDS: readonly EmptyCollectionField[] = ['bindings', 'tags', 'tagBinds', 'gaugeBands', 'tableColumns', 'hideOn']
-export const EMPTY_OBJECT_FIELDS: readonly EmptyObjectField[] = ['texts', 'chartOptions', 'params']
+export const EMPTY_COLLECTION_FIELDS: readonly EmptyCollectionField[] = ['bindings', 'tags', 'tagBinds', 'gaugeBands', 'tableColumns', 'hideOn', 'componentBindings']
+export const EMPTY_OBJECT_FIELDS: readonly EmptyObjectField[] = ['texts', 'chartOptions', 'params', 'componentParams']
 export const FALSEY_NODE_FLAGS: readonly FalseyNodeFlag[] = ['wrap', 'autoFit', 'bold', 'locked', 'hidden']

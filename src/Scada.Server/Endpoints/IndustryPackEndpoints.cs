@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Scada.Server.Auth;
@@ -7,11 +8,30 @@ namespace Scada.Server.Endpoints;
 
 public sealed record IndustryPackRequest(IndustryPackManifest Manifest, string? BaseSha, string? PreviewToken = null, Dictionary<string, string>? Parameters = null);
 public sealed record IndustryPackTemplateRequest(Dictionary<string, string>? Parameters, string? BaseSha = null, string? PreviewToken = null);
+public sealed record IndustryPackFieldPreviewRequest(IndustryPackManifest? Manifest = null, Dictionary<string, string>? Parameters = null);
+public sealed record IndustryPackBatchRequest(
+    string PackId,
+    IReadOnlyList<string> Targets,
+    IReadOnlyDictionary<string, Dictionary<string, string>>? ParametersByTarget = null,
+    IndustryPackManifest? Manifest = null);
 
 // 行业资源包：预览与安装复用工程包事务，安装记录单独登记包版本与校验和。
 // 同时提供内置行业模板目录（新建项目直接选择）与已安装包导出（拷贝到另一台电脑导入）。
 public static class IndustryPackEndpoints
 {
+    private static readonly ConcurrentDictionary<string, BatchJob> BatchJobs = new();
+    private sealed record BatchJob(string JobId, string Owner, IndustryPackBatchProgress Progress,
+        IReadOnlyList<IndustryPackRollbackSnapshot> Snapshots, IndustryPackLifecyclePolicy Policy);
+
+    private static Dictionary<string, string> MergeParameters(
+        IReadOnlyDictionary<string, Dictionary<string, string>>? byTarget, string target)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (byTarget is not null && byTarget.TryGetValue(target, out var values))
+            foreach (var (key, value) in values) result[key] = value;
+        return result;
+    }
+
     public static void MapIndustryPackEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/industry-packs").RequireAuthorization(AccessPolicies.GlobalConfigure);
@@ -101,6 +121,132 @@ public static class IndustryPackEndpoints
             }
             catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).Produces<object>(200).MarkReadOnlyQuery();
+
+        // 生命周期声明与迁移计划：读取 template.json 固化的 lifecycle 节点。
+        group.MapGet("/templates/{packId}/lifecycle", async (string packId, IndustryPackService service, CancellationToken ct) =>
+        {
+            var manifest = BuiltInIndustryPacks.Find(packId);
+            if (manifest is null) return ApiProblem.FromStatus(404, "未找到行业模板");
+            var policy = IndustryPackLifecyclePolicy.FromJson(manifest.Lifecycle);
+            var installed = await service.GetInstalledManifestAsync(packId, ct);
+            var fromVersion = installed?.Version ?? "0.0.0";
+            List<IndustryPackMigration> plan;
+            try { plan = IndustryPackMigrationPlanner.Plan(policy.Migrations, fromVersion, manifest.Version); }
+            catch (ProjectException ex) { return ApiProblem.FromStatus(400, ex.Message); }
+            return Results.Ok(new
+            {
+                packId, installedVersion = installed?.Version, targetVersion = manifest.Version,
+                policy = new
+                {
+                    policy.ProtectedParameters, policy.ProtectedFields, policy.FieldPreviewEnabled,
+                    policy.FieldPreviewIncludeFields, policy.AcceptanceChecks, policy.AcceptanceRequireAll,
+                    policy.SnapshotBeforeUpgrade, policy.PreserveOverrides, policy.MaxSnapshots,
+                    policy.ContinueOnFailure, policy.MaxConcurrency, policy.ProgressEvery
+                },
+                migrations = policy.Migrations, migrationPlan = plan
+            });
+        }).Produces<object>(200).MarkReadOnlyQuery();
+
+        // 字段级变更预览：兼容性差异 + 现场覆盖项保护标记。
+        group.MapPost("/templates/{packId}/field-preview", async (string packId, IndustryPackFieldPreviewRequest request,
+            IndustryPackService service, CancellationToken ct) =>
+        {
+            var candidate = request.Manifest ?? BuiltInIndustryPacks.Find(packId);
+            if (candidate is null || candidate.PackId != packId) return ApiProblem.FromStatus(404, "未找到行业模板");
+            var policy = IndustryPackLifecyclePolicy.FromJson(candidate.Lifecycle);
+            if (!policy.FieldPreviewEnabled) return ApiProblem.FromStatus(400, "该模板未启用字段变更预览");
+            var installed = await service.GetInstalledManifestAsync(packId, ct);
+            var compatibility = await service.CompatibilityAsync(candidate, ct);
+            var currentPackage = installed?.Payload ?? new ProjectPackage();
+            var rendered = candidate.Payload ?? new ProjectPackage();
+            var overrides = IndustryPackLifecycleEngine.DetectOverrides(currentPackage, rendered, policy.ProtectedFields);
+            return Results.Ok(new
+            {
+                compatibility,
+                fields = IndustryPackLifecycleEngine.PreviewFields(compatibility, policy, overrides),
+                protectedOverrides = overrides,
+                continueOnFailure = policy.ContinueOnFailure
+            });
+        }).Produces<object>(200).MarkReadOnlyQuery();
+
+        // 批量升级编排：逐台快照 → 预览/安装 → 自动验收；单台失败按策略继续，支持进度查询与一键回滚。
+        group.MapPost("/batch-upgrade", async (IndustryPackBatchRequest request, HttpContext http,
+            IndustryPackService service, CancellationToken ct) =>
+        {
+            try
+            {
+                var candidate = request.Manifest ?? BuiltInIndustryPacks.Find(request.PackId);
+                if (candidate is null || candidate.PackId != request.PackId) throw new ProjectException("未找到行业模板", 404);
+                if (request.Targets is null || request.Targets.Count == 0) throw new ProjectException("批量升级目标不能为空");
+                if (IndustryPackService.ValidateAll(candidate) is { Valid: false } report) return ValidationProblem(report);
+                var policy = IndustryPackLifecyclePolicy.FromJson(candidate.Lifecycle);
+                var access = await http.GetAccessAsync();
+                var userId = http.User.GetUserId();
+                var userName = http.User.GetUserName();
+                var installed = await service.GetInstalledManifestAsync(candidate.PackId, ct);
+                var snapshots = new List<IndustryPackRollbackSnapshot>();
+                var runner = new IndustryPackBatchRunner(policy);
+                var jobId = Guid.NewGuid().ToString("N");
+                var progress = await runner.RunAsync(
+                    request.Targets,
+                    async (target, token) =>
+                    {
+                        var targetParams = MergeParameters(request.ParametersByTarget, target);
+                        var overrides = IndustryPackLifecycleEngine.DetectOverrides(
+                            installed?.Payload ?? new ProjectPackage(), candidate.Payload ?? new ProjectPackage(), policy.ProtectedFields);
+                        var snapshot = new IndustryPackRollbackSnapshot(target, candidate.PackId,
+                            installed?.Version ?? "", candidate.Version, "",
+                            installed?.Payload ?? new ProjectPackage(), overrides,
+                            DateTimeOffset.UtcNow.ToString("O"), installed);
+                        snapshots.Add(snapshot);
+                        return snapshot;
+                    },
+                    async (target, token) =>
+                    {
+                        var parameters = MergeParameters(request.ParametersByTarget, target);
+                        var preview = await service.PreviewAsync(candidate, access, userId, userName, token, parameters);
+                        await service.InstallAsync(candidate, preview.BaseSha, preview.PreviewToken,
+                            access, userId, userName, token, parameters);
+                        return IndustryPackLifecycleEngine.VerifyAcceptance(candidate, candidate.Payload ?? new ProjectPackage(),
+                            policy.AcceptanceChecks, policy.AcceptanceRequireAll);
+                    },
+                    async (snapshot, token) =>
+                    {
+                        if (snapshot.BeforeManifest is null) throw new ProjectException("缺少升级前快照，无法自动回滚");
+                        var preview = await service.PreviewAsync(snapshot.BeforeManifest, access, userId, userName, token);
+                        await service.InstallAsync(snapshot.BeforeManifest, preview.BaseSha, preview.PreviewToken,
+                            access, userId, userName, token);
+                    },
+                    ct: ct);
+                BatchJobs[jobId] = new BatchJob(jobId, userName, progress, snapshots, policy);
+                return Results.Ok(new { jobId, progress });
+            }
+            catch (ProjectException ex) { return Problem(ex); }
+        }).Produces<object>(200).MarkConfigurationWrite();
+
+        group.MapGet("/batch-upgrade/{jobId}", (string jobId) =>
+            BatchJobs.TryGetValue(jobId, out var job)
+                ? Results.Ok(new { job.JobId, job.Owner, job.Progress })
+                : ApiProblem.FromStatus(404, "未找到批量升级作业")).Produces<object>(200).MarkReadOnlyQuery();
+
+        group.MapPost("/batch-upgrade/{jobId}/rollback", async (string jobId, HttpContext http, IndustryPackService service, CancellationToken ct) =>
+        {
+            if (!BatchJobs.TryGetValue(jobId, out var job)) return ApiProblem.FromStatus(404, "未找到批量升级作业");
+            var restorable = job.Progress.Items.Where(x => x.Succeeded && x.Snapshot?.BeforeManifest is not null)
+                .Select(x => x.Snapshot!).ToList();
+            if (restorable.Count == 0) return ApiProblem.FromStatus(400, "没有可一键回滚的成功目标（缺少升级前快照）");
+            var access = await http.GetAccessAsync();
+            var userId = http.User.GetUserId();
+            var userName = http.User.GetUserName();
+            var restored = await IndustryPackBatchRunner.RollbackAsync(restorable, async (snapshot, token) =>
+            {
+                var oldManifest = snapshot.BeforeManifest!;
+                var preview = await service.PreviewAsync(oldManifest, access, userId, userName, token);
+                await service.InstallAsync(oldManifest, preview.BaseSha, preview.PreviewToken,
+                    access, userId, userName, token);
+            }, ct);
+            return Results.Ok(new { jobId, restored, total = restorable.Count });
+        }).Produces<object>(200).MarkConfigurationWrite();
     }
 
     private static object ValidationView(IndustryPackValidationResult report) => new

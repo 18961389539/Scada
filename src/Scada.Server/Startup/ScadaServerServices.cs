@@ -1,8 +1,11 @@
 using System.IO.Compression;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi;
 using Scada.Collector;
 using Scada.Core.Interfaces;
 using Scada.Core.Options;
@@ -13,10 +16,12 @@ using Scada.Server.Ai;
 using Scada.Server.Auth;
 using Scada.Server.External;
 using Scada.Server.External.Rest;
+using Scada.Server.Hmi;
 using Scada.Server.Hubs;
 using Scada.Server.Licensing;
 using Scada.Server.Mcp;
 using Scada.Server.Screens;
+using Scada.Server.Semantics;
 using Scada.Server.Services;
 
 namespace Scada.Server.Startup;
@@ -25,6 +30,22 @@ namespace Scada.Server.Startup;
 // 认证/鉴权/JWT/CORS 在 ScadaSecurityServices；二者都从 Program.cs 调用一次。
 internal static class ScadaServerServices
 {
+    // HmiComponentManifest 的参数默认值使用 JsonElement；OpenAPI 对 Dictionary<string, JsonElement>
+    // 默认生成无 additionalProperties 的空对象，前端契约会退化成 Record<string, never>。
+    // 这里显式声明参数值为 JSON 标量，保持服务端模型与生成契约一致。
+    private static Task NormalizeComponentParamValuesSchema(OpenApiSchema schema, OpenApiSchemaTransformerContext context, CancellationToken _)
+    {
+        if (context.JsonTypeInfo.Type == typeof(Dictionary<string, JsonElement>))
+        {
+            schema.Type = JsonSchemaType.Object;
+            schema.AdditionalProperties = new OpenApiSchema
+            {
+                Type = JsonSchemaType.String | JsonSchemaType.Number | JsonSchemaType.Boolean
+            };
+        }
+        return Task.CompletedTask;
+    }
+
     public static void AddScadaServer(this WebApplicationBuilder builder)
     {
         builder.Services.AddScadaData(builder.Configuration);
@@ -178,11 +199,15 @@ internal static class ScadaServerServices
         builder.Services.AddScadaMcp(builder.Configuration);
         // AI 只读 API：供大模型用 Function Calling 直接调用，与 MCP 共用数据与权限模型。
         builder.Services.Configure<Scada.Server.Ai.AiOptions>(builder.Configuration.GetSection("Scada:Ai"));
-        builder.Services.AddOpenApi("v1", o => o.AddDocumentTransformer((doc, _, _) =>
+        builder.Services.AddOpenApi("v1", o =>
         {
-            doc.Info = new() { Title = "Scada External API", Version = "v1", Description = "Stable external integration contract under /api/v1. Internal UI uses /api/*." };
-            return Task.CompletedTask;
-        }));
+            o.AddSchemaTransformer(NormalizeComponentParamValuesSchema);
+            o.AddDocumentTransformer((doc, _, _) =>
+            {
+                doc.Info = new() { Title = "Scada External API", Version = "v1", Description = "Stable external integration contract under /api/v1. Internal UI uses /api/*." };
+                return Task.CompletedTask;
+            });
+        });
         builder.Services.AddOpenApi("ai", o => o.AddDocumentTransformer((doc, _, _) =>
         {
             doc.Info = new() { Title = "Scada AI Read API", Version = "v1", Description = "Read-only endpoints under /api/ai for large-model tool calling. No endpoint in this group can change system state." };
@@ -261,6 +286,7 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<Scada.Engine.Calculations.ISerialProfileCatalog>(sp => sp.GetRequiredService<Scada.Engine.Calculations.SerialProfileCatalog>());
         builder.Services.AddSingleton<Scada.Engine.Calculations.SerialProfileTelemetry>();
         builder.Services.AddSingleton<Scada.Engine.Calculations.ICSharpScriptRunner, Scada.Engine.Calculations.CSharpScriptHost>();
+        builder.Services.AddSingleton<Scada.Server.Services.ScriptIsolationPolicyService>();
         builder.Services.AddSingleton<Scada.Engine.Calculations.ICSharpScriptLicense>(sp => new Scada.Server.Licensing.CSharpScriptLicenseGate(sp.GetRequiredService<Scada.Server.Licensing.LicenseService>()));
         builder.Services.AddSingleton<Scada.Engine.Calculations.CalcJobEngine>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Engine.Calculations.CalcJobEngine>());
@@ -293,6 +319,8 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<RuntimeCleanupRunner>();
         RuntimeCleanupExecutor.EnsureRegistered();
         builder.Services.AddSingleton<ScreenPublicationNotifier>();
+        builder.Services.AddSingleton<HmiComponentCatalog>();
+        builder.Services.AddSingleton<BusinessSemanticsService>();
         builder.Services.AddSingleton<ScreenValidationService>();
         builder.Services.AddSingleton<ScreenRuntimeHealth>();
         builder.Services.AddSingleton<Scada.Engine.Health.IHealthContributor>(sp => sp.GetRequiredService<ScreenRuntimeHealth>());

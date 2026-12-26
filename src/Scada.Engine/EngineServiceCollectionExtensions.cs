@@ -102,6 +102,7 @@ public static partial class EngineServiceCollectionExtensions
     {
         services.AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
         services.AddHostedService(sp => sp.GetRequiredService<BackupSchedulerService>());
+        services.AddHostedService(sp => sp.GetRequiredService<BackupDrillSchedulerService>());
         services.AddHostedService(sp => sp.GetRequiredService<AlarmWebhookNotifier>());
         services.AddHostedService(sp => sp.GetRequiredService<CapacityMonitorService>());
         services.AddHostedService(sp => sp.GetRequiredService<SystemWatch>());

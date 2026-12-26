@@ -69,6 +69,25 @@
         <div v-if="filteredPalette.length" class="section-title">{{ $t('screenDesignerView.industrialElements') }} <small>{{ $t('screenDesignerView.dragOntoCanvasOrClickToAdd') }}</small></div>
         <div v-if="filteredPalette.length" class="palette-grid"><button v-for="item in filteredPalette" :key="item.type" draggable="true" :data-palette="item.type"
           @dragstart="startPaletteDrag(item.type, $event)" @click="add(item.type)"><PalettePreview :type="item.type" :background="document.background" />{{ item.label }}</button></div>
+        <template v-if="!componentQuery.trim() || filteredCustomComponents.length">
+          <div class="section-title">{{ $t('hmiComponent.customPalette') }} <small>{{ $t('hmiComponent.customPaletteHint') }}</small></div>
+          <div v-if="filteredCustomComponents.length" class="hmi-component-grid" data-test="hmi-component-palette">
+            <button v-for="pkg in filteredCustomComponents" :key="pkg.id" draggable="true" :data-hmi-component="pkg.id"
+              :data-hmi-component-version="pkg.version" :title="hmiComponentDescription(pkg.manifest, locale)"
+              :data-test="`hmi-component-palette-${pkg.id}`"
+              @dragstart="startHmiComponentDrag(pkg, $event)" @click="addHmiComponent(pkg)">
+              <span class="hmi-component-card">
+                <span class="hmi-component-card-head"><strong>{{ hmiComponentName(pkg.manifest, locale) }}</strong><em>v{{ pkg.version }}</em></span>
+                <small>{{ hmiComponentDescription(pkg.manifest, locale) }}</small>
+                <span class="hmi-component-card-meta">
+                  <el-tag size="small" :type="pkg.signatureVerified ? 'success' : 'warning'">{{ pkg.signatureVerified ? $t('hmiComponent.signatureVerified') : $t('hmiComponent.signatureUnverified') }}</el-tag>
+                  <span>{{ pkg.manifest.category }}</span>
+                </span>
+              </span>
+            </button>
+          </div>
+          <p v-else class="muted tiny" data-test="hmi-component-palette-empty">{{ $t('hmiComponent.paletteEmpty') }}</p>
+        </template>
         <div v-if="filteredSymbols.length" class="section-title">{{ $t('screenDesignerView.iSA101SymbolLibrary') }} <small>{{ $t('screenDesignerView.grayscaleStatusColorHint') }}</small></div>
         <el-collapse v-if="filteredSymbols.length" v-model="expandedGroups" class="symbol-groups" data-test="symbol-library">
           <el-collapse-item v-for="(group, cat) in symbolGroups" :key="cat" :title="symbolCategoryLabel(cat)" :name="cat">
@@ -281,11 +300,12 @@ import type { ScreenDocument, ScreenIssue, ScreenNode } from '../screens/model'
 import { groupPublishIssues, type PublishIssueCategory } from '../screens/publishCheck'
 import { sanitizeSvgForRender } from '../screens/symbols'
 import type { Tag } from '../types'
+import { hmiComponentDescription, hmiComponentName } from '../screens/hmiComponents'
 const props = withDefaults(defineProps<{ embedded?: boolean; modelValue?: ScreenDocument; bindingTags?: Tag[]; disabled?: boolean }>(), { embedded: false, disabled: false })
 const emit = defineEmits<{ 'update:modelValue': [document: ScreenDocument]; save: [] }>()
 // 用户符号来自服务端，调色板预览不能直接交给 v-html；内置符号同样是常量也一并过白名单，避免新增来源时漏网。
 function safeSvg(svg: string | null | undefined): string { return sanitizeSvgForRender(svg) ?? '' }
-const { router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, stage, propertiesPanel, recipeTemplates, previewVisible, issuesVisible, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, beginWaypoint, mobilePanel, guides, selectionBox, dirty, recoverableDraft, draftError, localSavedAt, draftBaseChanged, restoreLocalDraft, discardLocalDraft, commit, undo, redo, tagLabel, add, library, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, addSymbol, addTemplate, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, beginSelection, remove, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, arrangeOperations, arrange, panelApi, issueLabel, reloadServerDraft, overwriteServerDraft, mergeConflict, settlePublishDiff, settlePublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, publish, focusIssue, ref, formatTime, openShortcutHelp, devices, selected, addNodes, replaceTags, applyDocumentPatch } = useScreenDesigner(props, emit)
+const { router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, stage, propertiesPanel, recipeTemplates, previewVisible, issuesVisible, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, beginWaypoint, mobilePanel, guides, selectionBox, dirty, recoverableDraft, draftError, localSavedAt, draftBaseChanged, restoreLocalDraft, discardLocalDraft, commit, undo, redo, tagLabel, add, library, locale, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, filteredCustomComponents, componentTotal, componentCount, symbolGroups, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, addSymbol, addTemplate, addHmiComponent, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, startHmiComponentDrag, drop, beginDrag, beginSelection, remove, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, arrangeOperations, arrange, panelApi, issueLabel, reloadServerDraft, overwriteServerDraft, mergeConflict, settlePublishDiff, settlePublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, publish, focusIssue, ref, formatTime, openShortcutHelp, devices, selected, addNodes, replaceTags, applyDocumentPatch } = useScreenDesigner(props, emit)
 
 // 工程设计效率工具：测点批量替换、参数化设备模板、分辨率适配与画面性能分析。
 const tagReplaceVisible = ref(false), deviceTemplateVisible = ref(false), resolutionVisible = ref(false), performanceVisible = ref(false)
@@ -397,6 +417,15 @@ function onPanelEscape(event: KeyboardEvent): void {
 .section-title { font-weight: 600; margin-bottom: 14px; color: var(--scada-text); } .section-title small { display: block; color: var(--scada-text-muted); font-weight: 400; font-size: 11px; margin-top: 4px; }
 .palette-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 24px; } .palette-grid button { border: 1px solid var(--scada-border); border-radius: 6px; padding: 8px 2px; background: var(--scada-panel-muted); color: var(--scada-text-secondary); cursor: grab; font: inherit; font-size: 12px; }
 .palette-grid button:hover { border-color: var(--scada-primary); background: var(--scada-primary-soft); }
+.hmi-component-grid { display: grid; gap: 8px; margin-bottom: 20px; }
+.hmi-component-grid > button { display: block; width: 100%; border: 1px solid var(--scada-border); border-radius: 6px; padding: 0; background: var(--scada-panel-muted); color: var(--scada-text-secondary); cursor: grab; font: inherit; text-align: left; }
+.hmi-component-grid > button:hover { border-color: var(--scada-primary); background: var(--scada-primary-soft); }
+.hmi-component-card { display: grid; gap: 4px; padding: 8px; }
+.hmi-component-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.hmi-component-card-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--scada-text); }
+.hmi-component-card-head em { font-style: normal; font-size: 10px; color: var(--scada-text-muted); }
+.hmi-component-card small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.45; color: var(--scada-text-muted); }
+.hmi-component-card-meta { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--scada-text-muted); }
 .symbol-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
 .symbol-grid button { border: 1px solid var(--scada-border); border-radius: 6px; padding: 4px 2px; background: #4a5560; color: #f1f3f5; cursor: grab; font: inherit; font-size: 11px; }
 .symbol-grid button:hover { border-color: var(--scada-primary); }

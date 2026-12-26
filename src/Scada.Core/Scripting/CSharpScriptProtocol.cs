@@ -12,9 +12,10 @@ public sealed record ScriptSerialUse(string Profile, bool Ok, double ElapsedMs, 
 // 必须得到"版本不匹配"的明确错误，而不是一句 "Invalid script worker response"。
 // v3：通道从 stdout 文本行改为独立匿名管道 + 长度前缀帧。
 // v4：加入执行器版本、策略版本与部署授权信息，用于策略变更后的强校验与缓存隔离。
+// v5：加入执行前签名/审批凭据、脚本与库哈希及 OS 隔离限额。
 public static class ScriptProtocol
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     // 错误分类，供界面区分"脚本自己抛的异常"与"宿主/协议层问题"。
     public const string ErrorScriptThrew = "script_threw";
@@ -25,6 +26,8 @@ public static class ScriptProtocol
     public const string ErrorCpuLimit = "cpu_limit";
     public const string ErrorProtocol = "protocol";
     public const string ErrorPolicy = "policy";
+    public const string ErrorTimeout = "timeout";
+    public const string ErrorMemoryLimit = "memory_limit";
 }
 
 // 单次脚本执行的终止原因：发布/执行记录与状态接口用同一组稳定标识。
@@ -41,6 +44,7 @@ public static class ScriptTerminationReasons
     public const string Busy = "Busy";
     public const string Limits = "Limits";
     public const string CpuLimit = "CpuLimit";
+    public const string MemoryLimit = "MemoryLimit";
     public const string ProtocolError = "ProtocolError";
 }
 
@@ -74,7 +78,14 @@ public sealed record CSharpScriptRequest(string Id, string Operation, string Sou
     Dictionary<string, SerialProfile>? SerialProfiles = null, int ProtocolVersion = 0,
     string PolicyVersion = "", string ExecutorVersion = "", string[]? DeniedTypes = null, string[]? DeniedNamespaces = null,
     string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null,
-    int CpuTimeMs = 0, int MaxOutputBytes = 0);
+    int CpuTimeMs = 0, int MaxOutputBytes = 0, int MemoryLimitMb = 0, int MaxChildProcesses = 0,
+    bool AllowNetwork = false, string[]? AllowedDirectories = null,
+    bool RequireSignedExecution = false, string ScriptHash = "", string LibraryHash = "",
+    string ScriptSignature = "", string SigningKeyId = "", string ApprovalStatus = "",
+    string ApprovedBy = "", long ApprovedTs = 0, long PublicationId = 0, long ScriptRevision = 0,
+    string[]? TrustedSigningPublicKeys = null, int JobId = 0,
+    string ApprovedReadTags = "", string ApprovedWriteTags = "", string ApprovedLibraries = "",
+    string LibraryVersions = "", bool PreviewOnly = false);
 public sealed record ScriptDiagnostic(string Message, string File, int StartLine, int StartColumn, int EndLine, int EndColumn);
 public sealed record CSharpScriptReply(string Id, bool Success, string[] OutputNames,
     Dictionary<string, double> Outputs, Dictionary<int, double> Writes, string[] Diagnostics,

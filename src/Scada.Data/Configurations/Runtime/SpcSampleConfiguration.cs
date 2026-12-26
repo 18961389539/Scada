@@ -16,6 +16,7 @@ public sealed class SpcSampleConfiguration : IEntityTypeConfiguration<SpcSample>
         entity.HasKey(x => x.Id);
         entity.Property(x => x.ValuesJson).IsRequired().HasMaxLength(4000).HasDefaultValue("[]");
         entity.Property(x => x.RuleCodes).IsRequired().HasMaxLength(200).HasDefaultValue("");
+        entity.Property(x => x.RuleSetHash).IsRequired().HasMaxLength(64).HasDefaultValue("");
         entity.HasIndex(x => new { x.ChartId, x.Ts });
         entity.HasIndex(x => new { x.ChartId, x.Revision, x.Ts });
     }

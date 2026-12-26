@@ -24,7 +24,7 @@
 
 1. `WitnessPath` 必须位于两台应用节点之外、双方可达且受控的共享位置；仲裁目录不得 world-writable，`lease.json`/`lease.lock` 不得是符号链接。
 2. 部署方需验证共享存储的独占打开与原子重命名语义；若存储无法保证，应实现外部 `IHaWitness`（数据库条件更新或 HTTP 仲裁服务）之后再开启自动切换。
-3. 自动切换验收必须覆盖：主机退出、网络分区、见证不可用、原主机回归、新主机首次写入、控制不重发。现有模拟见 `HaTakeoverSimulationTests`、`HaClusterTests` 与耐力求证场景。
+3. 自动切换验收必须覆盖：主机退出、网络分区、见证不可用、原主机回归、新主机首次写入、控制不重发；P1-18 进一步固化为 15 个必测场景（含断电/杀进程/双边失联/时钟偏移/租约超时/数据库与网关断开/双主风险/接管期间控制、报警、历史）与 8 项验收标准，并要求演练报告带 SHA-256 校验和归档。现有模拟见 `HaTakeoverSimulationTests`、`HaCoordinatorFaultDrillTests`、`HaClusterTests` 与耐力求证场景；完整清单与报告格式见 [high-availability.md](high-availability.md) 与 [p1-18-ha-fault-drill-acceptance-2026-12-26.md](quality/p1-18-ha-fault-drill-acceptance-2026-12-26.md)。
 4. 任何外部见证实现都必须保持租约单调任期与 CAS 语义；禁止用“查询最后一次心跳后直接升主”的弱实现替代。
 
 ## 未纳入本轮实现

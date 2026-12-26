@@ -27,6 +27,20 @@ public sealed class ScadaSettings
     // 对 DLL 原始字节签名，Base64 文本）；DriverPluginRequireSignature=true 且未配置公钥时一律拒绝加载。
     public string[] DriverPluginTrustedPublicKeys { get; set; } = [];
     public bool DriverPluginRequireSignature { get; set; }
+    // 插件运行资源配额与自动隔离：单插件并发/每秒调用上限、连续异常后隔离阈值与冷却时间。
+    // 0 表示不限制对应项；失败阈值与并发至少按 1 处理，避免配置误填放大故障。
+    public int DriverPluginMaxConcurrentOperations { get; set; } = 32;
+    public int DriverPluginMaxOperationsPerSecond { get; set; } = 200;
+    public int DriverPluginFailureThreshold { get; set; } = 3;
+    public int DriverPluginQuarantineMs { get; set; } = 60_000;
+    // 安装包预检上限：文件总数与总字节数，超限在复制/加载前拒绝。
+    public int DriverPluginMaxPackageFiles { get; set; } = 512;
+    public long DriverPluginMaxPackageBytes { get; set; } = 256L * 1024 * 1024;
+    // HMI 组件包根目录。空字符串表示配置库同目录下的 hmi-components。
+    // 组件以签名 manifest.json 安装，按版本保存以支持升级、固定版本渲染与回滚。
+    public string HmiComponentRoot { get; set; } = "";
+    public bool HmiComponentRequireSignature { get; set; } = true;
+    public string[] HmiComponentTrustedPublicKeys { get; set; } = [];
     // 空字符串表示与配置库同目录的 runtime.db。报警、命令账本、网关收件箱和 OEE 采样写在这里。
     public string RuntimeDbPath { get; set; } = "";
     public string HistoryRoot { get; set; } = "data/history";
@@ -135,6 +149,16 @@ public sealed class ScadaSettings
     public int BackupKeepLatest { get; set; } = 7;
     // 每次定时/手动“备份并演练”后，把备份还原到临时目录并做完整性与数量核对。
     public bool BackupDrillEnabled { get; set; } = true;
+    // 独立定期演练：每周备份完整性校验与每月隔离环境恢复（天，0=关闭）。与全量备份周期相互独立，不依赖新备份产生。
+    public int BackupVerifyIntervalDays { get; set; } = 7;
+    public int BackupIsolatedRestoreIntervalDays { get; set; } = 30;
+    // 离线归档根目录（独立磁盘/NAS/离线介质）：完整备份演练/校验通过后另存一份加密包与 SHA-256 索引，周校验同时复核最新离线副本。
+    public string BackupOfflineRoot { get; set; } = "";
+    // 备份恢复演练 RPO/RTO 统计目标（分钟，仅用于状态判定与报告展示，不阻断备份创建）；0=不设目标。
+    public int BackupRpoTargetMinutes { get; set; } = 10080;
+    public int BackupRtoTargetMinutes { get; set; } = 120;
+    // 定期校验/隔离恢复或备份流水线失败时自动生成问题单（backup-issue-tickets.json）并进入健康告警。
+    public bool BackupIssueTicketEnabled { get; set; } = true;
     // 备份包加密口令。配置后新备份写成 full_*.zip.enc（PBKDF2-SHA256 + AES-256-CBC + HMAC-SHA256），
     // 校验、演练与还原都要同一口令；留空则沿用明文 ZIP。包里含 Data Protection 密钥（可解出设备口令与
     // 通知密钥）和全部用户口令哈希，凡需要把包拷贝出站点（发给厂商排查、进共享盘、随工单流转）都应设置。

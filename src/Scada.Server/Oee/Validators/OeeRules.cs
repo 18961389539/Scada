@@ -1,3 +1,4 @@
+using Scada.Core.Entities;
 using Scada.Engine.Oee;
 using Scada.Server.Oee.Dtos;
 
@@ -55,6 +56,8 @@ public static class OeeRules
     {
         if (r.PeriodTo <= r.PeriodFrom) return "结束时间须晚于开始时间";
         if (string.IsNullOrWhiteSpace(r.Reason)) return "须填写修正原因";
+        if (r.ReasonCode is not null && !CorrectionReasonCodes.IsValid(r.ReasonCode))
+            return $"修正原因代码不受支持：{r.ReasonCode}";
         return null;
     }
 

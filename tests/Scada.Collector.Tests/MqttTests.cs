@@ -264,4 +264,37 @@ public class MqttTests
         Assert.Equal(TagQuality.Good, values[0].Quality);
         Assert.Equal(t2, values[0].SourceTs);
     }
+
+    [Fact]
+    public async Task LargeTopicBatchAndMaximumTopicLengthAreReadCompletely()
+    {
+        // 主题长度上限 512：512 通过校验，513 被地址解析拒绝。
+        var maxTopic = new string('m', ProtocolLimits.MaxMqttTopicLength);
+        Assert.True(MqttAddress.TryParse(maxTopic, out _, out var maxError), maxError);
+        Assert.False(MqttAddress.TryParse(new string('m', ProtocolLimits.MaxMqttTopicLength + 1), out _, out _));
+
+        await using var broker = await BrokerFixture.StartAsync();
+        const int batch = 300;
+        for (var i = 0; i < batch; i++) await broker.PublishAsync($"batch/{i}", $"{{\"v\":{i}.5}}", retain: true);
+        await broker.PublishAsync(maxTopic, "42", retain: true);
+
+        var device = new Device { Id = 1, Name = "m", Protocol = ProtocolType.Mqtt, Host = "127.0.0.1", Port = broker.Port, TimeoutMs = 3000 };
+        await using var driver = new MqttDriver(new PlainCredentials());
+        await driver.ConnectAsync(device);
+        var tags = Enumerable.Range(0, batch).Select(i => T(i + 1, $"batch/{i}|$.v")).ToList();
+        tags.Add(T(9999, maxTopic));
+        var plan = new ReadPlan { DeviceId = 1, Tags = tags };
+
+        // 301 个主题（300 批量 + 1 个 512 字符最大主题）一次 ReadAsync 全部订阅并解码。
+        var values = await Eventually(() => driver.ReadAsync(device, plan), x => x.All(v => v.Quality == TagQuality.Good), 6000);
+        Assert.Equal(batch + 1, values.Count);
+        for (var i = 0; i < batch; i++)
+        {
+            Assert.True(values[i].Quality == TagQuality.Good, $"batch/{i}: {values[i].Error}");
+            Assert.Equal(i + 0.5, values[i].Value);
+        }
+        Assert.Equal(TagQuality.Good, values[^1].Quality);
+        Assert.Equal(42, values[^1].Value);
+        Assert.True(driver.IsConnected);
+    }
 }

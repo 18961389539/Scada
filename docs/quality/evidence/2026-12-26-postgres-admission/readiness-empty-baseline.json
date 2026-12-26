@@ -1,0 +1,79 @@
+{
+  "productionOptional": false,
+  "supportLevel": "experimental",
+  "summary": "\u751F\u4EA7\u53EF\u9009\u51C6\u5165 0/6\uFF08field-soak-72h=missing, replication-failover=missing, pitr-restore=missing, sqlite-migration=missing, dual-write-parity=missing, capacity-calibration=missing\uFF09",
+  "evidenceRoot": "D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+  "serverMajor": 16,
+  "serverVersion": "16.9",
+  "evaluatedAt": "2026-12-26T01:40:31.8608869+00:00",
+  "gates": [
+    {
+      "key": "field-soak-72h",
+      "title": "72 \u5C0F\u65F6\u73B0\u573A/\u56FA\u5B9A\u673A\u957F\u7A33",
+      "status": "missing",
+      "requirement": "\u771F\u5B9E\u5899\u949F \u226572h \u7684\u8FDE\u7EED\u5199\u5165\u002B\u805A\u5408\u002B\u6821\u9A8C\uFF1BerrorCount=0\u3001missingOrDuplicate=0\u3001queryFailures=0\u3001samplesVerified\u2265samplesWritten",
+      "detail": "\u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 soak-72h.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+      "evidenceFile": "soak-72h.json",
+      "observedAt": null,
+      "expiresAt": null
+    },
+    {
+      "key": "replication-failover",
+      "title": "\u4E3B\u4ECE\u590D\u5236\u4E0E\u6545\u969C\u5207\u6362\u6F14\u7EC3",
+      "status": "missing",
+      "requirement": "\u81F3\u5C11 1 \u4E3B 1 \u5907\uFF1B\u63D0\u5347\u540E\u65B0\u4E3B\u53EF\u5199\u3001\u65E7\u4E3B\u91CD\u65B0\u52A0\u5165\u4E3A\u5907\u3001\u65E0\u53CC\u4E3B\uFF1BdataLossRows=0\u3001duplicateRows=0\u3001RPO\u226460s\u3001\u5207\u6362\u2264300s",
+      "detail": "\u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 replication-failover.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+      "evidenceFile": "replication-failover.json",
+      "observedAt": null,
+      "expiresAt": null
+    },
+    {
+      "key": "pitr-restore",
+      "title": "PITR \u6062\u590D\u5230\u6307\u5B9A\u65F6\u95F4\u70B9",
+      "status": "missing",
+      "requirement": "WAL \u5F52\u6863 \u002B \u57FA\u7840\u5907\u4EFD\u6062\u590D\u5230\u76EE\u6807\u65F6\u95F4\u70B9\u5E76\u5B8C\u6210\u6821\u9A8C\uFF1BrecoveryTargetReached=true\u3001hashMismatch=0\u3001RPO\u226460s\u3001RTO\u22643600s",
+      "detail": "\u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 pitr-restore.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+      "evidenceFile": "pitr-restore.json",
+      "observedAt": null,
+      "expiresAt": null
+    },
+    {
+      "key": "sqlite-migration",
+      "title": "SQLite \u2192 PostgreSQL \u8FC1\u79FB\u6F14\u7EC3",
+      "status": "missing",
+      "requirement": "HistoryMigrate migrate \u5B8C\u6210\u4E14 verify \u901A\u8FC7\uFF1Astatus=Completed\u3001verified=true\u3001sourceRows=targetRows\u3001mismatchCount=0",
+      "detail": "\u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 sqlite-migration.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+      "evidenceFile": "sqlite-migration.json",
+      "observedAt": null,
+      "expiresAt": null
+    },
+    {
+      "key": "dual-write-parity",
+      "title": "SQLite \u4E0E PostgreSQL \u53CC\u5199\u7ED3\u679C\u5BF9\u6BD4",
+      "status": "missing",
+      "requirement": "\u540C\u4E00\u8F93\u5165\u5206\u522B\u5199\u5165 SQLite \u4E0E PostgreSQL\uFF0C\u9010\u63A5\u53E3\u5BF9\u6BD4\u539F\u59CB/\u805A\u5408/\u6D41\u5F0F/\u6700\u540E\u503C\uFF1BmismatchCount=0\u3001checks\u003E0\u3001rowsCompared\u003E0",
+      "detail": "\u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 dual-write-parity.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+      "evidenceFile": "dual-write-parity.json",
+      "observedAt": null,
+      "expiresAt": null
+    },
+    {
+      "key": "capacity-calibration",
+      "title": "\u56FA\u5B9A\u673A\u5BB9\u91CF\u6807\u5B9A",
+      "status": "missing",
+      "requirement": "\u5728\u76EE\u6807\u673A\u578B\u4E0E PostgreSQL \u5B9E\u4F8B\u4E0A\u5B9E\u6D4B\u5199\u5165/\u67E5\u8BE2/\u5B58\u50A8\u5E76\u6309\u7ED3\u679C\u6821\u51C6\u5BB9\u91CF\u63A8\u8350\u8868\uFF1BbytesPerRawRow\u003E0\u3001rowsPerSecond\u003E0\u3001p95QueryMs\u003E0",
+      "detail": "\u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 capacity-calibration.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+      "evidenceFile": "capacity-calibration.json",
+      "observedAt": null,
+      "expiresAt": null
+    }
+  ],
+  "blockingReasons": [
+    "field-soak-72h: missing \u2014 \u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 soak-72h.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+    "replication-failover: missing \u2014 \u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 replication-failover.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+    "pitr-restore: missing \u2014 \u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 pitr-restore.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+    "sqlite-migration: missing \u2014 \u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 sqlite-migration.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+    "dual-write-parity: missing \u2014 \u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 dual-write-parity.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty",
+    "capacity-calibration: missing \u2014 \u7F3A\u5C11\u8BC1\u636E\u6587\u4EF6 capacity-calibration.json\uFF1B\u987B\u5728\u771F\u5B9E\u73AF\u5883\u6267\u884C\u5BF9\u5E94\u6F14\u7EC3\u5E76\u5199\u5165\u8BC1\u636E\u76EE\u5F55 D:\\code\\scada\\.artifacts\\p1-11\\readiness-empty"
+  ]
+}

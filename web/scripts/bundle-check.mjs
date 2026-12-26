@@ -70,7 +70,7 @@ if (heaviest.delta > routeDeltaBudget) {
   throw new Error(`${heaviest.route} exceeds the per-route delta budget by ${heaviest.delta - routeDeltaBudget} bytes`)
 }
 
-// 完整构建资源预算：单个业务 chunk 上限与 PWA 预缓存总量（2026-12-25 基线）。
+// 完整构建资源预算：单个业务 chunk 上限与 PWA 预缓存总量（2026-12-26 基线）。
 // 大型第三方库（Monaco/ECharts/worker）按独立 vendor chunk 加载且不进预缓存，单列豁免。
 const budget = JSON.parse(readFileSync(resolve('bundle-budget.json'), 'utf8'))
 const assetsDir = resolve(dist, 'assets')

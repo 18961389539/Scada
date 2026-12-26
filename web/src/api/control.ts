@@ -1,6 +1,7 @@
 import { http, readPage } from './http'
 import { tr } from '../i18n'
 import type { CommandSubmissionResult, MomentaryLeasePersistenceState } from './commandTypes'
+import { assertControlLinkOpen } from '../realtime/controlLink'
 
 export interface ControlCheck {
   tagId: number; tagName: string; current: number | null; refusals: string[]; requireConfirm: boolean; dualApproval: boolean
@@ -75,12 +76,15 @@ export const controlApi = {
   savePoint: async (p: ControlPoint) => (await http.put<ControlPoint>(`/control/points/${p.tagId}`, p)).data,
   removePoint: async (tagId: number) => http.delete(`/control/points/${tagId}`),
   modes: async () => (await http.get<DeviceControlState[]>('/control/modes')).data,
-  setMode: async (deviceId: number, mode: 'Remote' | 'Local', reason: string) => (await http.put<DeviceControlState>(`/control/modes/${deviceId}`, { mode, reason })).data,
+  setMode: async (deviceId: number, mode: 'Remote' | 'Local', reason: string) => { assertControlLinkOpen(); return (await http.put<DeviceControlState>(`/control/modes/${deviceId}`, { mode, reason })).data },
   lockouts: async (all = false, before?: number) => readPage(await http.get<ControlLockout[]>('/control/lockouts', { params: { all, before } })),
-  placeLockout: async (input: { deviceId?: number | null; tagId?: number | null; kind: string; reason: string }) => (await http.post<ControlLockout>('/control/lockouts', input)).data,
-  removeLockout: async (id: number, reason: string) => (await http.post<ControlLockout>(`/control/lockouts/${id}/remove`, { reason })).data,
+  placeLockout: async (input: { deviceId?: number | null; tagId?: number | null; kind: string; reason: string }) => { assertControlLinkOpen(); return (await http.post<ControlLockout>('/control/lockouts', input)).data },
+  removeLockout: async (id: number, reason: string) => { assertControlLinkOpen(); return (await http.post<ControlLockout>(`/control/lockouts/${id}/remove`, { reason })).data },
   requests: async (status?: string) => (await http.get<{ request: ControlRequest; sequenceName: string | null; recipe?: import('./recipes').RecipeDownload | null; mine: boolean }[]>('/control/requests', { params: { status } })).data,
-  approve: async (id: string, comment: string) => (await http.post<{ request: ControlRequest; result: ControlSubmission | null; runId: number | null }>(`/control/requests/${id}/approve`, { comment }, { timeout: 120000 })).data,
+  approve: async (id: string, comment: string) => {
+    assertControlLinkOpen()
+    return (await http.post<{ request: ControlRequest; result: ControlSubmission | null; runId: number | null }>(`/control/requests/${id}/approve`, { comment }, { timeout: 120000 })).data
+  },
   reject: async (id: string, comment: string) => (await http.post(`/control/requests/${id}/reject`, { comment })).data,
   sequences: async () => (await http.get<ControlSequence[]>('/control/sequences')).data,
   saveSequence: async (s: Omit<ControlSequence, 'id' | 'updatedTs' | 'updatedBy'> & { id?: number }) =>
@@ -90,6 +94,7 @@ export const controlApi = {
   removeSequence: async (id: number) => http.delete(`/control/sequences/${id}`),
   checkStart: async (id: number) => (await http.post<{ ok?: boolean; refusals?: string[]; challenge?: string | null; expiresTs?: number | null; revision: number; runningInArea?: { id: number; sequenceId: number; sequenceName: string; startedBy: string; startedTs: number }[] }>(`/control/sequences/${id}/check-start`, {})).data,
   start: async (id: number) => {
+    assertControlLinkOpen()
     const grant = await controlApi.checkStart(id)
     if (grant.ok === false || (grant.refusals && grant.refusals.length > 0) || !grant.challenge) {
       throw new Error((grant.refusals && grant.refusals.length > 0) ? grant.refusals.join('；') : tr('controlView.startPreflightFailed'))
@@ -99,8 +104,10 @@ export const controlApi = {
   runs: async (sequenceId?: number, before?: number) => readPage(await http.get<ControlRun[]>('/control/runs', { params: { sequenceId, before } })),
   run: async (id: number) => (await http.get<ControlRun>(`/control/runs/${id}`)).data,
   abort: async (id: number) => http.post(`/control/runs/${id}/abort`),
-  fieldCheck: async (id: number, stepIndex: number, resolution: string, note: string) =>
-    (await http.post(`/control/runs/${id}/field-check`, { stepIndex, resolution, note })).data as { ok: boolean; recorded: boolean; message?: string },
+  fieldCheck: async (id: number, stepIndex: number, resolution: string, note: string) => {
+    assertControlLinkOpen()
+    return (await http.post(`/control/runs/${id}/field-check`, { stepIndex, resolution, note })).data as { ok: boolean; recorded: boolean; message?: string }
+  },
   externalWrites: async (take = 20) => (await http.get<ExternalWrite[]>('/control/external-writes', { params: { take } })).data,
   momentaryLeases: async () => (await http.get<MomentaryLease[]>('/control/momentary-leases')).data,
   audit: async (params: { from?: number; to?: number; areaId?: number | null; category?: string; keyword?: string; page?: number; pageSize?: number }) =>

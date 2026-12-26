@@ -446,6 +446,11 @@ export default {
     compareTo: 'Compare to version',
     screenRun: 'Screen run',
     kiosk: 'Screen display',
+    refresh: 'Refresh',
+    actions: 'Actions',
+    close: 'Close',
+    loadFailed: 'Load failed',
+    saveFailed: 'Save failed',
   },
   pageState: {
     loading: 'Loading…',

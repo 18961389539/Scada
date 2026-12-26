@@ -24,13 +24,14 @@ export interface TraceabilityJobInput {
 }
 export interface TraceabilityJob extends TraceabilityJobInput {
   id: number; canConfigure: boolean; canScan: boolean; status: TraceabilityStatus; scannerStatus: { state: string; error: string | null }; warning?: string | null
+  ruleSetHash?: string
 }
 export interface TraceabilityRecord {
   id: number; jobId: number; jobName: string; sn: string; capturedAt: string; sampledAt: number | null; acknowledged: boolean
   outcome: TraceabilityOutcome
   values: { name: string; tagId: number; value: number; unit: string | null; outcome?: TraceabilityOutcome | null; ts?: number | null; sourceTs?: number | null; quality?: string | null; simulated?: boolean | null }[]
   simulated?: boolean; jobRevision?: number; snSource?: SnSource | null; runKind?: TraceabilityRunKind; originalRecordId?: number | null
-  occurrenceCount?: number; cycleNo?: string; rawSn?: string; normalizedSn?: string; snPath?: string
+  occurrenceCount?: number; cycleNo?: string; rawSn?: string; normalizedSn?: string; snPath?: string; ruleSnapshotHash?: string
 }
 export interface TraceabilityQuery {
   sn?: string; cycleNo?: string; jobId?: number; from?: number; to?: number; outcome?: TraceabilityOutcome
@@ -86,10 +87,12 @@ export interface TraceabilityManualRecord {
   id: number; originalRecordId: number | null; attemptId: string | null; jobId: number; jobName: string; sn: string
   capturedAt: string; outcome: TraceabilityOutcome; values: TraceabilityRecord['values']; source: string; reason: string
   operatorUserId: string; operator: string; createdAt: string; rawSn?: string; normalizedSn?: string; cycleNo?: string | null
+  status?: string; requiresApproval?: boolean; approvedBy?: string | null; approvedTs?: number | null; approvalNote?: string | null
 }
 export interface TraceabilityManualRecordInput {
   sn: string; jobId: number; ts: number; values: TraceabilityRecord['values']; outcome?: TraceabilityOutcome
   source?: string; reason: string; originalRecordId?: number | null; attemptId?: string | null; cycleNo?: string | null
+  requireApproval?: boolean
 }
 export interface TraceabilityParameterView {
   name: string; tagId: number; value: number; unit: string | null; outcome: string | null; ts: number | null
@@ -248,10 +251,14 @@ export const traceabilityApi = {
     (await http.get<TraceabilityHistoryResponse>(`/traceability/sn/${encodeURIComponent(sn)}/history`, { params })).data,
   pendingScans: async () => (await http.get<TraceabilityPendingScan[]>('/traceability/pending-scans')).data,
   versions: async (id: number) => (await http.get<TraceabilityJobVersion[]>(`/traceability/jobs/${id}/versions`)).data,
-  manualRecords: async (params: { sn?: string; cycleNo?: string; jobId?: number; from?: number; to?: number; page: number; pageSize: number }) =>
+  manualRecords: async (params: { sn?: string; cycleNo?: string; jobId?: number; from?: number; to?: number; status?: string; page: number; pageSize: number }) =>
     (await http.get<{ total: number; items: TraceabilityManualRecord[] }>('/traceability/manual-records', { params })).data,
   createManualRecord: async (input: TraceabilityManualRecordInput) =>
     (await http.post<TraceabilityManualRecord>('/traceability/manual-records', input)).data,
+  approveManualRecord: async (id: number, note?: string) =>
+    (await http.post<TraceabilityManualRecord>(`/traceability/manual-records/${id}/approve`, { note })).data,
+  rejectManualRecord: async (id: number, note?: string) =>
+    (await http.post<TraceabilityManualRecord>(`/traceability/manual-records/${id}/reject`, { note })).data,
   overview: async (sn: string, curveWindowSec = 60) =>
     (await http.get<TraceabilityProductOverview>(`/traceability/sn/${encodeURIComponent(sn)}/overview`, { params: { curveWindowSec } })).data,
   materialLots: async (params: { search?: string; page: number; pageSize: number }) =>

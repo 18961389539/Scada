@@ -1,4 +1,6 @@
 using Microsoft.Data.Sqlite;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -70,6 +72,7 @@ public sealed class DatabaseUpgradeDrillTests
             Assert.Equal(UpgradeStatuses.Completed, journal.Status);
             Assert.Equal(DatabaseUpgradeContract.RpoSeconds, journal.RpoSeconds);
             Assert.Equal(DatabaseUpgradeContract.RtoSeconds, journal.RtoSeconds);
+            Assert.True(journal.AutoRollbackTargetSeconds <= 300, "自动回滚目标必须 ≤ 5 分钟");
             Assert.Equal(2, journal.Backups.Count(x => x.Database is "runtime" or "config"));
             Assert.All(journal.Backups, x =>
             {
@@ -85,6 +88,7 @@ public sealed class DatabaseUpgradeDrillTests
                 Assert.Contains(await runtime.OperationLogs.AsNoTracking().ToListAsync(), x => x.Action == "数据库升级完成");
 
             await VerifyChecklistAsync(configPath, runtimePath, Path.Combine(historyRoot, "raw_202610.db"));
+            await VerifySchemaAndRelationsAsync(configPath, runtimePath, Path.Combine(historyRoot, "raw_202610.db"));
 
             var configBackups = Directory.GetFiles(backupRoot, "pre-migrate-config-*.db");
             var runtimeBackups = Directory.GetFiles(backupRoot, "pre-migrate-runtime-*.db");
@@ -113,10 +117,30 @@ public sealed class DatabaseUpgradeDrillTests
             Assert.Equal(1, report.Devices);
             Assert.Equal(1, report.Tags);
             Assert.Equal(1, report.AlarmRules);
-            await VerifyChecklistAsync(
-                Path.Combine(restoredRoot, "scada.db"),
-                Path.Combine(restoredRoot, "runtime.db"),
-                Path.Combine(restoredRoot, "history", "raw_202610.db"));
+            var restoredConfig = Path.Combine(restoredRoot, "scada.db");
+            var restoredRuntime = Path.Combine(restoredRoot, "runtime.db");
+            var restoredHistory = Path.Combine(restoredRoot, "history", "raw_202610.db");
+            await VerifyChecklistAsync(restoredConfig, restoredRuntime, restoredHistory);
+            await VerifySchemaAndRelationsAsync(restoredConfig, restoredRuntime, restoredHistory);
+
+            // 3. 恢复后再次启动：必须幂等、无待迁移，且清单与 schema 关系仍一致。
+            var restartSettings = new ScadaSettings
+            {
+                ConfigDbPath = restoredConfig,
+                RuntimeDbPath = restoredRuntime,
+                HistoryRoot = Path.Combine(restoredRoot, "history"),
+                BackupRoot = Path.Combine(root, "backups-restarted"),
+                SeedDemoData = false,
+                RequirePasswordChangeOnFirstLogin = false,
+            };
+            using (var services = BuildServices(restartSettings))
+                await DatabaseInitializer.InitializeAsync(services);
+            await using (var config = OpenConfig(restoredConfig))
+                Assert.Empty(await config.Database.GetPendingMigrationsAsync());
+            await using (var runtime = OpenRuntime(restoredRuntime))
+                Assert.Empty(await runtime.Database.GetPendingMigrationsAsync());
+            await VerifyChecklistAsync(restoredConfig, restoredRuntime, restoredHistory);
+            await VerifySchemaAndRelationsAsync(restoredConfig, restoredRuntime, restoredHistory);
         }
         finally
         {
@@ -304,6 +328,156 @@ public sealed class DatabaseUpgradeDrillTests
         Assert.Equal([12.5, 13.5, 14.5], segment.Select(x => x.Value));
         Assert.Equal([SegmentStart, SegmentStart + 1000, SegmentStart + 2000], segment.Select(x => x.Ts));
         Assert.Equal(4, await historyDb.HistoryValues.CountAsync(x => x.TagId == 21));
+    }
+
+    /// <summary>
+    /// 核对索引、默认值、触发器、记录数量与关键业务关系；供合成检查点与真实版本样本共用。
+    /// </summary>
+    private static async Task VerifySchemaAndRelationsAsync(string configPath, string runtimePath, string historyPath)
+    {
+        Assert.Equal("ok", await ScalarAsync(configPath, "PRAGMA integrity_check"));
+        Assert.Equal("ok", await ScalarAsync(runtimePath, "PRAGMA integrity_check"));
+        Assert.Equal("ok", await ScalarAsync(historyPath, "PRAGMA integrity_check"));
+
+        // 索引与默认值：升级不能丢失关键索引或改写已有列默认值。
+        Assert.True(int.Parse((await ScalarAsync(configPath, "SELECT COUNT(*) FROM sqlite_master WHERE type='index'"))!) > 0);
+        var deviceDefaults = await ScalarAsync(configPath,
+            "SELECT group_concat(dflt_value, '|') FROM pragma_table_info('Device') WHERE dflt_value IS NOT NULL");
+        Assert.False(string.IsNullOrEmpty(deviceDefaults), "Device 表默认值定义丢失");
+        Assert.True(int.Parse((await ScalarAsync(historyPath, "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger'"))!) >= 2,
+            "历史库触发器丢失");
+
+        // 关键业务关系：孤儿数为 0。
+        foreach (var (child, column, parent) in new[]
+        {
+            ("Device", "AreaId", "Area"), ("Tag", "DeviceId", "Device"), ("Tag", "AreaId", "Area"),
+            ("AlarmRule", "TagId", "Tag"), ("UserRoleAssignment", "UserId", "User"),
+            ("UserRoleAssignment", "RoleId", "AccessRole"), ("UserRoleAssignment", "AreaId", "Area"),
+            ("ProcessScreenVersion", "ScreenId", "ProcessScreen"), ("HmiLayoutVersion", "LayoutId", "HmiLayout")
+        })
+        {
+            Assert.Equal("0", await ScalarAsync(configPath,
+                $"SELECT COUNT(*) FROM \"{child}\" c LEFT JOIN \"{parent}\" p ON c.\"{column}\" = p.\"Id\" " +
+                $"WHERE c.\"{column}\" IS NOT NULL AND p.\"Id\" IS NULL"));
+        }
+        Assert.Equal("2", await ScalarAsync(runtimePath, "SELECT COUNT(*) FROM \"ControlRequests\""));
+        Assert.Equal("1", await ScalarAsync(runtimePath, "SELECT COUNT(*) FROM \"LocalControlCommand\""));
+        Assert.Equal("4", await ScalarAsync(historyPath, "SELECT COUNT(*) FROM \"HistoryValue\" WHERE \"TagId\" = 21"));
+    }
+
+    /// <summary>
+    /// 使用 compatibility.json 中已登记的 N-2 / N-1 真实版本脱敏库执行升级、回滚点、备份恢复与恢复后再次启动。
+    /// 样本未归档时明确跳过，绝不以合成检查点替代真实版本验收。
+    /// </summary>
+    [Fact(Skip = "真实 N-1/N-2 正式版本与脱敏样本尚未归档；就绪后移除 Skip 并执行真实版本验收")]
+    public async Task UpgradeFromRegisteredRealVersionFixturesDrill()
+    {
+        var repoRoot = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repoRoot is not null && !Directory.Exists(Path.Combine(repoRoot.FullName, ".git")))
+            repoRoot = repoRoot.Parent;
+        Assert.NotNull(repoRoot);
+        var matrixPath = Path.Combine(repoRoot.FullName, "tools", "migration-baseline", "compatibility.json");
+        using var matrix = JsonDocument.Parse(await File.ReadAllTextAsync(matrixPath));
+        var releases = matrix.RootElement.GetProperty("formalReleases").EnumerateArray().ToList();
+        Assert.True(releases.Count >= 2, "真实 N-1/N-2 正式版本尚未登记（formalReleases < 2），禁止用合成检查点替代真实版本验收");
+
+        var fixtureRoot = Path.Combine(repoRoot.FullName, "docs", "quality", "fixtures");
+        foreach (var release in releases.TakeLast(2))
+        {
+            var version = release.GetProperty("version").GetString()!;
+            var expectedSha = release.GetProperty("fixtureSha256").GetString()!;
+            var zip = Path.Combine(fixtureRoot, version + "-sanitized.zip");
+            Assert.True(File.Exists(zip), $"真实版本 {version} 脱敏样本缺失：{zip}");
+
+            using var sha256 = SHA256.Create();
+            await using (var stream = File.OpenRead(zip))
+                Assert.Equal(expectedSha, Convert.ToHexString(await sha256.ComputeHashAsync(stream)).ToLowerInvariant());
+
+            var root = Path.Combine(Path.GetTempPath(), "scada-real-fixture-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                ZipFile.ExtractToDirectory(zip, root);
+                using var fixtureManifest = JsonDocument.Parse(
+                    await File.ReadAllTextAsync(Path.Combine(root, "fixture-manifest.json")));
+                Assert.Equal(release.GetProperty("commit").GetString(), fixtureManifest.RootElement.GetProperty("commit").GetString());
+                foreach (var context in new[] { "Config", "Runtime", "History" })
+                {
+                    var expectedMigration = release.GetProperty("migrations").GetProperty(context).GetString();
+                    var expectedHash = release.GetProperty("modelHashes").GetProperty(context).GetString();
+                    Assert.Equal(expectedHash, fixtureManifest.RootElement.GetProperty("modelHashes").GetProperty(context).GetString());
+                    if (context == "History") continue;
+                    var dbFile = context == "Config" ? "config/scada.db" : "runtime/runtime.db";
+                    Assert.Equal(expectedMigration, fixtureManifest.RootElement.GetProperty("databases")
+                        .GetProperty(dbFile).GetProperty("lastMigration").GetString());
+                }
+
+                var configPath = Path.Combine(root, "config", "scada.db");
+                var runtimePath = Path.Combine(root, "runtime", "runtime.db");
+                var historyRoot = Path.Combine(root, "history");
+                var backupRoot = Path.Combine(root, "backups");
+                var settings = new ScadaSettings
+                {
+                    ConfigDbPath = configPath,
+                    RuntimeDbPath = runtimePath,
+                    HistoryRoot = historyRoot,
+                    BackupRoot = backupRoot,
+                    SeedDemoData = false,
+                    RequirePasswordChangeOnFirstLogin = false,
+                };
+                using (var services = BuildServices(settings))
+                    await DatabaseInitializer.InitializeAsync(services);
+                await using (var config = OpenConfig(configPath))
+                    Assert.Empty(await config.Database.GetPendingMigrationsAsync());
+                await using (var runtime = OpenRuntime(runtimePath))
+                    Assert.Empty(await runtime.Database.GetPendingMigrationsAsync());
+                var journal = JsonSerializer.Deserialize<DatabaseUpgradeJournal>(
+                    await File.ReadAllTextAsync(Path.Combine(backupRoot, "upgrade-journal.json")),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.Equal(UpgradeStatuses.Completed, journal.Status);
+                Assert.Equal(DatabaseUpgradeContract.RpoSeconds, journal.RpoSeconds);
+                Assert.True(journal.AutoRollbackTargetSeconds <= 300);
+                Assert.All(journal.Backups, x =>
+                {
+                    Assert.True(x.Verified);
+                    DatabaseInitializer.VerifyBackupFile(x.BackupPath);
+                });
+
+                var historyFile = Directory.GetFiles(historyRoot, "raw_*.db").FirstOrDefault()
+                    ?? Directory.GetFiles(historyRoot, "*.db").First();
+                await VerifyChecklistAsync(configPath, runtimePath, historyFile);
+                await VerifySchemaAndRelationsAsync(configPath, runtimePath, historyFile);
+
+                var backups = new BackupService(Options.Create(settings), NullLogger<BackupService>.Instance);
+                var created = await backups.CreateAsync(CancellationToken.None);
+                Assert.True((await backups.VerifyAsync(created.FileName, CancellationToken.None)).Valid);
+                var restoredRoot = Path.Combine(root, "restored");
+                await backups.RestoreAsync(created.FileName, restoredRoot, CancellationToken.None);
+                var restoredConfig = Path.Combine(restoredRoot, "scada.db");
+                var restoredRuntime = Path.Combine(restoredRoot, "runtime.db");
+                var restoredHistory = Directory.GetFiles(Path.Combine(restoredRoot, "history"), "*.db").First();
+                var restartSettings = new ScadaSettings
+                {
+                    ConfigDbPath = restoredConfig,
+                    RuntimeDbPath = restoredRuntime,
+                    HistoryRoot = Path.Combine(restoredRoot, "history"),
+                    BackupRoot = Path.Combine(root, "backups-restarted"),
+                    SeedDemoData = false,
+                    RequirePasswordChangeOnFirstLogin = false,
+                };
+                using (var services = BuildServices(restartSettings))
+                    await DatabaseInitializer.InitializeAsync(services);
+                await using (var config = OpenConfig(restoredConfig))
+                    Assert.Empty(await config.Database.GetPendingMigrationsAsync());
+                await VerifyChecklistAsync(restoredConfig, restoredRuntime, restoredHistory);
+                await VerifySchemaAndRelationsAsync(restoredConfig, restoredRuntime, restoredHistory);
+            }
+            finally
+            {
+                BackupService.ClearStagingPools(root);
+                try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            }
+        }
     }
 
     private static async Task AssertRollbackPointAsync(

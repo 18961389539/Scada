@@ -33,7 +33,8 @@ const chartSet = new Set<string>(chartTypes)
 
 function tagsOf(node: ScreenNode): number[] {
   return [node.tagId, node.alarmTagId, node.action?.tagId, node.animation?.tagId, ...(node.tags ?? []),
-    ...(node.commands ?? []).map(command => command.tagId), ...(node.bindings ?? []).map(binding => binding.tagId)]
+    ...(node.commands ?? []).map(command => command.tagId), ...(node.bindings ?? []).map(binding => binding.tagId),
+    ...(node.componentBindings ?? []).map(binding => binding.tagId)]
     .filter((id): id is number => id != null)
 }
 

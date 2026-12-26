@@ -4,6 +4,12 @@
 // 只登记接口确实按该 schema 返回或接收的类型：很多 GET 返回匿名投影（如 /api/alarm-shelves 多带 tagId），
 // 拿同名实体去比只会误报。
 import type { components } from './contract'
+import type { HistoryRawRow } from '../types'
+import type {
+  BusinessRuleVersionView, CalendarVersionPublishRequest, FactoryCalendarVersionView, OeeRecomputeRequest,
+  RecomputeDifference, RecomputeRunView, RuleVersionPublishRequest, SpcRecomputeRequest,
+  TraceabilityRecomputeRequest
+} from './businessSemantics'
 import type { AnnunciatorPanelInput } from './annunciators'
 import type { CalcJobExecution, ScriptPreviewSample } from './calcJobs'
 import type { HistoryJobSnapshot, HistoryJobView, SpcSamplingMode } from '../types'
@@ -251,6 +257,16 @@ export type ContractDrift = [
   NoDrift<Drift<KioskPlaylistRequest, Schema['KioskPlaylistRequest']>>,
   NoDrift<Drift<ObjectTemplateDocument, Schema['ObjectTemplateDocument']>>,
   NoDrift<Drift<OeeThresholds, Schema['OeeThresholds']>>,
+  NoDrift<Drift<BusinessRuleVersionView, Schema['BusinessRuleVersionView']>>,
+  NoDrift<Drift<FactoryCalendarVersionView, Schema['FactoryCalendarVersionView']>>,
+  NoDrift<Drift<CalendarVersionPublishRequest, Schema['CalendarVersionPublishRequest']>>,
+  NoDrift<Drift<RuleVersionPublishRequest, Schema['RuleVersionPublishRequest']>>,
+  NoDrift<Drift<OeeRecomputeRequest, Schema['OeeRecomputeRequest']>>,
+  NoDrift<Drift<SpcRecomputeRequest, Schema['SpcRecomputeRequest']>>,
+  NoDrift<Drift<TraceabilityRecomputeRequest, Schema['TraceabilityRecomputeRequest']>>,
+  NoDrift<Drift<RecomputeDifference, Schema['RecomputeDifference']>>,
+  NoDrift<Drift<RecomputeRunView, Schema['RecomputeRunView']>>,
+  NoDrift<Drift<HistoryRawRow, Schema['HistoryRawRow']>>,
   // 工程包允许透传任意键（本地有索引签名），只比对控制台固定使用的元数据字段。
   NoDrift<Drift<Pick<ProjectPackage, 'exportedTs' | 'exportedBy' | 'partial'>, Pick<Schema['ProjectPackage'], 'exportedTs' | 'exportedBy' | 'partial'>>>,
   NoDrift<Drift<RecipeParameter, Schema['RecipeParameter']>>,

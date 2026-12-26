@@ -22,11 +22,13 @@
           </el-option>
         </el-select>
         <el-button :icon="Refresh" :disabled="!sessionId" data-test="commissioning-refresh" @click="refreshAll">{{ $t('commissioning.refresh') }}</el-button>
+        <el-button v-if="busy || loading" type="warning" plain data-test="commissioning-cancel" @click="cancelActive">{{ $t('commissioning.actions.cancel') }}</el-button>
         <el-button v-if="canConfigure" type="primary" :icon="Plus" data-test="commissioning-new-session" @click="openCreate">{{ $t('commissioning.newSession') }}</el-button>
       </div>
 
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="mt8" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon class="mt8" data-test="commissioning-error" />
+      <el-alert v-if="!online" :title="$t('controlLink.blockedOffline')" type="warning" :closable="false" show-icon class="mt8" data-test="commissioning-offline" />
 
       <el-empty v-if="!sessionId && !loading" :description="$t('commissioning.noSessions')">
         <p class="muted">{{ $t('commissioning.noSessionsHint') }}</p>
@@ -856,7 +858,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Document, Plus, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
@@ -918,6 +920,7 @@ import {
 import type { IssueMode } from './commissioning/commissioning.types'
 import { useCommissioningLists } from './commissioning/useCommissioningLists'
 import { useCommissioningRealtime } from './commissioning/useCommissioningRealtime'
+import { useBrowserOnline } from '../composables/pagePresence'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -927,6 +930,34 @@ const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
 const actionError = ref('')
+const online = useBrowserOnline(() => { if (!disposed && sessionId.value) void loadDetail(true) })
+let disposed = false
+let detailAbort: AbortController | null = null
+let reportsAbort: AbortController | null = null
+let busyAbort: AbortController | null = null
+let detailSeq = 0
+function isCancelled(error: unknown): boolean {
+  const err = error as { code?: string; name?: string } | null
+  return err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError'
+}
+function beginBusy(): AbortController {
+  busyAbort?.abort()
+  const controller = new AbortController()
+  busyAbort = controller
+  busy.value = true
+  return controller
+}
+function endBusy(controller: AbortController): void {
+  if (busyAbort === controller) { busyAbort = null; busy.value = false }
+}
+function cancelActive(): void {
+  busyAbort?.abort(); busyAbort = null
+  detailAbort?.abort(); detailAbort = null
+  reportsAbort?.abort(); reportsAbort = null
+  busy.value = false
+  loading.value = false
+  actionError.value = ''
+}
 
 const catalog = ref<CommissioningTemplateColumn[]>([])
 const sessions = ref<CommissioningSessionSummary[]>([])
@@ -1027,7 +1058,7 @@ const createForm = reactive({ name: '', note: '' })
 
 useCommissioningRealtime({
   active: () => detail.value?.summary?.status === 'monitoring',
-  canPoll: () => !busy.value && !loading.value,
+  canPoll: () => !busy.value && !loading.value && online.value,
   poll: () => loadDetail(true)
 })
 
@@ -1038,16 +1069,21 @@ async function loadDetail(quiet = false): Promise<void> {
     detail.value = null
     return
   }
+  detailAbort?.abort()
+  const controller = new AbortController()
+  detailAbort = controller
+  const seq = ++detailSeq
   if (!quiet) loading.value = true
   try {
-    const data = await commissioningApi.session(id)
-    if (sessionId.value !== id) return
+    const data = await commissioningApi.session(id, controller.signal)
+    if (sessionId.value !== id || disposed || seq !== detailSeq || controller.signal.aborted) return
     detail.value = data
     if (!quiet) error.value = ''
   } catch (e) {
-    if (!quiet && sessionId.value === id) error.value = errorMessage(e)
+    if (!quiet && sessionId.value === id && !controller.signal.aborted && !isCancelled(e)) error.value = errorMessage(e)
   } finally {
-    if (!quiet) loading.value = false
+    if (detailAbort === controller) detailAbort = null
+    if (!quiet && seq === detailSeq) loading.value = false
   }
 }
 
@@ -1057,12 +1093,15 @@ async function loadReports(): Promise<void> {
     reports.value = []
     return
   }
+  reportsAbort?.abort()
+  const controller = new AbortController()
+  reportsAbort = controller
   try {
-    const list = await commissioningApi.reports(id)
-    if (sessionId.value === id) reports.value = list
+    const list = await commissioningApi.reports(id, controller.signal)
+    if (sessionId.value === id && !controller.signal.aborted) reports.value = list
   } catch (e) {
-    actionError.value = errorMessage(e)
-  }
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
+  } finally { if (reportsAbort === controller) reportsAbort = null }
 }
 
 async function loadSessions(preferId?: string): Promise<void> {
@@ -1134,48 +1173,48 @@ async function submitCreate(): Promise<void> {
 async function startMonitor(): Promise<void> {
   const id = sessionId.value
   if (!id) return
-  busy.value = true
+  const controller = beginBusy()
   actionError.value = ''
   try {
-    await commissioningApi.startMonitor(id)
+    await commissioningApi.startMonitor(id, controller.signal)
     ElMessage.success(tr('commissioning.actions.startDone'))
     await loadDetail(true)
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
 async function stopMonitor(): Promise<void> {
   const id = sessionId.value
   if (!id) return
-  busy.value = true
+  const controller = beginBusy()
   actionError.value = ''
   try {
-    await commissioningApi.stopMonitor(id)
+    await commissioningApi.stopMonitor(id, controller.signal)
     ElMessage.success(tr('commissioning.actions.stopDone'))
     await loadDetail(true)
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
 async function evaluateNow(): Promise<void> {
   const id = sessionId.value
   if (!id) return
-  busy.value = true
+  const controller = beginBusy()
   actionError.value = ''
   try {
-    await commissioningApi.evaluate(id)
+    await commissioningApi.evaluate(id, controller.signal)
     ElMessage.success(tr('commissioning.actions.evaluateDone'))
     await loadDetail(true)
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
@@ -1332,16 +1371,16 @@ async function doPreview(): Promise<void> {
     actionError.value = tr('commissioning.imports.noFile')
     return
   }
-  busy.value = true
+  const controller = beginBusy()
   importResult.value = null
   try {
     const payload = await buildImportRequest()
     if (!payload) return
-    preview.value = await commissioningApi.previewImport(id, payload)
+    preview.value = await commissioningApi.previewImport(id, payload, controller.signal)
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
@@ -1353,19 +1392,19 @@ async function doImport(): Promise<void> {
     actionError.value = tr('commissioning.imports.noFile')
     return
   }
-  busy.value = true
+  const controller = beginBusy()
   try {
     const payload = await buildImportRequest()
     if (!payload) return
-    importResult.value = await commissioningApi.importFile(id, payload)
+    importResult.value = await commissioningApi.importFile(id, payload, controller.signal)
     preview.value = null
     selectedFile.value = null
     ElMessage.success(tr('commissioning.imports.imported'))
     await loadDetail(true)
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
@@ -1373,47 +1412,47 @@ async function doImport(): Promise<void> {
 async function generateReport(): Promise<void> {
   const id = sessionId.value
   if (!id) return
-  busy.value = true
+  const controller = beginBusy()
   actionError.value = ''
   try {
-    const report = await commissioningApi.generateReport(id)
+    const report = await commissioningApi.generateReport(id, controller.signal)
     ElMessage.success(tr('commissioning.reports.reportGenerated', [report.id ?? '-', reportResultText(report.result)]))
     await loadDetail(true)
     tab.value = 'reports'
     await loadReports()
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
 async function openReport(row: CommissioningReportSummary): Promise<void> {
   if (!row.id) return
-  busy.value = true
+  const controller = beginBusy()
   actionError.value = ''
   try {
-    reportDetail.value = await commissioningApi.report(row.id)
+    reportDetail.value = await commissioningApi.report(row.id, controller.signal)
     reportVisible.value = true
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
 async function downloadReport(row: CommissioningReportSummary, format: CommissioningExportFormat): Promise<void> {
   if (!row.id) return
-  busy.value = true
+  const controller = beginBusy()
   actionError.value = ''
   try {
-    const blob = await commissioningApi.exportReport(row.id, format)
+    const blob = await commissioningApi.exportReport(row.id, format, controller.signal)
     downloadBlob(blob, `commissioning-report-${row.id}.${format}`)
     ElMessage.success(tr('commissioning.reports.downloaded'))
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
@@ -1421,26 +1460,33 @@ async function downloadReport(row: CommissioningReportSummary, format: Commissio
 async function submitAcceptance(): Promise<void> {
   const id = sessionId.value
   if (!id) return
-  busy.value = true
+  const controller = beginBusy()
   actionError.value = ''
   try {
     const link = await commissioningApi.linkAcceptance(id, {
       phase: acceptanceForm.phase,
       acceptanceReportId: acceptanceForm.reportId.trim() || null,
       note: acceptanceForm.note.trim() || null
-    })
+    }, controller.signal)
     await loadDetail(true)
     ElMessage.success(tr('commissioning.acceptance.linked', [phaseLabel(link.phase), link.acceptanceResultText ?? link.acceptanceStatus ?? '-']))
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (!controller.signal.aborted && !isCancelled(e)) actionError.value = errorMessage(e)
   } finally {
-    busy.value = false
+    endBusy(controller)
   }
 }
 
 function goAcceptance(): void {
   void router.push('/acceptance')
 }
+
+onBeforeUnmount(() => {
+  disposed = true
+  detailSeq++
+  detailAbort?.abort(); reportsAbort?.abort(); busyAbort?.abort()
+  detailAbort = null; reportsAbort = null; busyAbort = null
+})
 
 onMounted(async () => {
   await loadSessions()

@@ -339,6 +339,7 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         row.CompileMs = compileMs;
         row.PreviousPublicationId = previousId;
         row.PreviousGoodPublicationId = previousGood;
+        engine.ProtectPublication(row, job.Id);
         db.CalcJobPublications.Add(row);
     }
 

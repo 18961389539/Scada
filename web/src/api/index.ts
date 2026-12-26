@@ -3,6 +3,7 @@ import { tr } from '../i18n'
 import { cachedCatalog } from './catalogCache'
 import type { CommandSubmissionResult, CommandTrackingStatus } from './commandTypes'
 import { createCommandId } from './commandTypes'
+import { assertControlLinkOpen } from '../realtime/controlLink'
 import type {
   ExcelImportPreview,
   Area,
@@ -70,6 +71,7 @@ import type {
   WorkOrderType,
   Health,
   HistoryAnalysisResult,
+  HistoryRawRowPage,
   TrendDriftReport,
   TrendDriftValidationReport,
   HistoryResult,
@@ -220,9 +222,11 @@ export const tagApi = {
   list: async (params?: { deviceId?: number; search?: string; ids?: number[] }) => params
     ? (await http.get<Tag[]>('/tags', { params: params.ids ? { ...params, ids: params.ids.join(',') } : params })).data
     : cachedCatalog('tags', async () => (await http.get<Tag[]>('/tags')).data),
-  page: async (params: { deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; state?: 'bad' | 'stale' | 'missing'; sort?: 'abnormal' | 'name' | 'id'; order?: 'asc' | 'desc'; deviceIds?: number[]; includeAbnormal?: boolean; skip: number; take: number }) => {
+  page: async (params: { deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; state?: 'bad' | 'stale' | 'missing'; sort?: 'abnormal' | 'name' | 'id'; order?: 'asc' | 'desc'; deviceIds?: number[]; includeAbnormal?: boolean; skip: number; take: number; signal?: AbortSignal }) => {
+    const { signal, ...query } = params
     const response = await http.get<Tag[]>('/tags', {
-      params: { ...params, deviceIds: params.deviceIds?.join(','), quality: params.quality, state: params.state, sort: params.sort, order: params.order, includeAbnormal: params.includeAbnormal }
+      params: { ...query, deviceIds: params.deviceIds?.join(','), quality: params.quality, state: params.state, sort: params.sort, order: params.order, includeAbnormal: params.includeAbnormal },
+      signal
     })
     const header = (name: string): number | null => {
       const raw = response.headers[name] ?? response.headers[name.toLowerCase()]
@@ -432,37 +436,43 @@ export const historyApi = {
       { tagIds: tagIds.join(','), from, to, resolution: 'Raw', ...(options?.exact ? { exact: true } : {}) },
       options?.signal
     ),
+  /** 大表原始记录游标分页：按 (TagId, Ts) 升序，每次只取一页，滚动接近已加载末尾时用 nextCursor 继续追加。 */
+  rawRowsPage: async (tagIds: number[], from: number, to: number, options?: { cursor?: string | null; limit?: number; signal?: AbortSignal }) =>
+    (await http.get<HistoryRawRowPage>('/history/rows', {
+      params: { tagIds: tagIds.join(','), from, to, cursor: options?.cursor ?? undefined, limit: options?.limit ?? 1000 },
+      signal: options?.signal
+    })).data,
   /** 查询后台历史作业状态（大范围查询自动转后台后轮询使用）。 */
   job: async (jobId: string, signal?: AbortSignal) =>
     (await http.get<HistoryJobSnapshot>(`/history/jobs/${jobId}`, { signal })).data,
   cancelJob: async (jobId: string) =>
     (await http.post(`/history/jobs/${jobId}/cancel`, {})).data,
-  analyze: async (tagIds: number[], from: number, to: number) =>
+  analyze: async (tagIds: number[], from: number, to: number, signal?: AbortSignal) =>
     (
       await http.get<HistoryAnalysisResult>('/history/analysis', {
-        params: { tagIds: tagIds.join(','), from, to }
+        params: { tagIds: tagIds.join(','), from, to }, signal
       })
     ).data,
-  drift: async (tagIds: number[], from: number, to: number, baselineHours = 72, recentHours = 24, minSamples = 20) =>
+  drift: async (tagIds: number[], from: number, to: number, baselineHours = 72, recentHours = 24, minSamples = 20, signal?: AbortSignal) =>
     (
       await http.get<TrendDriftReport>('/history/drift', {
-        params: { tagIds: tagIds.join(','), from, to, baselineHours, recentHours, minSamples }
+        params: { tagIds: tagIds.join(','), from, to, baselineHours, recentHours, minSamples }, signal
       })
     ).data,
-  driftValidation: async (tagIds: number[], from: number, to: number, baselineHours = 72, recentHours = 24, minSamples = 20) =>
+  driftValidation: async (tagIds: number[], from: number, to: number, baselineHours = 72, recentHours = 24, minSamples = 20, signal?: AbortSignal) =>
     (
       await http.get<TrendDriftValidationReport>('/history/drift/validation', {
-        params: { tagIds: tagIds.join(','), from, to, baselineHours, recentHours, minSamples }
+        params: { tagIds: tagIds.join(','), from, to, baselineHours, recentHours, minSamples }, signal
       })
     ).data,
   // 历史复盘：一次最多 300 个测点；大画面按 200 个分块，避免服务端拒绝。
-  snapshot: async (tagIds: number[], ts: number): Promise<HistorySnapshotResult> => {
+  snapshot: async (tagIds: number[], ts: number, signal?: AbortSignal): Promise<HistorySnapshotResult> => {
     const unique = [...new Set(tagIds.filter(id => Number.isInteger(id) && id > 0))]
     const items: HistorySnapshotResult['items'] = []
     for (let index = 0; index < unique.length; index += 200) {
       const chunk = unique.slice(index, index + 200)
       const result = (await http.get<HistorySnapshotResult>('/history/snapshot', {
-        params: { tagIds: chunk.join(','), ts }
+        params: { tagIds: chunk.join(','), ts }, signal
       })).data
       items.push(...result.items)
     }
@@ -471,16 +481,16 @@ export const historyApi = {
 }
 
 export const alarmApi = {
-  query: async (params: { from?: number; to?: number; activeOnly?: boolean; live?: boolean; unackedOnly?: boolean; includeShelved?: boolean; priorityFirst?: boolean; limit?: number; tagIds?: number[]; touch?: boolean }) => {
+  query: async (params: { from?: number; to?: number; activeOnly?: boolean; live?: boolean; unackedOnly?: boolean; includeShelved?: boolean; priorityFirst?: boolean; limit?: number; tagIds?: number[]; touch?: boolean }, signal?: AbortSignal) => {
     const { tagIds, ...rest } = params
-    return (await http.get<AlarmEvent[]>('/alarms', { params: { ...rest, tagIds: tagIds?.join(',') || undefined } })).data
+    return (await http.get<AlarmEvent[]>('/alarms', { params: { ...rest, tagIds: tagIds?.join(',') || undefined }, signal })).data
   },
-  queryPage: async (params: AlarmPageQuery) =>
-    (await http.get<AlarmPage>('/alarms/page', { params })).data,
+  queryPage: async (params: AlarmPageQuery, signal?: AbortSignal) =>
+    (await http.get<AlarmPage>('/alarms/page', { params, signal })).data,
   ack: async (id: number, note?: string) => (await http.post<{ success: boolean; alarm: AlarmEvent }>(`/alarms/${id}/ack`, { note: note || null })).data,
   note: async (id: number, note: string) => (await http.post(`/alarms/${id}/notes`, { note })).data,
-  timeline: async (id: number) => (await http.get<AlarmTimeline>(`/alarms/${id}/timeline`)).data,
-  summary: async () => (await http.get<AlarmSummary>('/alarms/summary')).data,
+  timeline: async (id: number, signal?: AbortSignal) => (await http.get<AlarmTimeline>(`/alarms/${id}/timeline`, { signal })).data,
+  summary: async (signal?: AbortSignal) => (await http.get<AlarmSummary>('/alarms/summary', { signal })).data,
   kpi: async (params: { from?: number; to?: number; top?: number; standingHours?: number }) =>
     (await http.get<AlarmKpi>('/alarms/kpi', { params })).data
 }
@@ -518,11 +528,13 @@ export const notificationApi = {
 }
 
 export const commandApi = {
-  write: async (tagId: number, value: number, requestId: string = createCommandId(), confirmed = true, text?: string) =>
-    (await http.post<CommandSubmissionResult & { pending?: boolean; approvalId?: string | null; refusals?: string[] | null; readBackText?: string | null }>('/commands', {
+  write: async (tagId: number, value: number, requestId: string = createCommandId(), confirmed = true, text?: string) => {
+    assertControlLinkOpen()
+    return (await http.post<CommandSubmissionResult & { pending?: boolean; approvalId?: string | null; refusals?: string[] | null; readBackText?: string | null }>('/commands', {
       tagId,
       value, requestId, confirmed, text
-    }, { timeout: 120000 })).data,
+    }, { timeout: 120000 })).data
+  },
   status: async (id: string, signal?: AbortSignal) => (await http.get<CommandTrackingStatus>(`/commands/${id}`, { signal })).data
 }
 

@@ -89,6 +89,14 @@
       <el-table-column :label="$t('traceability.snSource')" width="120" show-overflow-tooltip>
         <template #default="{ row }">{{ row.snSource ? sourceLabel(row.snSource) : '-' }}</template>
       </el-table-column>
+      <el-table-column :label="$t('businessSemantics.ruleHash')" width="130" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tooltip v-if="row.ruleSnapshotHash" :content="row.ruleSnapshotHash" placement="top">
+            <code data-test="trace-rule-hash">{{ row.ruleSnapshotHash.slice(0, 12) }}…</code>
+          </el-tooltip>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column :label="$t('traceability.ack')" width="140" show-overflow-tooltip>
         <template #default="{ row }">
           <el-tag :class="{ 'tag-quiet': row.acknowledged }" :type="row.acknowledged ? undefined : 'warning'">

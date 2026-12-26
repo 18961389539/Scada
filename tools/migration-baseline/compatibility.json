@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-24",
-  "note": "正式发布前 formalReleases 为空，只能用 syntheticCheckpoints 做演练，不能宣称满足 N-2/N-1 发布兼容。每次正式发布须登记版本、提交号、三库最新迁移 ID 与脱敏库 SHA-256。",
+  "asOf": "2026-12-26",
+  "note": "正式发布前 formalReleases 为空，只能用 syntheticCheckpoints 做演练，不能宣称满足 N-2/N-1 发布兼容。每次正式发布须登记版本、提交号、三库最新迁移 ID、ModelSnapshot 模型哈希与脱敏库 SHA-256。",
   "directUpgradeWindow": 2,
   "syntheticCheckpoints": [
     "earliest",
@@ -9,9 +9,14 @@
     "previous"
   ],
   "current": {
-    "Config": "20261225160550_AddUserMfaAndPasswordHistory",
-    "Runtime": "20261225175516_AddControlCommandFinalValidation",
+    "Config": "20261226001013_AddScriptPublicationSignature",
+    "Runtime": "20261226000937_AddScriptExecutionIsolationAudit",
     "History": "20261213121037_InitialHistory"
+  },
+  "currentModelHashes": {
+    "Config": "8d41a5bbbdd1690925e8bde0fc31095cb1bd838f4186738bf1b81f77936f18f6",
+    "Runtime": "53292812f22358510d7aeb36cb29a5bfcd6e00ec89b4ba03d64fe43a86e28817",
+    "History": "11d879ef4cbe6e656a0e596b26fb3c707489fb2f80f4eab89e46376c3994571d"
   },
   "formalReleases": []
 }

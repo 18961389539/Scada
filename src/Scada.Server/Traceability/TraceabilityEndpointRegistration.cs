@@ -50,6 +50,12 @@ public static class TraceabilityEndpointRegistration
         group.MapPost("/manual-records", TraceabilityManualRecordCommands.CreateAsync)
             .RequireAuthorization(AccessPolicies.Control).MarkConfigurationWrite()
             .Produces<TraceabilityManualRecordResponse>();
+        group.MapPost("/manual-records/{id:long}/approve", TraceabilityManualRecordCommands.ApproveAsync)
+            .RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite()
+            .Produces<TraceabilityManualRecordResponse>();
+        group.MapPost("/manual-records/{id:long}/reject", TraceabilityManualRecordCommands.RejectAsync)
+            .RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite()
+            .Produces<TraceabilityManualRecordResponse>();
         group.MapGet("/manual-records", TraceabilityRecordQueries.ListManualRecordsAsync)
             .WithName("GetTraceabilityManualRecords")
             .WithSummary("Query manual traceability records, which never overwrite automatic captures. Use the opaque cursor for stable paging.")

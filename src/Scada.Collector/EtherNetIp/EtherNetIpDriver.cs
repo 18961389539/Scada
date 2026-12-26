@@ -257,7 +257,13 @@ public sealed class EtherNetIpDriver : IDeviceDriver
     private static bool IsDeviceLevel(PlcStatus status) => status is
         PlcStatus.ErrorBadConnection or PlcStatus.ErrorBadGateway or PlcStatus.ErrorTimeout
         or PlcStatus.ErrorOpen or PlcStatus.ErrorWinsock or PlcStatus.ErrorNoResources
-        or PlcStatus.ErrorNoMem or PlcStatus.ErrorBadDevice or PlcStatus.ErrorThreadCreate;
+        or PlcStatus.ErrorNoMem or PlcStatus.ErrorBadDevice or PlcStatus.ErrorThreadCreate
+        // 传输层读写失败/对端断开/超时中止：libplctag 在连接断开后先报 Read/Close，等不到回包时以 Abort 结束。
+        // 这类故障若不立刻截断整份读取计划，剩余每个测点都会各等一次 Timeout，百点计划会把采集拖到数分钟。
+        // 另外，.NET 封装在等待超时后先中止请求再抛 LibPlcTagException，此时查询标签状态可能仍是 Pending；
+        // 走到 catch 还看到 Pending 说明该次操作没有在超时内完成，同样按设备级故障处理。
+        or PlcStatus.ErrorRead or PlcStatus.ErrorWrite or PlcStatus.ErrorClose or PlcStatus.ErrorAbort
+        or PlcStatus.Pending;
 
     private void Close(string reason)
     {

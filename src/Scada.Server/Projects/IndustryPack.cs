@@ -30,6 +30,8 @@ public sealed class IndustryPackManifest
     public List<IndustryPackParameter> Parameters { get; set; } = [];
     public List<IndustryPackDependency> Dependencies { get; set; } = [];
     public List<IndustryPackAttachment> Attachments { get; set; } = [];
+    // 模板生命周期声明：迁移脚本、字段预览、覆盖保护、自动验收、批量升级与一键回滚。
+    public JsonElement? Lifecycle { get; set; }
     public string Checksum { get; set; } = "";
     public ProjectPackage? Payload { get; set; }
 }
@@ -139,6 +141,16 @@ public sealed partial class IndustryPackService(ProjectService projects, IDbCont
                 x.Checksum, x.InstalledTs, x.InstalledBy
             };
         }).ToList();
+    }
+
+    public async Task<IndustryPackManifest?> GetInstalledManifestAsync(string packId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var row = await db.InstalledIndustryPacks.AsNoTracking()
+            .Where(x => x.PackId == packId).OrderByDescending(x => x.Id).FirstOrDefaultAsync(ct);
+        if (row is null) return null;
+        try { return JsonSerializer.Deserialize<IndustryPackManifest>(row.ManifestJson, ProjectFormat.Json); }
+        catch (JsonException) { return null; }
     }
 
     public async Task<ProjectApplyResult> PreviewAsync(IndustryPackManifest manifest, AccessContext access, int? userId, string userName, CancellationToken ct,

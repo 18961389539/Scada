@@ -42,5 +42,6 @@ public static class OeeMapper
 
     public static CountCorrectionView CountCorrectionViewOf(ProductionCountCorrection x, string? lineName) =>
         new(x.Id, x.LineId, lineName, x.ProductId, x.PeriodFrom, x.PeriodTo, x.GoodDelta, x.RejectDelta,
-            x.ScrapDelta, x.Reason, x.CreatedBy, x.CreatedTs);
+            x.ScrapDelta, x.Reason, x.CreatedBy, x.CreatedTs, x.ReasonCode, x.Status, x.RequiresApproval,
+            x.ApprovedBy, x.ApprovedTs, x.ApprovalNote, x.RuleVersionId);
 }

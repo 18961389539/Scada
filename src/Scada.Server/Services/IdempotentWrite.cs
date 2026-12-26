@@ -298,7 +298,10 @@ public static class IdempotentWrite
         {
             body = Encoding.UTF8.GetString(await ReadBodyBytesAsync(http, ct));
         }
-        var raw = $"{http.Request.Method}\n{http.Request.Path}{http.Request.QueryString}\n{body}";
+        // If-Match 属于请求前置条件；同一幂等键换用不同版本时不能重放旧结果。
+        var ifMatch = http.Request.Headers[ApiCompatibility.IfMatchHeader].ToString().Trim();
+        var precondition = ifMatch.Length == 0 ? "" : $"if-match:{ifMatch}\n";
+        var raw = $"{http.Request.Method}\n{http.Request.Path}{http.Request.QueryString}\n{precondition}{body}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 

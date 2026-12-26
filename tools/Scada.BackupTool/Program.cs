@@ -11,6 +11,7 @@ using Scada.Engine.Maintenance;
 //   Scada.BackupTool plan    --backup <full_*.zip | full_*.zip.enc> [--target <目录>] [--password <口令>] [--report <结果.json>]
 //   Scada.BackupTool drill   --backup <full_*.zip | full_*.zip.enc> [--password <口令>] [--report <结果.json>]
 //   Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <目录> [--replace] [--password <口令>] [--report <结果.json>]
+//   Scada.BackupTool keycheck --backup <full_*.zip.enc> [--password <当前口令>] [--previous-password <旧口令>] [--report <结果.json>]
 //   Scada.BackupTool reencrypt --backup <full_*.zip.enc> [--target <新包路径>] [--password <旧口令>] --new-password <新口令>
 
 // Windows 控制台默认不是 UTF-8，不显式设置会把中文输出成乱码。
@@ -26,7 +27,8 @@ var command = args[0];
 var promptPassword = false;
 var promptNewPassword = false;
 var replaceTarget = false;
-string? backupPath = null, targetPath = null, reportPath = null, password = Environment.GetEnvironmentVariable("SCADA_BACKUP_PASSWORD"), newPassword = null;
+string? backupPath = null, targetPath = null, reportPath = null, password = Environment.GetEnvironmentVariable("SCADA_BACKUP_PASSWORD"), newPassword = null,
+    previousPassword = Environment.GetEnvironmentVariable("SCADA_BACKUP_PASSWORD_PREVIOUS");
 for (var i = 1; i < args.Length; i++)
 {
     switch (args[i])
@@ -40,6 +42,8 @@ for (var i = 1; i < args.Length; i++)
         case "--report" when i + 1 < args.Length: reportPath = args[++i]; break;
         // 口令也可以从 SCADA_BACKUP_PASSWORD 读：命令行参数会进进程列表与运维记录。
         case "--password" when i + 1 < args.Length: password = args[++i]; break;
+        // 口令轮换期间仅用于确认旧包可解；与 Scada:BackupPasswordPrevious 语义一致。
+        case "--previous-password" when i + 1 < args.Length: previousPassword = args[++i]; break;
         default:
             Console.Error.WriteLine($"无法识别的参数：{args[i]}");
             PrintUsage();
@@ -92,7 +96,7 @@ var service = new BackupService(
     NullLogger<BackupService>.Instance);
 
 var encrypted = BackupArchive.IsEncrypted(full);
-if (encrypted && string.IsNullOrWhiteSpace(password))
+if (encrypted && string.IsNullOrWhiteSpace(password) && string.IsNullOrWhiteSpace(previousPassword) && command != "keycheck")
 {
     Console.Error.WriteLine("这是加密备份包，请用 --password 或环境变量 SCADA_BACKUP_PASSWORD 提供口令。");
     return 2;
@@ -205,6 +209,14 @@ try
             }
             return 0;
         }
+        case "keycheck":
+        {
+            var check = await BackupKeyRecovery.CheckAsync(full, password, previousPassword, default);
+            Console.WriteLine($"备份加密：{(check.Encrypted ? "是" : "否")}；当前口令已配置：{(check.CurrentPasswordConfigured ? "是" : "否")}（可解开：{(check.CurrentKeyWorks ? "是" : "否")}）；旧口令已配置：{(check.PreviousPasswordConfigured ? "是" : "否")}（可解开：{(check.PreviousKeyWorks ? "是" : "否")}）");
+            Console.WriteLine($"结论：{(check.Ok ? "可恢复" : "不可恢复")} — {check.Detail}");
+            if (reportPath is not null) WriteReport(reportPath, check);
+            return check.Ok ? 0 : 1;
+        }
         case "reencrypt":
         {
             if (string.IsNullOrWhiteSpace(password))
@@ -249,6 +261,7 @@ static void PrintUsage()
           Scada.BackupTool plan    --backup <full_*.zip | full_*.zip.enc> [--target <目录>] [--password <口令>] [--report <结果.json>]
           Scada.BackupTool drill   --backup <full_*.zip | full_*.zip.enc> [--password <口令>] [--report <结果.json>]
           Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <目录> [--replace] [--password <口令>] [--report <结果.json>]
+          Scada.BackupTool keycheck --backup <full_*.zip.enc> [--password <当前口令>] [--previous-password <旧口令>] [--report <结果.json>]
           Scada.BackupTool reencrypt --backup <full_*.zip.enc> [--target <新包路径>] [--password <旧口令>] --new-password <新口令>
 
         加密包（.zip.enc）必须提供口令；也可用环境变量 SCADA_BACKUP_PASSWORD，避免口令进命令历史。使用 --prompt-password 可在交互控制台隐藏输入口令。
@@ -256,6 +269,7 @@ static void PrintUsage()
         plan 读取 manifest → 校验版本/数据库兼容/文件完整性 → 输出 12 步恢复计划、文件映射、待执行迁移和健康检查项。
         drill 在离线环境完整走一遍校验→还原到临时目录→完整性/数量/结构检查→抽查历史趋势、签批报告、SN 链路与画面/权限，并列出空白机仍需补齐的部署配置。
         restore/drill 的 --report 把耗时、恢复到的数据时间点与仍需补齐的部署配置写成 JSON，作为空白机恢复验收记录；站点恢复清单默认读取备份包旁的 recovery-checklist.json（见 docs/recovery-checklist.md）。
+        keycheck 只验证当前/旧口令能否解开加密包（不写出明文、不记录口令），用于口令轮换后的密钥恢复核对；必要时再用 reencrypt 轮换。
         reencrypt 用新口令重写一份同目录新包，旧包保持不变；新包必须通过回读比对才会留下，确认无误后再手动删除旧包。
         reencrypt 的新口令用 --prompt-new-password 隐藏输入并要求二次确认，避免打错后新包永久不可解。
         """);

@@ -97,3 +97,7 @@ python -m unittest discover -s tools/industry-pack -p "test_*.py" -v
 - `POST /api/industry-packs/compatibility`、`GET /api/industry-packs/templates/{packId}/upgrade-diff` 返回安装类型（`new/upgrade/reinstall/downgrade`）、阻断项、参数变化、对象新增/删除/修改与依赖变化；
 - 预览/安装前服务端会先执行完整校验，失败返回 HTTP 400 与完整 `errors` 数组；存在阻断项时禁止安装；
 - 「行业模板」页在打开模板或导入 `.scadapack` 后立即展示完整错误列表、逐项检查结果和升级兼容性差异（参数、对象、依赖与阻断项）。
+
+## 模板生命周期
+
+7 个内置模板的 `template.json` 均带 `lifecycle` 节点，声明升级迁移脚本、字段变更预览、现场覆盖项保护、升级后自动验收、批量升级进度/单台失败继续与一键回滚；`build.py` 将其固化到 `manifest.json` / `.scadapack` / `builtin-index.json`，详规见 [行业模板生命周期治理](../docs/quality/industry-pack-lifecycle.md)。

@@ -10,6 +10,7 @@ using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Data;
 using Scada.Engine.Control;
+using Scada.Engine.Semantics;
 
 namespace Scada.Engine.Traceability;
 
@@ -624,7 +625,8 @@ public sealed class TraceabilityService(
                 ValuesJson = JsonSerializer.Serialize(payload, Json),
                 Outcome = payload.SingleOrDefault(value => value.Outcome.HasValue)?.Outcome ?? TraceabilityOutcome.NotEvaluated,
                 Simulated = simulated, JobRevision = job.Revision, SnSource = job.SnSource,
-                RunKind = runKind, OriginalRecordId = originalRecordId
+                RunKind = runKind, OriginalRecordId = originalRecordId,
+                RuleSnapshotHash = BusinessSemanticsHash.TraceabilityRuleHash(job)
             };
         }, async (record, token) =>
         {

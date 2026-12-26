@@ -6,8 +6,10 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Data.RuntimeCleanup;
 using Scada.Server.Auth;
+using Scada.Server.Semantics;
 
 using Scada.Engine.Spc;
+using Scada.Engine.Semantics;
 
 namespace Scada.Server.Endpoints;
 
@@ -35,7 +37,8 @@ public sealed record SpcSampleView(
     double? CenterLine, double? UpperControlLimit, double? LowerControlLimit,
     double? RangeCenter, double? RangeUpperControlLimit, double? RangeLowerControlLimit,
     string RuleCodes, double? Cp, double? Cpk,
-    bool GapBefore = false, bool RangeValid = true, bool LimitsProvisional = false);
+    bool GapBefore = false, bool RangeValid = true, bool LimitsProvisional = false,
+    int RuleVersion = 0, string RuleSetHash = "");
 
 public sealed record SpcChartView(
     int Id, string Name, bool Enabled, int AreaId, int TagId, string TagName, string? Unit,
@@ -47,7 +50,8 @@ public sealed record SpcChartView(
     bool RuleEightOnOneSide, bool RuleRangeBeyondLimit, bool AlarmDuringBaseline, AlarmLevel? FormalAlarmLevel,
     string Description, int Revision, int ValidSubgroups,
     SpcSampleView? LatestSample, IReadOnlyList<string> ActiveRules, string? SkipReason = null,
-    SpcSamplingMode SamplingMode = SpcSamplingMode.Timer, int? ProductId = null, int? DeviceId = null, string? ProcessVersion = null);
+    SpcSamplingMode SamplingMode = SpcSamplingMode.Timer, int? ProductId = null, int? DeviceId = null, string? ProcessVersion = null,
+    int RuleVersion = 0, string RuleSetHash = "");
 
 public sealed record SpcViolationView(
     long Id, int ChartId, long SampleId, string Rule, long Ts, int? AlarmEventId, long? RecoveredTs,
@@ -170,7 +174,8 @@ public static class SpcEndpoints
         });
 
         group.MapPost("/charts", async (SpcChartRequest request, HttpContext http,
-            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            BusinessSemanticsService semantics, CancellationToken ct) =>
         {
             if (await EndpointHelpers.RequireAreaAsync(http, request.AreaId, Permission.Configure, $"创建 SPC 控制图：{request.Name}") is { } denied)
                 return denied;
@@ -188,11 +193,13 @@ public static class SpcEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             db.SpcCharts.Add(chart);
             await db.SaveChangesAsync(ct);
+            await semantics.CaptureSpcRuleVersionAsync(chart.Id, http.User.GetUserName(), "创建 SPC 控制图", ct);
             return Results.Created($"/api/spc/charts/{chart.Id}", await BuildViewAsync(db, runtimeFactory, chart, ct));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/charts/{id:int}", async (int id, SpcChartRequest request, HttpContext http,
-            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            BusinessSemanticsService semantics, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var chart = await db.SpcCharts.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -230,11 +237,13 @@ public static class SpcEndpoints
             // 审计行由 AuditInterceptor 自动写（SpcChart 实现了 IAuditedEntity）。
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return ApiProblem.Conflict("控制图已被修改，请刷新后重试"); }
+            await semantics.CaptureSpcRuleVersionAsync(chart.Id, http.User.GetUserName(), "修改 SPC 控制图", ct);
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/charts/{id:int}/reset-limits", async (int id, HttpContext http,
-            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            BusinessSemanticsService semantics, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var chart = await db.SpcCharts.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -258,6 +267,7 @@ public static class SpcEndpoints
                 }
             }
             catch (DbUpdateConcurrencyException) { return ApiProblem.Conflict("控制图已被修改，请刷新后重试"); }
+            await semantics.CaptureSpcRuleVersionAsync(chart.Id, http.User.GetUserName(), "重置 SPC 控制限", ct);
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
@@ -378,12 +388,13 @@ public static class SpcEndpoints
             chart.Description, chart.ConfigVersion, validSubgroups,
             latest is null ? null : SampleView(latest),
             active.OrderBy(x => x.Rule).Select(x => x.Rule.ToString()).Distinct().ToList(),
-            null, chart.SamplingMode, chart.ProductId, chart.DeviceId, chart.ProcessVersion);
+            null, chart.SamplingMode, chart.ProductId, chart.DeviceId, chart.ProcessVersion,
+            chart.ConfigVersion, BusinessSemanticsHash.SpcRuleHash(chart));
 
     private static SpcSampleView SampleView(SpcSample sample) =>
         new(sample.Id, sample.Ts, sample.Mean, sample.Range, sample.SubgroupSize, sample.ValuesJson,
             sample.CenterLine, sample.UpperControlLimit, sample.LowerControlLimit,
             sample.RangeCenter, sample.RangeUpperControlLimit, sample.RangeLowerControlLimit,
             sample.RuleCodes, sample.Cp, sample.Cpk,
-            sample.GapBefore, sample.RangeValid, sample.LimitsProvisional);
+            sample.GapBefore, sample.RangeValid, sample.LimitsProvisional, sample.RuleVersion, sample.RuleSetHash);
 }

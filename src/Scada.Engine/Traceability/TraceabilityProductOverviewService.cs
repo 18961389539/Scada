@@ -47,7 +47,8 @@ public sealed class TraceabilityProductOverviewService(
         var recordsQuery = runtime.TraceabilityRecords.AsNoTracking().Where(row => row.Sn == value);
         var attemptsQuery = runtime.TraceabilityAttempts.AsNoTracking().Where(row => row.Sn == value);
         var inspectionsQuery = runtime.QualityInspections.AsNoTracking().Where(row => row.Sn == value);
-        var manualQuery = runtime.TraceabilityManualRecords.AsNoTracking().Where(row => row.Sn == value);
+        var manualQuery = runtime.TraceabilityManualRecords.AsNoTracking().Where(row => row.Sn == value
+            && (row.Status == CorrectionApprovalStatuses.Approved || row.Status == ""));
         if (visibleAreas is not null)
         {
             var visible = visibleAreas.ToArray();

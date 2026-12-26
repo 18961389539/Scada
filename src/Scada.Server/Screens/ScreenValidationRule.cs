@@ -37,6 +37,7 @@ public static class ScreenValidationRules
     public const string ComponentIncompatible = "component-incompatible";
     public const string ComponentCycle = "component-cycle";
     public const string ScreenNavigationCycle = "screen-navigation-cycle";
+    public const string ComponentPackageInvalid = "component-package-invalid";
 
     // 发布前检查清单：严重错误阻止发布，警告需确认后再发布。
     public static readonly IReadOnlyList<ScreenValidationRule> All =
@@ -62,7 +63,8 @@ public static class ScreenValidationRules
         new(ValidationFailed, "发布前检查执行失败", ScreenValidationSeverities.Error),
         new(ComponentIncompatible, "图元字段与组件类型不兼容", ScreenValidationSeverities.Error),
         new(ComponentCycle, "组件模板存在循环引用", ScreenValidationSeverities.Error),
-        new(ScreenNavigationCycle, "画面跳转存在循环引用", ScreenValidationSeverities.Warning)
+        new(ScreenNavigationCycle, "画面跳转存在循环引用", ScreenValidationSeverities.Warning),
+        new(ComponentPackageInvalid, "SDK 组件包不可用或配置无效", ScreenValidationSeverities.Error)
     ];
 
     private static readonly Dictionary<string, ScreenValidationRule> ById = All.ToDictionary(rule => rule.Id, StringComparer.Ordinal);

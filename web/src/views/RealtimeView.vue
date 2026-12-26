@@ -36,6 +36,7 @@
       <el-alert v-if="frozen" type="warning" :closable="false" show-icon :title="$t('realtimeView.frozenHint', [formatTime(frozenAt)])" data-test="realtime-frozen">
         <el-button link type="primary" @click="toggleFreeze">{{ $t('realtimeView.resume') }}</el-button>
       </el-alert>
+      <el-alert v-if="controlOperateBlocked && !frozen" type="warning" :closable="false" show-icon :title="controlOperateMessage" data-test="realtime-control-blocked" />
       <div class="muted tiny refresh-status" data-test="realtime-verified">{{ $t('realtimeMonitor.verified', [lastSnapshotAt ? formatTime(lastSnapshotAt) : '--']) }}</div>
     </div>
     <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
@@ -112,7 +113,7 @@
           <template #default="{ row }"><div class="row-actions">
             <el-button v-if="canViewScreens" link data-test="realtime-screen" @click="openScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
             <router-link v-if="canViewTrends" :to="{ path: '/trends', query: { tagId: String(row.id) } }" data-test="realtime-trend">{{ $t('realtimeView.viewTrend') }}</router-link>
-            <el-button v-if="row.writable && canControlTag(row)" link type="primary" :disabled="frozen" data-test="realtime-write" @click="openWrite(row)">
+            <el-button v-if="row.writable && canControlTag(row)" link type="primary" :disabled="frozen || controlOperateBlocked" data-test="realtime-write" @click="openWrite(row)">
               {{ $t('realtimeView.writeValue') }}
             </el-button>
             <span v-else class="muted tiny">{{ row.writable ? $t('realtimeView.viewerReadOnly') : $t('realtimeView.readOnly') }}</span>
@@ -157,7 +158,7 @@
             <el-button v-if="canViewScreens" link @click="openScreen(tag)">{{ $t('alarmUx.openScreen') }}</el-button>
             <router-link v-if="canViewTrends" :to="{ path: '/trends', query: { tagId: String(tag.id) } }" class="tiny">{{ $t('realtimeView.viewTrend') }}</router-link>
             <router-link :to="{ path: '/tags/diagnostics', query: { tagId: String(tag.id) } }" class="tiny" data-test="realtime-mobile-diagnostics">{{ $t('tagDiagnostics.open') }}</router-link>
-            <el-button v-if="tag.writable && canControlTag(tag)" link type="primary" :disabled="frozen" @click="openWrite(tag)">{{ $t('realtimeView.writeValue') }}</el-button>
+            <el-button v-if="tag.writable && canControlTag(tag)" link type="primary" :disabled="frozen || controlOperateBlocked" @click="openWrite(tag)">{{ $t('realtimeView.writeValue') }}</el-button>
           </div>
         </article>
         <PageState v-if="!tags.length" :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="manualRefresh()" />
@@ -223,7 +224,7 @@
       <template #footer>
         <el-button v-if="writeStatus === 'unknown' && writeRequestId" :disabled="writing" data-test="write-restart" @click="restartWrite">{{ $t('realtimeView.confirmResend') }}</el-button>
         <el-button :disabled="writing" @click="writeVisible = false">{{ $t('realtimeView.cancel') }}</el-button>
-        <el-button type="primary" :loading="writing" :disabled="writing || writeBlockedByLockout" @click="submitWrite">{{ $t('realtimeView.download') }}</el-button>
+        <el-button type="primary" :loading="writing" :disabled="writing || writeBlockedByLockout || controlOperateBlocked" @click="submitWrite">{{ $t('realtimeView.download') }}</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="screenPicker" :title="$t('alarmUx.pickScreen')" width="420px" data-test="realtime-screen-picker">
@@ -250,6 +251,7 @@ import PageState from '../components/PageState.vue'
 import { createCommandId } from '../api/commandTypes'
 import { Close, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { hubState as realtimeHubState, onHubReconnected, onTagSubscriptionStateChange, retryDeniedSubscriptions, subscribeTags, tagSubscriptionState, type TagSubscription } from '../realtime/hub'
+import { useControlLink } from '../realtime/controlLink'
 import { alarmApi, commandApi, deviceApi, healthApi, realtimeApi, tagApi } from '../api'
 import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
 import ControlConfirmDialog from '../components/ControlConfirmDialog.vue'
@@ -480,6 +482,10 @@ function scheduleValueFlush(): void {
 }
 // 连接状态由共享连接模块统一维护（disconnected / connecting / connected / reconnecting）
 const hubState = realtimeHubState()
+const { blocked: controlLinkBlocked, message: controlLinkMessage } = useControlLink()
+// 实时页的写操作还要求共享实时连接已对齐快照（hubState=connected），避免断线/重连对齐期间对过期值下发控制。
+const controlOperateBlocked = computed(() => controlLinkBlocked.value || hubState.value !== 'connected')
+const controlOperateMessage = computed(() => controlLinkBlocked.value ? controlLinkMessage.value : tr('controlLink.blockedRealtime'))
 const connectionLabel = computed(() => ({
   connected: tr('realtimeMonitor.connection.connected'),
   connecting: tr('realtimeMonitor.connection.connecting'),
@@ -864,7 +870,7 @@ const writeCurrentValue = computed(() => {
 })
 
 function openWrite(tag: Tag): void {
-  if (frozen.value) return
+  if (frozen.value || controlOperateBlocked.value) return
   const unresolved = unresolvedWrites[tag.id]
   writeTag.value = tag
   writeStatus.value = unresolved ? 'unknown' : null
@@ -923,6 +929,10 @@ function applyWriteResult(tag: Tag, result: Awaited<ReturnType<typeof commandApi
 async function submitWrite(): Promise<void> {
   const tag = writeTag.value, target = writeValue.value
   if (!tag || frozen.value || writing.value || disposed) return
+  if (controlOperateBlocked.value) {
+    writeError.value = controlOperateMessage.value
+    return
+  }
   if (writeBlockedByLockout.value) {
     writeError.value = writeLockoutMessage.value
     return

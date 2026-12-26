@@ -19,6 +19,7 @@ public static class LicenseCapabilityMap
         "/api/license",
         "/api/localization",
         "/api/system/build-info",
+        "/api/system/api-compatibility",
         "/health",
         "/api/health"
     ];

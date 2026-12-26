@@ -51,11 +51,20 @@
 | 抽查项 | 选样 | 核验内容 | 失败示例 |
 | --- | --- | --- | --- |
 | 一张历史趋势 `History` | 最新 `raw_*.db` 中最新的 `HistoryValue` 采样点 | 以该点为终点回看 1 小时，窗口内至少 1 个点且数值有限 | 趋势窗口不可读、数值非有限 |
+| 报警 `Alarm` | 配置库 `AlarmRule` 与运行库最新 `AlarmEvent`（有事件样本时） | 规则表可读；最新事件的 `RuleId` 仍存在于配置库、`StartTs>0`、`EndTs≥StartTs`、消息非空 | 报警引用不存在的规则、时间非法、消息为空 |
 | 一份签批报告 `Report` | 优先最近一份已批准（`approve`）的 `ReportRun`，否则最近一份带归档签名或审批记录的报表 | xlsx/pdf 归档文件存在、SHA-256 一致、CMS 分离签名有效；每条 `ReportApproval` 重算签名清单一致且签名有效（与在线 `ReportSigner` 共用 `ReportSignatureVerifier` / `ReportApprovalManifest`） | 归档缺失/哈希不符、签名无效、清单与报表记录不符 |
 | 一条完整 SN 链路 `Traceability` | 最近一条已确认的正式 `TraceabilityRecord`（无则取最近一条有 SN 的记录） | 记录已确认且值快照为非空 JSON 数组；同 `CycleId` 的 `TraceabilityAttempt` SN 一致、`Reply=2`、已确认已关闭、失败类型 None；`TraceabilityJob` 仍在还原配置库；扫码来源（WebScan/Tcp/Serial）存在 `Triggered` 扫码流水（PLC 读 SN 不要求） | 缺少触发扫码流水、尝试未确认、任务配置丢失 |
 | 画面与权限 `Recovery` | 还原配置库计数 | 存在画面/运行布局时必须至少有一个已发布版本；用户数 > 0；角色分配不引用不存在的用户或角色 | 无任何用户、只有草稿画面、孤儿角色分配 |
 
 没有样本（新站或功能未启用）时对应项为 `null`，不算失败；有样本但核验不过时写入 `BackupDrill.Problems`，`Ok=false`，并阻断异地复制（`BackupScheduler` 原有失败隔离）。
+
+### 2.1 定期演练、离线副本与问题单
+
+- `BackupDrillScheduler` 按 `BackupVerifyIntervalDays`（默认 7 天）自动校验最新本地备份、加密口令与最新离线副本；按 `BackupIsolatedRestoreIntervalDays`（默认 30 天）自动在临时隔离目录完整恢复并执行上表抽查（含报警）。运行记录写入 `{BackupRoot}/backup-drill-runs.json`，逐次报告写入 `{BackupRoot}/backup-drill-reports/`。
+- `BackupOfflineRoot` 指向独立介质/离线归档目录时，备份流水线在演练通过后保存加密副本与 `.sha256` 旁路/`offline-index.json`；月度隔离恢复可把离线副本复制到空白测试机用 `Scada.BackupTool drill/restore --report` 复核。详见 `docs/backup-recovery.md` §6。
+- 每次隔离恢复自动记录 RTO（实测耗时）与 RPO（演练时刻 - 所用备份创建时间），汇总见 `BackupDrillScheduler.RpoRtoSummary()`/`Status()`。
+- 校验/隔离恢复/备份流水线失败自动生成问题单 `{BackupRoot}/backup-issue-tickets.json`（含恢复路径与报告路径），未确认时健康告警 `backup_issue_tickets_open`。
+- 加密口令恢复：凭据保管人处取回 `BackupPassword`/`BackupPasswordPrevious` → `Scada.BackupTool keycheck` 确认 → `reencrypt` 轮换并 `verify`/`drill` 复测；口令不得与备份包同介质保存（完整流程见 `docs/backup-recovery.md` §6.4）。
 
 ## 3. 空白测试机恢复验收（无现场连接）
 

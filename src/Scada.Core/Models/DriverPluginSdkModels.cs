@@ -45,6 +45,16 @@ public static class DriverSdkErrorCodes
     public const string WriteFailed = "driver.write_failed";
     public const string MalformedResponse = "driver.malformed_response";
     public const string Cancelled = "driver.cancelled";
+    public const string PackageInvalid = "driver.package_invalid";
+    public const string PackageTooLarge = "driver.package_too_large";
+    public const string PackageMultiplePlugins = "driver.package_multiple_plugins";
+    public const string DependencyMissing = "driver.dependency_missing";
+    public const string DependencyConflict = "driver.dependency_conflict";
+    public const string DependencyVersionConflict = "driver.dependency_version_conflict";
+    public const string VersionConflict = "driver.version_conflict";
+    public const string QuotaExceeded = "driver.quota_exceeded";
+    public const string PluginQuarantined = "driver.plugin_quarantined";
+    public const string RollbackFailed = "driver.rollback_failed";
 }
 
 public sealed record DriverSdkViolation(string Code, string Message);

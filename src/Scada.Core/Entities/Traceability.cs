@@ -101,6 +101,8 @@ public sealed class TraceabilityRecord
     public TraceabilitySnSource? SnSource { get; set; }
     public TraceabilityRunKind RunKind { get; set; }
     public long? OriginalRecordId { get; set; }
+    // 追溯任务规则快照指纹（字段映射/判定映射/重码策略的版本化依据）。
+    public string RuleSnapshotHash { get; set; } = "";
 }
 
 public sealed class TraceabilityAttempt
@@ -187,9 +189,14 @@ public sealed class TraceabilityManualRecord
     public TraceabilityOutcome Outcome { get; set; }
     public string Source { get; set; } = "Manual";
     public string Reason { get; set; } = "";
+    public string Status { get; set; } = CorrectionApprovalStatuses.Approved;
+    public bool RequiresApproval { get; set; }
     public string OperatorUserId { get; set; } = "";
     public string Operator { get; set; } = "";
     public long CreatedTs { get; set; }
+    public string? ApprovedBy { get; set; }
+    public long? ApprovedTs { get; set; }
+    public string? ApprovalNote { get; set; }
 }
 
 // 原材料批次：单件生产全过程视图按产品 SN 关联原材料批次，并支持批次反查受影响产品。

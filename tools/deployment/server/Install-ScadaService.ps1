@@ -14,7 +14,9 @@ param(
   [int]$Port = 5080,
   [switch]$Start,
   [switch]$RequireSignature,
-  [string]$PublicKeyPath = ''
+  [string]$PublicKeyPath = '',
+  [string]$ScriptUser = 'ScadaScript',
+  [switch]$SkipScriptIsolation
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ScadaService.Common.ps1')
@@ -54,6 +56,10 @@ if ($PSCmdlet.ShouldProcess($ServiceName, '注册服务')) {
   Protect-DataDirectory -DataPath $DataPath -ServiceName $ServiceName
   Set-RecoveryActions -ServiceName $ServiceName
   Set-Content -Path (Join-Path $InstallRoot 'service.json') -Value (@{ ServiceName = $ServiceName; DataPath = $DataPath; Port = $Port } | ConvertTo-Json)
+  if (-not $SkipScriptIsolation) {
+    & (Join-Path $PSScriptRoot 'Install-ScadaScriptIsolation.ps1') -InstallRoot $InstallRoot -DataPath $DataPath `
+      -ServiceName $ServiceName -ScriptUser $ScriptUser
+  }
   if ($Start) { Start-Service $ServiceName; Wait-Healthy -Port $Port }
 }
 Write-Host "已安装 $Version；站点配置 $DataPath\appsettings.Site.json"

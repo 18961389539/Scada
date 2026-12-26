@@ -116,6 +116,8 @@ public sealed class MetricsReport(
         w.Gauge("scada_devices_total", "采集设备总数", devices.Count);
         w.Gauge("scada_devices_connected", "当前在线设备连接数", devices.Count(x => x.Online));
         w.Gauge("scada_devices_offline", "当前离线设备数", devices.Count(x => !x.Online));
+        w.Gauge("scada_slo_device_online_ratio", "设备在线率 SLI（在线/(在线+离线)，无设备时为 NaN）",
+            devices.Count == 0 ? double.NaN : devices.Count(x => x.Online) / (double)devices.Count);
         w.Help("scada_device_online", "设备在线（1/0）", "gauge");
         foreach (var d in devices) w.Sample("scada_device_online", d.Online ? 1 : 0, Labels(d));
         w.Help("scada_device_cycle_ms", "最近一次采集周期耗时（采集延迟）", "gauge");
@@ -140,18 +142,27 @@ public sealed class MetricsReport(
         w.Help("scada_collector_command_failures_total", "设备写入命令失败数", "counter");
         w.Help("scada_collector_write_duration_avg_ms", "设备写入及回读平均耗时", "gauge");
         w.Help("scada_collector_write_duration_count", "设备写入耗时样本数", "counter");
+        w.Help("scada_collector_poll_timeouts_total", "采集超时失败轮次（按协议）", "counter");
+        long compatibilityPolls = 0, compatibilityFailures = 0, compatibilityTimeouts = 0;
         foreach (var item in CollectorMetrics.SnapshotReliability())
         {
             var labels = new[] { ("protocol", item.Protocol) };
             w.Sample("scada_collector_polls_total", item.Polls, labels);
             w.Sample("scada_collector_poll_failures_total", item.PollFailures, labels);
+            w.Sample("scada_collector_poll_timeouts_total", item.PollTimeouts, labels);
             w.Sample("scada_collector_read_failure_ratio", item.ReadFailureRate, labels);
             w.Sample("scada_collector_points_lost_total", item.LostPoints, labels);
             w.Sample("scada_collector_commands_total", item.Commands, labels);
             w.Sample("scada_collector_command_failures_total", item.CommandFailures, labels);
             w.Sample("scada_collector_write_duration_avg_ms", item.WriteDurationAvgMs, labels);
             w.Sample("scada_collector_write_duration_count", item.WriteDurationCount, labels);
+            compatibilityPolls += item.Polls;
+            compatibilityFailures += item.PollFailures;
+            compatibilityTimeouts += item.PollTimeouts;
         }
+        var compatibilityAttempts = compatibilityPolls + compatibilityFailures;
+        w.Gauge("scada_slo_collection_timeout_rate", "采集超时率 SLI（超时失败/采集尝试，无样本时为 NaN）",
+            compatibilityAttempts == 0 ? double.NaN : compatibilityTimeouts / (double)compatibilityAttempts);
 
         // 实时数据质量分布：只输出质量枚举聚合计数，不输出测点名称。
         if (cache is not null)
@@ -200,6 +211,8 @@ public sealed class MetricsReport(
             var ackDelays = ackRows.Where(x => x.AckTs >= x.StartTs).Select(x => (x.AckTs!.Value - x.StartTs) / 1000.0).ToArray();
             w.Gauge("scada_alarm_ack_delay_seconds_avg", "最近 24 小时报警确认平均延迟秒数（最多采样 1000 条）", ackDelays.Length == 0 ? 0 : ackDelays.Average());
             w.Gauge("scada_alarm_ack_delay_seconds_max", "最近 24 小时报警确认最大延迟秒数（最多采样 1000 条）", ackDelays.Length == 0 ? 0 : ackDelays.Max());
+            w.Gauge("scada_slo_alarm_ack_delay_seconds", "报警确认延迟 SLI（最近 24 小时平均秒数，无已确认样本时为 NaN）",
+                ackDelays.Length == 0 ? double.NaN : ackDelays.Average());
         }
         if (auditOutbox is not null)
             w.Gauge("scada_audit_dead_letters", "审计发件箱隔离的损坏记录数", auditOutbox.Snapshot().DeadLetterCount);
@@ -378,6 +391,8 @@ public sealed class MetricsReport(
         w.Counter("scada_control_interlock_failures_total", "联锁/许可/挂牌/参考值安全条件拒绝数", control.InterlockFailures);
         w.Counter("scada_control_device_timeouts_total", "控制设备或反馈超时数", control.DeviceTimeouts);
         w.Gauge("scada_control_success_rate", "控制成功率（0～1）", control.SuccessRate);
+        w.Gauge("scada_slo_control_success_rate", "控制命令成功率 SLI（控制成功/请求，无请求时为 NaN）",
+            control.Requests > 0 ? control.SuccessRate : double.NaN);
         w.Gauge("scada_control_avg_response_ms", "控制平均响应时间毫秒（含校验、写入与反馈等待）", control.AverageResponseMs);
         if (sessions is not null) w.Gauge("scada_signalr_connections", "当前 SignalR 已认证会话连接数", sessions.Connections().Count);
         var signalR = ScadaMetrics.SnapshotSignalR();
@@ -400,7 +415,8 @@ public sealed class MetricsReport(
             w.Gauge("scada_certificates_total", "纳入监控的证书总数", certs.Length);
             w.Gauge("scada_certificates_expiring", "已进入到期预警窗口的证书数", certs.Count(x => x.NotAfter > nowLocal && x.NotAfter <= nowLocal.AddDays(30)));
             w.Gauge("scada_certificates_expired", "已过期证书数", certs.Count(x => x.NotAfter <= nowLocal));
-            w.Gauge("scada_certificate_min_days_to_expiry", "最近到期证书剩余天数（无证书为 -1）", certs.Length == 0 ? -1 : certs.Min(x => (x.NotAfter - nowLocal).TotalDays));
+            // 无证书时输出 NaN 而不是 -1：避免默认阈值规则（<30 天/<7 天）与 SLO 把“未纳管证书”误报为证书即将过期。
+            w.Gauge("scada_certificate_min_days_to_expiry", "最近到期证书剩余天数（无证书时为 NaN，不参与阈值告警）", certs.Length == 0 ? double.NaN : certs.Min(x => (x.NotAfter - nowLocal).TotalDays));
         }
 
         var configPath = Path.GetFullPath(settings.ConfigDbPath);
@@ -444,7 +460,8 @@ public sealed class MetricsReport(
         w.Help("scada_db_failures_total", "数据库关键操作失败次数（operation）", "counter");
         w.Help("scada_db_operation_duration_ms_total", "数据库关键操作累计耗时（operation，毫秒）", "gauge");
         w.Help("scada_db_operation_duration_last_ms", "数据库关键操作最近一次耗时（operation，毫秒）", "gauge");
-        foreach (var db in DatabaseMetrics.Snapshot())
+        var dbMetrics = DatabaseMetrics.Snapshot();
+        foreach (var db in dbMetrics)
         {
             var operation = new[] { ("operation", db.Operation) };
             w.Sample("scada_db_operations_total", db.Successes, ("operation", db.Operation), ("result", "success"));
@@ -453,6 +470,9 @@ public sealed class MetricsReport(
             w.Sample("scada_db_operation_duration_ms_total", db.TotalDurationMs, operation);
             w.Sample("scada_db_operation_duration_last_ms", db.LastDurationMs, operation);
         }
+        var historyWriteMetric = dbMetrics.FirstOrDefault(x => x.Operation == DatabaseMetrics.HistoryWrite);
+        w.Gauge("scada_slo_history_write_latency_ms", "历史写入延迟 SLI（最近一次 history.write 耗时毫秒，无样本时为 NaN）",
+            historyWriteMetric is { Total: > 0 } ? historyWriteMetric.LastDurationMs : double.NaN);
         // SQLite 由单次操作持有连接；PostgreSQL/Npgsql 默认连接池上限为 100，可由连接串 MaxPoolSize 覆盖。
         // 现场诊断包会同时导出数据库后端实际状态，便于确认连接池配置。
         w.Gauge("scada_db_connection_pool_max_connections", "数据库连接池最大连接数配置（默认上限）", 100, ("backend", "configured"));

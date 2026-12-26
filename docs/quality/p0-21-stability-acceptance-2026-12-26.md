@@ -1,6 +1,6 @@
 # P0-21 正式稳定性测试治理与执行记录（2026-12-26）
 
-> 适用基线：`main@d8379bda01976413cd304712d75f42ec63b432b6`。
+> 历史验收时点基线：`main@d8379bda01976413cd304712d75f42ec63b432b6`（历史回归运行提交，本记录为历史验收快照）；当前统一基线：`main@faf45d8`（以 `build-info.json` 与 `docs/quality/status.md` 为准）。
 > 结论先行：**8h / 72h / 168h 三档正式长稳尚未执行，未通过正式验收。**
 > 本记录保留了已补齐的执行/采样/门禁代码与 regression 回归证据，同时明确列出正式启动的阻塞条件，禁止用 regression 或缩短覆盖运行替代正式结果。
 
@@ -65,7 +65,7 @@
 
 | 验证 | 结果 | 产物/命令 |
 |---|---|---|
-| 16 场景报告完整性 | 通过（16/16，manifest Passed） | `TestResults/endurance-p0-21-regression-final2`；`verify-endurance-report.ps1 -RequirePassed -ExpectedCommit d8379bda` |
+| 16 场景报告完整性 | 通过（16/16，manifest Passed） | `TestResults/endurance-p0-21-regression-final2`；`verify-endurance-report.ps1 -RequirePassed -ExpectedCommit d8379bda`（历史验收时点基线提交） |
 | 耐力测试项目单测 | **41/41 通过** | `dotnet test tests/Scada.Endurance.Tests ... --no-build`（regression 档，日志见证据目录） |
 | 解决方案构建 | 0 错误（10 个既有/并发改动警告） | `dotnet build Scada.sln -c Release --no-restore` |
 | 控制相关定向回归 | Engine 控制/点动用例 **71/71 通过** | `dotnet test tests/Scada.Engine.Tests ... --filter "FullyQualifiedName~Control|FullyQualifiedName~Momentary"` |

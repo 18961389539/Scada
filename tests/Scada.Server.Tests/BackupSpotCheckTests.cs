@@ -62,6 +62,12 @@ public sealed class BackupSpotCheckTests
         Assert.Equal(1, recovery.Users);
         Assert.Equal(1, recovery.Roles);
         Assert.Equal(1, recovery.RoleAssignments);
+        var alarm = Assert.IsType<AlarmSpotCheck>(spot.Alarm);
+        Assert.True(alarm.Ok, alarm.Detail);
+        Assert.True(alarm.Rules >= 1);
+        Assert.True(alarm.Events >= 1);
+        Assert.True(alarm.RuleLinkOk && alarm.TimeOk);
+        Assert.False(string.IsNullOrWhiteSpace(alarm.LatestMessage));
 
         Assert.Equal(BaseTs + 5400, drill.DataThroughTs);
         Assert.NotNull(drill.DeploymentRemaining);
@@ -110,6 +116,22 @@ public sealed class BackupSpotCheckTests
         Assert.True(drill.SpotChecks!.Report is { Ok: false, SignatureOk: false, FileHashOk: true });
     }
 
+    [Fact]
+    public async Task DrillFailsWhenAlarmEventReferencesMissingRule()
+    {
+        using var rig = new BackupServiceTests.Rig();
+        await rig.PrepareAsync();
+        var jobId = await SeedConfigAsync(rig);
+        await SeedRuntimeAsync(rig, jobId, includeTriggeredScan: true, alarmRuleId: 999);
+
+        var summary = await rig.Backups.CreateAsync(default);
+        var drill = await rig.Backups.DrillAsync(summary.FileName, default);
+
+        Assert.False(drill.Ok);
+        Assert.Contains(drill.Problems, x => x.Contains("报警抽查失败") && x.Contains("规则 #999"));
+        Assert.True(drill.SpotChecks!.Alarm is { Ok: false, RuleLinkOk: false });
+    }
+
     private static async Task<int> SeedConfigAsync(BackupServiceTests.Rig rig)
     {
         var options = new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite($"Data Source={rig.ConfigPath};Pooling=False").Options;
@@ -128,7 +150,7 @@ public sealed class BackupSpotCheckTests
         return job.Id;
     }
 
-    private static async Task SeedRuntimeAsync(BackupServiceTests.Rig rig, int jobId, bool includeTriggeredScan, bool corruptReportSignature = false)
+    private static async Task SeedRuntimeAsync(BackupServiceTests.Rig rig, int jobId, bool includeTriggeredScan, bool corruptReportSignature = false, int alarmRuleId = 1)
     {
         var runtimePath = Path.Combine(Path.GetDirectoryName(rig.ConfigPath)!, "runtime.db");
         var options = new DbContextOptionsBuilder<RuntimeDbContext>().UseSqlite($"Data Source={runtimePath};Pooling=False").Options;
@@ -191,6 +213,11 @@ public sealed class BackupSpotCheckTests
                 CycleId = cycleId, JobId = jobId, AreaId = 1, JobName = "总装追溯", Sn = "SN-0001", Ts = recordTs, SampledTs = BaseTs + 5300,
                 ValuesJson = "[{\"name\":\"扭矩\",\"tagId\":1,\"value\":12.5}]", Outcome = TraceabilityOutcome.Passed, Acknowledged = true,
                 Simulated = false, JobRevision = 1, SnSource = TraceabilitySnSource.WebScan
+            });
+            db.AlarmEvents.Add(new AlarmEvent
+            {
+                TagId = 1, RuleId = alarmRuleId, Level = AlarmLevel.Warning, Category = AlarmCategory.Process,
+                StartTs = BaseTs + 5200, EndTs = BaseTs + 5300, Message = "高温", AckUser = "admin", AckTs = BaseTs + 5250
             });
             await db.SaveChangesAsync();
         }

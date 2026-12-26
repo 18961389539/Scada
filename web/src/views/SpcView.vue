@@ -31,6 +31,8 @@
           <span v-if="selectedChart.processVersion" class="muted">{{ $t('spc.processVersion') }}: {{ selectedChart.processVersion }}</span>
           <span class="muted">{{ $t('spc.samplesCount', [samples.length]) }}</span>
           <span class="muted">{{ $t('spc.validSubgroups', [selectedChart.validSubgroups]) }}</span>
+          <span class="muted" data-test="spc-rule-version">{{ $t('businessSemantics.ruleVersion') }}: v{{ selectedChart.ruleVersion ?? selectedChart.revision }}</span>
+          <span v-if="selectedChart.ruleSetHash" class="muted" data-test="spc-rule-hash">{{ $t('businessSemantics.ruleHash') }}: <code>{{ shortHash(selectedChart.ruleSetHash) }}</code></span>
           <el-tag v-for="rule in selectedChart.activeRules" :key="rule" :type="warningRules.includes(rule) ? 'warning' : 'danger'" size="small">{{ ruleLabel(rule) }}</el-tag>
           <span v-if="!selectedChart.activeRules.length" class="muted">{{ $t('spc.noActiveRules') }}</span>
           <span class="spacer" />
@@ -195,6 +197,10 @@
         <p class="tiny muted" data-test="spc-review-time">
           {{ formatTime(detailSample.ts) }} · {{ detailSample.limitsProvisional ? $t('spc.reviewProvisional') : $t('spc.reviewFormal') }}
         </p>
+        <p v-if="detailSample.ruleVersion || detailSample.ruleSetHash" class="tiny muted" data-test="spc-review-provenance">
+          {{ $t('businessSemantics.ruleVersion') }}: v{{ detailSample.ruleVersion ?? 0 }}
+          <span v-if="detailSample.ruleSetHash"> · {{ $t('businessSemantics.ruleHash') }}: {{ detailSample.ruleSetHash }}</span>
+        </p>
         <div class="review-block">
           <div class="panel-subtitle">{{ $t('spc.reviewValues') }}</div>
           <p class="tiny">{{ detailValues.length ? detailValues.map(formatQty).join(' · ') : $t('spc.reviewNoValues') }}</p>
@@ -251,6 +257,7 @@ import type { Area, Device, SpcChart, SpcChartInput, SpcChartType, SpcSample, Sp
 
 const auth = useAuthStore()
 const route = useRoute()
+const shortHash = (value: string): string => value.length > 16 ? `${value.slice(0, 16)}…` : value
 const charts = ref<SpcChart[]>([])
 const areas = ref<Area[]>([])
 const devices = ref<Device[]>([])

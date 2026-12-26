@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "asOf": "2026-12-26",
-  "baseline": "2026-12-26 含 P1-12 画面版本差异与国际化文案的 vite build 实测",
-  "precacheTotalBytes": 6353162,
+  "baseline": "2026-12-26 含 HMI 组件 SDK 与业务口径版本/审批/重算界面（治理页懒加载不进预缓存）后的 vite build 实测",
+  "precacheTotalBytes": 6411659,
   "businessChunkMaxBytes": 1572864,
   "vendorChunkPrefixes": ["vendor-monaco", "vendor-echarts", "editor.worker"]
 }

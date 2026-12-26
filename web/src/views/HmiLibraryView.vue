@@ -215,6 +215,9 @@
           </div>
         </div>
       </el-tab-pane>
+      <el-tab-pane :label="$t('hmiComponent.managerTab')" name="components" lazy>
+        <HmiComponentManagerPanel />
+      </el-tab-pane>
     </el-tabs>
   </div>
   <el-dialog v-model="editVisible" :title="$t('hmiLibraryView.editTemplate', [editing?.name ?? ''])" width="96%" top="2vh" destroy-on-close
@@ -235,7 +238,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ScreenDesignerView from './ScreenDesignerView.vue'
@@ -252,6 +255,8 @@ import { TemplateBindingError, templateFromEditor, templatePlaceholderInUse, tem
 import type { Tag } from '../types'
 import { tr } from '../i18n'
 
+// 扩展组件管理只在对应页签打开时需要，按需加载避免把上传/回滚界面塞进图库首屏。
+const HmiComponentManagerPanel = defineAsyncComponent(() => import('../components/HmiComponentManagerPanel.vue'))
 const { locale } = useI18n()
 const library = useLibraryStore()
 const tab = ref('builtin'), previewState = ref<keyof typeof isaColors>('running'), loadError = ref(''), actionError = ref(''), loading = ref(true)

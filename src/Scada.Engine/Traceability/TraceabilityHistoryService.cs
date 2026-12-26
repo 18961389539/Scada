@@ -69,7 +69,8 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
         var manual = await runtime.TraceabilityManualRecords.AsNoTracking()
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
                 && (from == null || row.Ts >= from) && (to == null || row.Ts <= to)
-                && (beforeTs == null || row.Ts <= beforeTs))
+                && (beforeTs == null || row.Ts <= beforeTs)
+                && (row.Status == CorrectionApprovalStatuses.Approved || row.Status == ""))
             .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 2).ToListAsync(ct);
         var now = ScadaTime.NowMs();
         var pending = await runtime.TraceabilityPendingScans.AsNoTracking()
@@ -157,7 +158,8 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
             .Where(row => row.Sn == value && areas.Contains(row.AreaId) && (from == null || row.Ts >= from) && (to == null || row.Ts <= to))
             .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(3).ToListAsync(ct);
         var latestManual = beforeTs is null ? manual.Take(3).ToList() : await runtime.TraceabilityManualRecords.AsNoTracking()
-            .Where(row => row.Sn == value && areas.Contains(row.AreaId) && (from == null || row.Ts >= from) && (to == null || row.Ts <= to))
+            .Where(row => row.Sn == value && areas.Contains(row.AreaId) && (from == null || row.Ts >= from) && (to == null || row.Ts <= to)
+                && (row.Status == CorrectionApprovalStatuses.Approved || row.Status == ""))
             .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(3).ToListAsync(ct);
         var latestScanEvents = beforeTs is null ? scanEvents.Take(50).ToList() : await runtime.TraceabilityScanEvents.AsNoTracking()
             .Where(row => row.Sn == value && areas.Contains(row.AreaId) && (from == null || row.Ts >= from) && (to == null || row.Ts <= to))

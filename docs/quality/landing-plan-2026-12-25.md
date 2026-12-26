@@ -1,7 +1,62 @@
 # Scada 改进实施落地步骤（2026-12-25）
 
-> 基线：`main@d8379bd`。输入：《Scada 项目改进实施与验收方案》（下称“方案”）与仓库源码/文档实测。
+> 基线：当前统一基线、SDK、迁移与测试状态由 `tools/ci/generate-status-docs.mjs` 从 `docs/quality/status/task-status.json`、`build-info.json`、`global.json` 与 `tools/migration-baseline/manifest.json` 自动生成（见下方状态块）；本文只保留范围、动作与验收定义，不再手写/重复任务状态。
 > 定位：把方案从“问题清单 + 验收标准”转成**可逐批执行、可门禁、可审计证据**的落地合同。本文不声称任何尚未执行项已经完成。
+
+<!-- BEGIN GENERATED:landing-status -->
+> 自动生成，勿手改；唯一状态来源：`docs/quality/status/task-status.json`；生成器：`tools/ci/generate-status-docs.mjs`。
+> 当前统一基线：`main@faf45d8` · 版本 `0.1.0` · 构建时间 `2026-12-26T03:28:27Z` · .NET SDK `10.0.302`（与 `global.json` 一致） · 迁移 Config `35` / Runtime `35` / History `1`。
+> 三轴口径：**代码已完成**（实现与代码审查）≠ **模拟器已通过**（自动化测试/模拟器/CI）≠ **真实现场已通过**（固定机/真实设备/真实 Ubuntu/现场证据）；现场待验证的项目不得表述为“生产已验收”。
+> 任务状态汇总：共 72 项；代码已完成 63 项；模拟器已通过 67 项；真实现场已通过 0 项（真实现场通过必须有 `docs/quality/evidence/` 归档证据）。
+
+### 0.1 批次与任务状态（自动生成）
+
+| 任务 / 批次 | 名称 | 代码状态 | 模拟器/自动化 | 真实现场 | CI 门禁 | 证据与说明 |
+|---|---|---|---|---|---|---|
+| `B0` | B0 迁移基线、文档一致性与版本兼容 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `quality-docs` | `docs/quality/b0-migration-baseline-acceptance-2026-12-25.md`（清单/兼容矩阵/文档门禁与合成检查点通过；真实 N-2/N-1 正式检查点待登记） |
+| `B0-T1` | 迁移清单生成器 | 代码已完成 | 模拟器已通过 | 不适用 | `quality-docs` | `tools/migration-baseline/manifest.json`；`tools/migration-baseline/manifest.py`（manifest.py --check 纳入 quality-docs） |
+| `B0-T2` | 文档基线校准 | 代码已完成 | 模拟器已通过 | 不适用 | `quality-docs` | `docs/quality/b0-migration-baseline-acceptance-2026-12-25.md`；`docs/quality/build-info.md`（文档提交号/SDK 由生成器与基线门禁统一校验） |
+| `B0-T3` | 正式检查点登记 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `quality-docs` | `tools/migration-baseline/compatibility.json`；`tools/migration-baseline/check_compatibility.py`（登记机制与门禁已落地；formalReleases 待正式发布登记） |
+| `B0-T4` | N-2/N-1 升级与回退矩阵 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `backend-server` | `docs/quality/p1-17-migration-matrix-acceptance-2026-12-26.md`；`docs/quality/data-upgrade-drill.md`（合成检查点/迁移矩阵通过；真实脱敏库待现场） |
+| `B0-T5` | squash 决策 | 代码已完成 | 不适用 | 不适用 | `quality-docs` | `docs/quality/migration-baseline.md`（已记录：保留兼容链，不再 squash） |
+| `B1` | B1 登录会话持久化与跨节点撤销 | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/b1-session-persistence-acceptance-2026-12-25.md`（7 场景/6 用例与跨节点回归通过） |
+| `B1-T1` | 会话存储抽象接口 | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/b1-session-persistence-acceptance-2026-12-25.md`（接口与内存替身保持） |
+| `B1-T2` | 刷新令牌/撤销持久化模型 | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/b1-session-persistence-acceptance-2026-12-25.md`（仅哈希存储、轮换与索引通过） |
+| `B1-T3` | 跨节点撤销与 SignalR 治理 | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/b1-session-persistence-acceptance-2026-12-25.md`（节点事件总线与连接清理通过） |
+| `B1-T4` | 场景验收用例 | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/b1-session-persistence-acceptance-2026-12-25.md`（7/7 场景通过） |
+| `B2` | B2 前端构建内存与包体治理 | 代码部分完成 | 模拟器已通过 | 不适用 | `frontend` | `docs/quality/b2-frontend-build-acceptance-2026-12-25.md`（契约拆分/4GB 堆/预算/发布解耦已验收；2GB 目标与大数据量 E2E 仍待补） |
+| `B2-T1` | 契约拆分 | 代码已完成 | 模拟器已通过 | 不适用 | `api-contract`, `frontend` | `docs/quality/b2-frontend-build-acceptance-2026-12-25.md`（按 tag 生成领域文件与漂移门禁通过） |
+| `B2-T2` | 内存与构建稳定性 | 代码部分完成 | 模拟器已通过 | 不适用 | `frontend` | `docs/quality/b2-frontend-build-acceptance-2026-12-25.md`（4GB 统一堆 CI 通过；2GB 内目标未达成） |
+| `B2-T3` | 路由与重型依赖隔离 | 代码已完成 | 模拟器已通过 | 不适用 | `frontend` | `docs/quality/b2-frontend-build-acceptance-2026-12-25.md`（重型依赖按需加载与 TS references 通过） |
+| `B2-T4` | 包体预算扩展 | 代码部分完成 | 模拟器已通过 | 不适用 | `frontend` | `docs/quality/b2-frontend-build-acceptance-2026-12-25.md`（chunk/预缓存预算已接入；响应覆盖棘轮待补） |
+| `B2-T5` | 发布解耦 | 代码已完成 | 模拟器已通过 | 不适用 | `frontend`, `acceptance` | `docs/quality/b2-frontend-build-acceptance-2026-12-25.md`（发布只消费已验收前端产物） |
+| `B3` | B3 Linux 服务端矩阵与能力隔离 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/b3-linux-platform-acceptance-2026-12-25.md`（Linux 条件编译/能力清单/CI 矩阵通过；真实 Ubuntu 主机验收归 B6） |
+| `B3-T1` | Windows 指纹适配化 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/b3-linux-platform-acceptance-2026-12-25.md`（Linux 指纹源与条件引用通过；真机 Ubuntu 待现场） |
+| `B3-T2` | OutputType 与协议能力清单 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/b3-linux-platform-acceptance-2026-12-25.md`（Linux 运行与结构化不支持错误通过；真机待现场） |
+| `B3-T3` | CI 矩阵分层 | 代码已完成 | 模拟器已通过 | 不适用 | `linux-backend` | `docs/quality/b3-linux-platform-acceptance-2026-12-25.md`（Linux 可运行子集与 Windows 专属隔离通过） |
+| `B3-T4` | 平台能力矩阵文档 | 代码已完成 | 模拟器已通过 | 不适用 | `quality-docs` | `docs/architecture.md`；`docs/linux-gateway-deployment.md`（文档矩阵与运行时能力清单一致） |
+| `B4` | B4 跨库一致性与后台故障隔离 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `endurance-regression`, `backend-server` | `docs/quality/b4-consistency-isolation-acceptance-2026-12-25.md`（Worker 熔断/readiness/对账与故障注入回归通过；真实现场主备演练待现场） |
+| `B4-T1` | WorkerHealthRegistry | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/b4-consistency-isolation-acceptance-2026-12-25.md`（Worker 分级健康与 readiness 降级通过） |
+| `B4-T2` | 统一 CorrelationId 与幂等键 | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/interface-semantics.md`（跨库链路关联 ID 与写幂等已覆盖） |
+| `B4-T3` | 一致性状态表与对账服务 | 代码已完成 | 模拟器已通过 | 不适用 | `backend-server` | `docs/quality/b4-consistency-isolation-acceptance-2026-12-25.md`（3 类只读对账与幂等修复授权通过） |
+| `B4-T4` | 故障注入演练 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `endurance-regression` | `docs/quality/fault-injection-acceptance.md`（6 类故障注入通过；真实故障演练归 P1-18/现场） |
+| `B5` | B5 正式性能与长期稳定性验收 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `endurance-regression` | `docs/quality/b5-endurance-acceptance-2026-12-25.md`；`docs/quality/p0-21-stability-acceptance-2026-12-26.md`（固定机门槛/采样/回归通过；8h/72h/168h 正式档待固定机执行） |
+| `B6` | B6 真实 Ubuntu Gateway 现场验收 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/evidence/README.md`；`docs/quality/p0-acceptance-record-2026-12-24.md`（打包/systemd/安装升级回退演练通过；真实 Ubuntu SAT 尚未执行） |
+| `B6-T1` | 安装与启动 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/evidence/README.md`（安装/启动/systemd 脚本与 CI 演练通过；真机 Ubuntu 待现场） |
+| `B6-T2` | 离线与恢复 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/evidence/README.md`（离线缓存/重传脚本通过；真实断网演练待现场） |
+| `B6-T3` | 升级与可观测 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/evidence/README.md`（升级回退与状态上报通过；真机待现场） |
+| `B6-T4` | 72 小时连续运行 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `linux-backend` | `docs/quality/evidence/README.md`（执行框架就绪；真实中心+真实 mTLS 72h SAT 待现场执行） |
+| `B7` | B7 P1 产品化与现场可运维补齐 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `backend-server`, `backend-fast`, `frontend`, `api-contract`, `quality-docs` | `docs/quality/landing-plan-2026-12-25.md`（各项代码/测试与验收记录齐备；现场准入项待现场完成） |
+| `B7-T1` | 协议级现场验收 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `backend-fast` | `docs/quality/protocol-matrix-acceptance-2026-12-26.md`；`docs/quality/protocol-acceptance-matrix.md`（模拟器/样本/fuzz 矩阵通过；真实协议设备验收待现场） |
+| `B7-T2` | API 版本与错误模型 | 代码已完成 | 模拟器已通过 | 不适用 | `api-contract`, `backend-server` | `docs/quality/api-compatibility-strategy-acceptance-2026-12-26.md`；`docs/api-changelog.md`（稳定错误码/版本头/幂等/ETag/分页契约与门禁通过） |
+| `B7-T3` | 监控告警与诊断包 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `backend-server` | `docs/quality/observability.md`（指标/告警/诊断包自动化通过；真实 OTLP/Prometheus 后端待现场） |
+| `B7-T4` | 脚本执行沙箱 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `backend-fast`, `backend-server` | `docs/script-isolation.md`（Worker 隔离/资源上限/策略审计通过；现场低权限账户部署待演练） |
+| `B7-T5` | PostgreSQL 生产准入 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `history-postgres-contract`, `backend-server` | `docs/quality/postgresql-production-admission-acceptance-2026-12-26.md`；`docs/postgresql-history-operations.md`（代码/逻辑测试与 PostgreSQL 自动化用例已备；6 项生产可选准入现场证据未采集（readiness 0/6）） |
+| `B7-T6` | HMI/趋势/大数据量 | 代码部分完成 | 模拟器已通过 | 真实现场待验证 | `frontend`, `e2e` | `docs/quality/web-weak-network-acceptance.md`；`docs/history-capacity.md`（流式趋势/大表格/弱网已落地；固定机 50,000 测点与 100,000 行真实现场实测待执行） |
+| `B7-T7` | 包运行时信任链 | 代码已完成 | 模拟器已通过 | 真实现场待验证 | `backend-fast`, `backend-server` | `docs/quality/driver-plugin-lifecycle-acceptance-2026-12-26.md`；`docs/recovery-checklist.md`（签名/验签/回滚自动化通过；现场签名包部署演练待现场） |
+| `B7-T8` | CI 测试分层 | 代码已完成 | 模拟器已通过 | 不适用 | `quality-docs`, `code-standards`, `endurance-regression` | `docs/quality/endurance-testing.md`；`docs/quality/fault-injection-acceptance.md`（ci/endurance/release 工作流分层与产物归档已落地） |
+| `B8` | B8 P2 条件启动 | 未开始 | 不适用 | 不适用 | — | `docs/quality/landing-plan-2026-12-25.md`（P2 条件项，无客户需求不预投入） |
+<!-- END GENERATED:landing-status -->
 
 ---
 
@@ -22,14 +77,14 @@
 
 ## 1. 现状校准（先对齐事实，再排任务）
 
-方案第 9 节说明“当前分析环境没有可用的 .NET SDK”，**本环境已不具备该限制**：`dotnet --list-sdks` 返回 `10.0.302 / 10.0.103 / 8.0.425`，与 `global.json:1-5`（`10.0.302`, `latestPatch`）一致。因此 B0～B4 的代码改动均可在本机完成编译与定向验证；只有**真机/固定测试机/Ubuntu 实机**类验收需要外部资源。
+方案第 9 节说明“当前分析环境没有可用的 .NET SDK”，**本环境已不具备该限制**：`dotnet --list-sdks` 与 `global.json` 声明的 `.NET SDK 10.0.302`（`rollForward` 策略为 `latestPatch`）一致；因此 B0～B4 的代码改动均可在本机完成编译与定向验证，只有**真机/固定测试机/Ubuntu 实机**类验收需要外部资源。
 
 ### 1.1 方案描述与仓库实测对照
 
 | 方案条目 | 实测结论（2026-12-25） | 证据位置 |
 |---|---|---|
 | P0-1 迁移基线不一致 | **属实**：文档称 Config 3 / Runtime 1 / History 1；源码实为 **31 / 29 / 1**（共 61）。但已有 `analyze.py`、`check_compatibility.py`、`compatibility.json` 与 `docs/quality/data-upgrade-drill.md` 的回滚点/清单基础 | `docs/quality/migration-baseline.md:5-9`、`tools/migration-baseline/analyze.py`（实测 31/29/1）、`tools/migration-baseline/compatibility.json:1-13`、`docs/quality/data-upgrade-drill.md:1-60` |
-| P0-1 文档旧 SDK/提交号 | **属实**：`baseline-2026-12.md:4,50` 写 `global.json` 固定 `10.0.401`、`roadmap.md:4` 当时基线 `a1d8c3c`，均已过期（现为 `10.0.302`、`d8379bd`） | `global.json:3`、`docs/quality/baseline-2026-12.md:4,50`、`docs/roadmap.md:4` |
+| P0-1 文档旧 SDK/提交号 | **历史漂移已于 2026-12-26 清理**：当前提交号、SDK 版本、迁移状态与三轴任务状态由 `tools/ci/generate-status-docs.mjs` 自动生成并纳入 `check-baseline.py` / `check-dotnet-version.mjs` / `quality-docs` 门禁；历史验收记录中的旧值仅作历史证据保留并显式标注 | `build-info.json`、`global.json`、`docs/quality/status/task-status.json`、`tools/ci/generate-status-docs.mjs` |
 | P0-2 正式长稳未完成 | **属实**：`endurance regression 37/37` 已通过，但固定机小 8h / 中 72h / 大 168h 未执行 | `docs/quality/p0-acceptance-record-2026-12-24.md`（P0-01 行）、`.github/workflows/endurance.yml` |
 | P0-3 Ubuntu Gateway 现场 | **属实**：打包/systemd/安装升级回退/模拟演练已具备，Release 云端 Ubuntu 作业已改接真实 Server，但推送后实机证据未留档 | `tools/deployment/gateway/linux/`、`docs/quality/p0-acceptance-record-2026-12-24.md`（P0-02 行）、`.github/workflows/release.yml` |
 | P0-4 会话进程内存储 | **属实**：三个类均为 `ConcurrentDictionary` 单例，注册于 `ScadaSecurityServices.cs` | `src/Scada.Server/Auth/RefreshTokenStore.cs:31-34`、`Auth/RevokedSessionStore.cs:10`、`Services/SessionRegistry.cs:12`、`Startup/ScadaSecurityServices.cs:78-79,190` |
@@ -76,7 +131,6 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B0｜迁移基线、文档一致性与版本兼容（P0-1）
 
-> **阶段状态（2026-12-25）**：B0-T1～T3 机制与 B0-T4 合成检查点演练已落地并通过门禁，详见 [B0 阶段实施与验收记录](b0-migration-baseline-acceptance-2026-12-25.md)；真实 N-2/N-1 正式发布兼容待 D4（正式版本与脱敏库登记），B0-T5 默认保持兼容链不 squash。
 
 **输入**：`src/Scada.Data/Migrations/{Config,Runtime,History}`（31/29/1）、`tools/migration-baseline/*`、`docs/quality/migration-baseline.md`、`docs/quality/baseline-2026-12.md`、`docs/roadmap.md`、`docs/quality/data-upgrade-drill.md`。
 
@@ -95,7 +149,6 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B1｜登录会话持久化与跨节点撤销（P0-4）
 
-> **阶段状态（2026-12-25）**：7 个验收场景（6 个用例）与定向/相关回归全部通过，详见 [B1 阶段实施与验收记录](b1-session-persistence-acceptance-2026-12-25.md)；Server 全量套件仍由主分支 CI 执行。
 
 **输入**：`RefreshTokenStore.cs:24-119`、`RevokedSessionStore.cs:7-25`、`SessionRegistry.cs:7-44`、`Startup/ScadaSecurityServices.cs:78-79,190`。
 
@@ -125,7 +178,6 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B2｜前端构建内存与包体治理（P0-5）
 
-> **阶段状态（2026-12-25）**：契约拆分、TS 项目引用、4GB 统一堆、包体预算与发布解耦已落地并通过验收，详见 [B2 阶段实施与验收记录](b2-frontend-build-acceptance-2026-12-25.md)；2GB 堆完整构建、大数据量 E2E 与响应覆盖棘轮补齐仍未达成。
 
 **输入**：`web/src/api/contract.ts`（1.5 MB）、`web/scripts/generate-api-types.mjs`、`web/scripts/bundle-check.mjs:22-49`、`web/vite.config.ts:43,70`、`web/package.json:7`、`src/Scada.Server/Scada.Server.csproj:54-59`、`.github/workflows/ci.yml:480-502`。
 
@@ -144,7 +196,6 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B3｜Linux 服务端矩阵与 Windows 能力隔离（P0-6）
 
-> **阶段状态（2026-12-25）**：WMI 适配化、Linux 条件编译、协议能力清单、结构化 501 与 CI 矩阵已落地，详见 [B3 阶段实施与验收记录](b3-linux-platform-acceptance-2026-12-25.md)；真实 Ubuntu 启动/健康检查归入 B6。
 
 **输入**：`Scada.Server.csproj:42,48`、`Licensing/MachineFingerprint.cs:1,18-27`、`src/Scada.Collector/OpcDa`、`src/Scada.Desktop`、`.github/workflows/ci.yml:240-282,314-423`。
 
@@ -162,7 +213,6 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B4｜跨库一致性与后台服务故障隔离（P0-7、P0-8）
 
-> **阶段状态（2026-12-25）**：Worker 分级熔断、readiness 降级、3 类跨库只读对账与幂等授权修复已落地，6 个故障注入用例与耐力回归 37/37 全通过，详见 [B4 阶段实施与验收记录](b4-consistency-isolation-acceptance-2026-12-25.md)；其余一致性约束与逐 Worker 埋点随 B7 补齐。
 
 **输入**：`ScadaServerServices.cs:33-247`、`EngineServiceCollectionExtensions.cs:103-131`、`HealthSnapshotService.cs`、`AuditOutbox*`、`GatewayInboxBatch`。
 
@@ -180,7 +230,6 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B5｜正式性能与长期稳定性验收（P0-2）
 
-> **阶段状态（2026-12-25）**：固定机准入/负载脚本冻结、13 类指标采样、正式门槛门禁与执行手册已落地并通过回归冒烟 38/38，详见 [B5 阶段实施与验收记录](b5-endurance-acceptance-2026-12-25.md)；**三档正式长稳（8h/72h/168h）未执行**，待专用固定机与采集 P95 基线标定。
 
 **输入**：`tools/ci/run-endurance.ps1`、`verify-endurance-report.ps1`、`.github/workflows/endurance.yml`、`tests/Scada.Endurance.Tests`、`docs/quality/endurance-testing.md`。
 
@@ -218,11 +267,6 @@ B3 Linux 矩阵/隔离 ─┘─────────────────
 
 ### B7｜P1 产品化与现场可运维补齐
 
-> **B7-T5 阶段状态（2026-12-25）**：PostgreSQL 历史后端的月分区/索引、压缩归档（创建/校验/状态/恢复/统一查询）、逻辑备份/校验/恢复到全新库/恢复演练/过期告警、保留门禁与 1000 万行流式内存验收已落地并通过 PostgreSQL 16.9 实库测试，能力声明按实测置位且 UI/文档标注「实验能力」，详见 [P1-5 验收记录](p1-5-postgresql-history-acceptance-2026-12-25.md)。**仍保持 SQLite 默认 + PostgreSQL 实验开关**：应用内复制保持 `false`（主从依赖 PostgreSQL 原生流复制，仅有只读探测）、固定测试机长稳与现场切换演练未执行，B7-T5 不宣告生产准入通过。
->
-> **P1-6 历史查询流式化阶段状态（2026-12-25）**：`HistoryQueryService.StreamSeriesAsync` 默认 `IAsyncEnumerable` 按标签边读边分组/像素宽度降采样，报表/计算上下文/重放迁至流式优先，兼容 `QueryRawAsync` 增加点数上限/超时，`/api/history` 支持显式聚合级别，PostgreSQL 实库验证流式首条序列提前产出、取消立即取消阻塞查询、单查询单连接与并发槽保护，详见 [P1-6 验收记录](p1-6-history-streaming-query-acceptance-2026-12-25.md)。HMI 大表格虚拟滚动/弱网缓存等其余 B7-T6 项仍由原任务跟踪。
->
-> **P1-7 SQLite 历史库故障注入阶段状态（2026-12-25）**：新增 `HistoryFaultInjectionTests` 10 个场景覆盖磁盘满、库占用、真实 SQLite 文件损坏、提交后突然终止、spool 截断与 v2 校验和失败、时间回拨、月库切换失败、聚合任务中途退出、备份过程中写入；spool 信封升级 `v=2+sha256`（旧 v1/数组兼容）、校验失败按 `checksum_mismatch` 隔离并量化 `MissingSamples`，`SystemWatch` 新增 `history_disk_full/history_db_corrupt/history_clock_rollback` 告警，写入器使用单调安全时钟，损坏月库失败上下文释放句柄后可移走自动重建补传。10/10 新用例与 99/99 历史定向回归通过，详见 [P1-7 验收记录](p1-7-sqlite-history-fault-injection-acceptance-2026-12-25.md)（耐力项目因另一进程锁定 Server 输出本轮未重跑，记为边界）。
 
 | 任务 | 对应方案 | MVP（先可交付） | 补全与验收 |
 |---|---|---|---|
@@ -304,7 +348,7 @@ docs/quality/evidence/<YYYY-MM-DD>-<batch>/
 | 21 | 所有关键操作都有审计 | B4-T2/T3 |
 | 22 | 交付报告、测试日志和环境信息归档 | 全批次 §5 规范 |
 
-> 进度注记（2026-12-25）：第 1～4 项在**合成检查点**上已通过（见 B0 记录），真实 N-2/N-1 正式发布版本检查点仍待登记；第 11～12 项已通过（B1 记录）；第 15～16 项通过（B2 记录，4GB 堆 MVP）；第 13 项 Linux 条件编译与能力矩阵通过（B3 记录），真机 Ubuntu 仍待 B6；第 18 项一致性故障注入通过（B4 记录）；第 5～7 项固定机与脚本冻结完成（B5 记录），三档正式时长运行仍待固定机执行。均未勾选为最终发布通过，需待固定机/真机与正式版本门禁齐备。
+> 进度注记（2026-12-25，历史叙述）：最终发布验收项是否通过以文首自动生成状态表与 `docs/quality/status.md` 为准；固定机三档正式长稳与真实 Ubuntu Gateway SAT 尚未执行，对应“真实现场待验证”。
 
 ---
 
@@ -316,7 +360,7 @@ docs/quality/evidence/<YYYY-MM-DD>-<batch>/
 | D2 | 固定长稳测试机资源与档期 | 决定 B5 能否启动 | B0 期间冻结规格并预留 168h 连续窗口（大型档） |
 | D3 | 干净 Ubuntu 真机与真实中心 | 决定 B6 能否启动 | B0 期间准备裸机/虚机、真实 mTLS 证书与吊销环境 |
 | D4 | 首个正式发布版本号与 N-2/N-1 脱敏库 | 决定 `compatibility.json.formalReleases` 登记 | 发布候选时登记版本、提交号、三库末迁移 ID 与脱敏库 SHA-256 |
-| D5 | PostgreSQL 历史后端是否进入生产可选 | 决定 B7-T5 范围 | 维持 SQLite 默认 + PostgreSQL 实验开关；P1-5 已补齐归档/分区/备份恢复/保留门禁与 1000 万行验证，但应用内复制=false（依赖原生流复制）且固定机长稳/现场切换演练未完成，暂不升格默认生产可选 |
+| D5 | PostgreSQL 历史后端是否进入生产可选 | 决定 B7-T5 范围 | 维持 SQLite 默认 + PostgreSQL 显式开关；生产可选不再静态宣告，改由六项准入证据门禁（72h 长稳/主从切换/PITR/迁移/双写对比/容量标定）决定，运行时按证据自动在 `experimental` 与 `production-optional` 间切换；当前仓库无现场证据，现场按运维手册完成演练并落盘证据后准入 |
 | D6 | Server 发布与前端构建解耦时点 | 影响 `PublishFrontend` 与 release.yml | 与 B2-T2 同步落地，保留一个发布周期旧开关 |
 
 **主要风险**：① 长稳与 Ubuntu SAT 依赖外部资源，未在 B0 并行准备将直接拖慢关键路径；② B1 会话持久化需与现有主备 HTTPS/复制通道协同，避免双写冲突；③ B4 后台服务分级若没收紧故障边界，会在长稳中放大为级联故障。三项均已纳入对应批次的回滚与门禁设计。

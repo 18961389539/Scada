@@ -42,6 +42,7 @@ public class RuntimeDbContext : DbContext
     public DbSet<OeeCounterEvent> OeeCounterEvents => Set<OeeCounterEvent>();
     public DbSet<OeeCounterReset> OeeCounterResets => Set<OeeCounterReset>();
     public DbSet<SpcBaseline> SpcBaselines => Set<SpcBaseline>();
+    public DbSet<BusinessRecomputeRun> BusinessRecomputeRuns => Set<BusinessRecomputeRun>();
     public DbSet<SpcSample> SpcSamples => Set<SpcSample>();
     public DbSet<SpcViolation> SpcViolations => Set<SpcViolation>();
     public DbSet<TraceabilityRecord> TraceabilityRecords => Set<TraceabilityRecord>();
@@ -115,6 +116,25 @@ public class RuntimeDbContext : DbContext
             entity.Property(x => x.ProcessVersion).IsRequired().HasMaxLength(100);
             entity.HasIndex(x => new { x.ChartId, x.Revision });
             entity.HasIndex(x => new { x.ChartId, x.ProductId, x.DeviceId, x.ProcessVersion });
+        });
+        modelBuilder.Entity<BusinessRecomputeRun>(entity =>
+        {
+            entity.ToTable("BusinessRecomputeRun");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Domain).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.Scope).IsRequired().HasMaxLength(160);
+            entity.Property(x => x.TimeZoneId).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.InputDigest).IsRequired().HasMaxLength(64).HasDefaultValue("");
+            entity.Property(x => x.BeforeHash).IsRequired().HasMaxLength(64).HasDefaultValue("");
+            entity.Property(x => x.AfterHash).IsRequired().HasMaxLength(64).HasDefaultValue("");
+            entity.Property(x => x.BeforeJson).IsRequired().HasDefaultValue("{}");
+            entity.Property(x => x.AfterJson).IsRequired().HasDefaultValue("{}");
+            entity.Property(x => x.DiffJson).IsRequired().HasDefaultValue("[]");
+            entity.Property(x => x.Summary).IsRequired().HasMaxLength(1000).HasDefaultValue("");
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(20).HasDefaultValue("completed");
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.HasIndex(x => new { x.Domain, x.CreatedTs });
+            entity.HasIndex(x => new { x.Domain, x.Scope, x.FromTs });
         });
 
         // OEE 采集异常与计数器事件：沿用内联配置，不新增配置类（避免扰动配置发现计数门禁）。

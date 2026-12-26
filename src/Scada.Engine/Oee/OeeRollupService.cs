@@ -77,7 +77,8 @@ public sealed class OeeRollupService(
                     .ToListAsync(ct);
                 var intervals = OeeService.BuildIntervals(day, dayEnd, events, reasons, anomalies, line.StateMapStrict);
                 var corrections = await runtime.ProductionCountCorrections.AsNoTracking()
-                    .Where(x => x.LineId == line.Id && x.PeriodFrom < dayEnd && x.PeriodTo > day).ToListAsync(ct);
+                    .Where(x => x.LineId == line.Id && x.PeriodFrom < dayEnd && x.PeriodTo > day
+                        && (x.Status == CorrectionApprovalStatuses.Approved || x.Status == "")).ToListAsync(ct);
 
                 // 删除该日该产线的分钟/小时/日行后重建。
                 await runtime.OeeRollups.Where(x => x.LineId == line.Id && x.Granularity == OeeRollup.Minute && x.BucketTs >= day && x.BucketTs < dayEnd).ExecuteDeleteAsync(ct);

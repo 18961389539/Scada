@@ -78,6 +78,30 @@ try {
   if (!response.ok) throw new Error(`GET /openapi/v1.json 返回 ${response.status}`)
   const schema = await response.json()
 
+  // 内部 API 兼容策略：当前版本必须出现在可机读元数据与变更日志中，
+  // 任何已弃用版本都必须给出明确 Sunset 日期（至少 180 天公告期）。
+  const compatibilityResponse = await fetch(`http://127.0.0.1:${port}/api/system/api-compatibility`)
+  if (!compatibilityResponse.ok)
+    throw new Error(`GET /api/system/api-compatibility 返回 ${compatibilityResponse.status}`)
+  const compatibility = await compatibilityResponse.json()
+  const apiVersion = typeof compatibility.apiVersion === 'string' ? compatibility.apiVersion : ''
+  if (!apiVersion) throw new Error('api-compatibility 缺少 apiVersion')
+  const currentVersion = (compatibility.supportedVersions ?? []).find(version => version.version === apiVersion)
+  if (!currentVersion || currentVersion.status !== 'active')
+    throw new Error(`api-compatibility 未把当前版本 v${apiVersion} 标为 active`)
+  for (const version of compatibility.supportedVersions ?? []) {
+    if (version.status === 'deprecated' && !version.sunsetOn)
+      throw new Error(`API v${version.version} 已弃用但缺少 sunsetOn`)
+  }
+  if ((compatibility.deprecation?.minimumNoticeDays ?? 0) < 180)
+    throw new Error('内部 API 弃用公告期少于 180 天')
+  const changelogPath = resolve('../docs/api-changelog.md')
+  if (!existsSync(changelogPath)) throw new Error('缺少 API 变更日志 docs/api-changelog.md')
+  const changelog = readFileSync(changelogPath, 'utf8')
+  const versionHeading = `## Internal API v${apiVersion}`
+  if (!changelog.includes(versionHeading))
+    throw new Error(`docs/api-changelog.md 缺少当前版本章节：${versionHeading}`)
+
   // 响应契约覆盖棘轮：历史端点先不强制改造，但新增端点必须声明响应类型，
   // 已声明的响应也不能悄悄退回 anonymous。否则 types.ts 会继续与后端字段各写各的。
   const operations = Object.values(schema.paths ?? {})
@@ -162,6 +186,7 @@ try {
   } else {
     console.log(`[api-contract] ${[...handwritten.keys()].filter(name => schemaNames.has(name)).length} 个同名手写 DTO 均已登记漂移检查`)
   }
+  console.log(`[api-contract] 兼容策略与变更日志一致（内部 API v${apiVersion}）`)
 } catch (error) {
   console.error(`[api-contract] ${error.message}`)
   process.exitCode = 1

@@ -113,6 +113,66 @@
       }
     ],
     "checksum": "F6D3F96B4E49B74BFA4E60DA3866AA4FC38B3F36B5E503FC0DD44FE8B28FAFA3",
+    "lifecycle": {
+      "migrations": [],
+      "fieldPreview": {
+        "enabled": true,
+        "includeFields": [
+          "name",
+          "label",
+          "type",
+          "default",
+          "required",
+          "pattern",
+          "min",
+          "max",
+          "maxLength"
+        ]
+      },
+      "overrides": {
+        "protectedParameters": [
+          "stationName",
+          "productModel",
+          "tagPrefix",
+          "deviceIp",
+          "plcAddress",
+          "plcBaseAddress"
+        ],
+        "protectedFields": [
+          "devices.host",
+          "devices.port",
+          "devices.stationNumber",
+          "tags.name",
+          "tags.address",
+          "tags.scale",
+          "tags.offset",
+          "alarmRules.threshold",
+          "alarmRules.level",
+          "screens.documentJson"
+        ]
+      },
+      "acceptance": {
+        "checks": [
+          "integrity",
+          "dependencies",
+          "tag-bindings",
+          "alarm-bindings",
+          "screen-bindings",
+          "checksum"
+        ],
+        "requireAll": true
+      },
+      "rollback": {
+        "snapshotBeforeUpgrade": true,
+        "preserveOverrides": true,
+        "maxSnapshots": 5
+      },
+      "batch": {
+        "continueOnFailure": true,
+        "maxConcurrency": 1,
+        "progressEvery": 1
+      }
+    },
     "payload": {
       "format": 1,
       "product": "Scada",
@@ -1839,6 +1899,66 @@
     "dependencies": [],
     "attachments": [],
     "checksum": "EC717DCD6349A3FCF141D5338BF021A007B838C320DE8CE22CDB4183577A17E3",
+    "lifecycle": {
+      "migrations": [],
+      "fieldPreview": {
+        "enabled": true,
+        "includeFields": [
+          "name",
+          "label",
+          "type",
+          "default",
+          "required",
+          "pattern",
+          "min",
+          "max",
+          "maxLength"
+        ]
+      },
+      "overrides": {
+        "protectedParameters": [
+          "stationName",
+          "productModel",
+          "tagPrefix",
+          "deviceIp",
+          "plcAddress",
+          "plcBaseAddress"
+        ],
+        "protectedFields": [
+          "devices.host",
+          "devices.port",
+          "devices.stationNumber",
+          "tags.name",
+          "tags.address",
+          "tags.scale",
+          "tags.offset",
+          "alarmRules.threshold",
+          "alarmRules.level",
+          "screens.documentJson"
+        ]
+      },
+      "acceptance": {
+        "checks": [
+          "integrity",
+          "dependencies",
+          "tag-bindings",
+          "alarm-bindings",
+          "screen-bindings",
+          "checksum"
+        ],
+        "requireAll": true
+      },
+      "rollback": {
+        "snapshotBeforeUpgrade": true,
+        "preserveOverrides": true,
+        "maxSnapshots": 5
+      },
+      "batch": {
+        "continueOnFailure": true,
+        "maxConcurrency": 1,
+        "progressEvery": 1
+      }
+    },
     "payload": {
       "format": 1,
       "product": "Scada",
@@ -2872,6 +2992,66 @@
     "dependencies": [],
     "attachments": [],
     "checksum": "2951BD8C1FA3F7476E4A7EFDAB6D86F5E6AB42AAF85F98ADAA02B37FD7BB03D2",
+    "lifecycle": {
+      "migrations": [],
+      "fieldPreview": {
+        "enabled": true,
+        "includeFields": [
+          "name",
+          "label",
+          "type",
+          "default",
+          "required",
+          "pattern",
+          "min",
+          "max",
+          "maxLength"
+        ]
+      },
+      "overrides": {
+        "protectedParameters": [
+          "stationName",
+          "productModel",
+          "tagPrefix",
+          "deviceIp",
+          "plcAddress",
+          "plcBaseAddress"
+        ],
+        "protectedFields": [
+          "devices.host",
+          "devices.port",
+          "devices.stationNumber",
+          "tags.name",
+          "tags.address",
+          "tags.scale",
+          "tags.offset",
+          "alarmRules.threshold",
+          "alarmRules.level",
+          "screens.documentJson"
+        ]
+      },
+      "acceptance": {
+        "checks": [
+          "integrity",
+          "dependencies",
+          "tag-bindings",
+          "alarm-bindings",
+          "screen-bindings",
+          "checksum"
+        ],
+        "requireAll": true
+      },
+      "rollback": {
+        "snapshotBeforeUpgrade": true,
+        "preserveOverrides": true,
+        "maxSnapshots": 5
+      },
+      "batch": {
+        "continueOnFailure": true,
+        "maxConcurrency": 1,
+        "progressEvery": 1
+      }
+    },
     "payload": {
       "format": 1,
       "product": "Scada",
@@ -3867,6 +4047,66 @@
     "dependencies": [],
     "attachments": [],
     "checksum": "36426B6ADA330000035131BCEF53D9FE97D12DB4525B0B4A0B9A534C930CDB34",
+    "lifecycle": {
+      "migrations": [],
+      "fieldPreview": {
+        "enabled": true,
+        "includeFields": [
+          "name",
+          "label",
+          "type",
+          "default",
+          "required",
+          "pattern",
+          "min",
+          "max",
+          "maxLength"
+        ]
+      },
+      "overrides": {
+        "protectedParameters": [
+          "stationName",
+          "productModel",
+          "tagPrefix",
+          "deviceIp",
+          "plcAddress",
+          "plcBaseAddress"
+        ],
+        "protectedFields": [
+          "devices.host",
+          "devices.port",
+          "devices.stationNumber",
+          "tags.name",
+          "tags.address",
+          "tags.scale",
+          "tags.offset",
+          "alarmRules.threshold",
+          "alarmRules.level",
+          "screens.documentJson"
+        ]
+      },
+      "acceptance": {
+        "checks": [
+          "integrity",
+          "dependencies",
+          "tag-bindings",
+          "alarm-bindings",
+          "screen-bindings",
+          "checksum"
+        ],
+        "requireAll": true
+      },
+      "rollback": {
+        "snapshotBeforeUpgrade": true,
+        "preserveOverrides": true,
+        "maxSnapshots": 5
+      },
+      "batch": {
+        "continueOnFailure": true,
+        "maxConcurrency": 1,
+        "progressEvery": 1
+      }
+    },
     "payload": {
       "format": 1,
       "product": "Scada",
@@ -4958,6 +5198,66 @@
     "dependencies": [],
     "attachments": [],
     "checksum": "2FC98C4C76E1887F739B58896FC94F94085D1FDB9AFBCB4B82E93301696F8157",
+    "lifecycle": {
+      "migrations": [],
+      "fieldPreview": {
+        "enabled": true,
+        "includeFields": [
+          "name",
+          "label",
+          "type",
+          "default",
+          "required",
+          "pattern",
+          "min",
+          "max",
+          "maxLength"
+        ]
+      },
+      "overrides": {
+        "protectedParameters": [
+          "stationName",
+          "productModel",
+          "tagPrefix",
+          "deviceIp",
+          "plcAddress",
+          "plcBaseAddress"
+        ],
+        "protectedFields": [
+          "devices.host",
+          "devices.port",
+          "devices.stationNumber",
+          "tags.name",
+          "tags.address",
+          "tags.scale",
+          "tags.offset",
+          "alarmRules.threshold",
+          "alarmRules.level",
+          "screens.documentJson"
+        ]
+      },
+      "acceptance": {
+        "checks": [
+          "integrity",
+          "dependencies",
+          "tag-bindings",
+          "alarm-bindings",
+          "screen-bindings",
+          "checksum"
+        ],
+        "requireAll": true
+      },
+      "rollback": {
+        "snapshotBeforeUpgrade": true,
+        "preserveOverrides": true,
+        "maxSnapshots": 5
+      },
+      "batch": {
+        "continueOnFailure": true,
+        "maxConcurrency": 1,
+        "progressEvery": 1
+      }
+    },
     "payload": {
       "format": 1,
       "product": "Scada",
@@ -5962,6 +6262,66 @@
     "dependencies": [],
     "attachments": [],
     "checksum": "ACC8202D023409457C51BB27CC80A6A2B0F41FDEF6D5E0C22C4A7C35E5B6D85F",
+    "lifecycle": {
+      "migrations": [],
+      "fieldPreview": {
+        "enabled": true,
+        "includeFields": [
+          "name",
+          "label",
+          "type",
+          "default",
+          "required",
+          "pattern",
+          "min",
+          "max",
+          "maxLength"
+        ]
+      },
+      "overrides": {
+        "protectedParameters": [
+          "stationName",
+          "productModel",
+          "tagPrefix",
+          "deviceIp",
+          "plcAddress",
+          "plcBaseAddress"
+        ],
+        "protectedFields": [
+          "devices.host",
+          "devices.port",
+          "devices.stationNumber",
+          "tags.name",
+          "tags.address",
+          "tags.scale",
+          "tags.offset",
+          "alarmRules.threshold",
+          "alarmRules.level",
+          "screens.documentJson"
+        ]
+      },
+      "acceptance": {
+        "checks": [
+          "integrity",
+          "dependencies",
+          "tag-bindings",
+          "alarm-bindings",
+          "screen-bindings",
+          "checksum"
+        ],
+        "requireAll": true
+      },
+      "rollback": {
+        "snapshotBeforeUpgrade": true,
+        "preserveOverrides": true,
+        "maxSnapshots": 5
+      },
+      "batch": {
+        "continueOnFailure": true,
+        "maxConcurrency": 1,
+        "progressEvery": 1
+      }
+    },
     "payload": {
       "format": 1,
       "product": "Scada",
@@ -6957,6 +7317,66 @@
     "dependencies": [],
     "attachments": [],
     "checksum": "ED1D6EEB7EC41C4D9D12989C1C70FEB7CE033D68E55EAB3DE35EEE9FFB22C323",
+    "lifecycle": {
+      "migrations": [],
+      "fieldPreview": {
+        "enabled": true,
+        "includeFields": [
+          "name",
+          "label",
+          "type",
+          "default",
+          "required",
+          "pattern",
+          "min",
+          "max",
+          "maxLength"
+        ]
+      },
+      "overrides": {
+        "protectedParameters": [
+          "stationName",
+          "productModel",
+          "tagPrefix",
+          "deviceIp",
+          "plcAddress",
+          "plcBaseAddress"
+        ],
+        "protectedFields": [
+          "devices.host",
+          "devices.port",
+          "devices.stationNumber",
+          "tags.name",
+          "tags.address",
+          "tags.scale",
+          "tags.offset",
+          "alarmRules.threshold",
+          "alarmRules.level",
+          "screens.documentJson"
+        ]
+      },
+      "acceptance": {
+        "checks": [
+          "integrity",
+          "dependencies",
+          "tag-bindings",
+          "alarm-bindings",
+          "screen-bindings",
+          "checksum"
+        ],
+        "requireAll": true
+      },
+      "rollback": {
+        "snapshotBeforeUpgrade": true,
+        "preserveOverrides": true,
+        "maxSnapshots": 5
+      },
+      "batch": {
+        "continueOnFailure": true,
+        "maxConcurrency": 1,
+        "progressEvery": 1
+      }
+    },
     "payload": {
       "format": 1,
       "product": "Scada",

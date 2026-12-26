@@ -195,7 +195,8 @@ public static partial class AiFaultDiagnosis
         {
             var refs = new List<AiFaultDiagnosisRecordRef>();
             var corrections = await rt.ProductionCountCorrections.AsNoTracking()
-                .Where(x => x.LineId == lineId && x.PeriodFrom < t && x.PeriodTo > f)
+                .Where(x => x.LineId == lineId && x.PeriodFrom < t && x.PeriodTo > f
+                    && (x.Status == CorrectionApprovalStatuses.Approved || x.Status == ""))
                 .OrderBy(x => x.PeriodFrom).ThenBy(x => x.Id).Take(MaxEvidenceRecords + 1).ToListAsync(ct);
             foreach (var c in corrections.Take(MaxEvidenceRecords))
                 refs.Add(new AiFaultDiagnosisRecordRef("ProductionCountCorrection", c.Id.ToString(CultureInfo.InvariantCulture), c.PeriodFrom,

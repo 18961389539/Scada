@@ -18,7 +18,7 @@
       :transform="`translate(${node.x} ${node.y}) rotate(${node.rotation} ${node.width / 2} ${node.height / 2})`"
       :data-node-busy="!preview && nodeIsBusy(node) ? 'true' : undefined"
       :class="nodeClass(node)" :style="node.type === 'template' && !editing ? { pointerEvents: 'none' } : undefined"
-      :tabindex="rovingTabindex.get(node.id)" :role="!editing && isActionable(node) ? 'button' : (node.tagId || node.alarmTagId ? 'img' : undefined)"
+      :tabindex="rovingTabindex.get(node.id)" :role="!editing && isActionable(node) ? 'button' : (node.type === 'component' || node.tagId || node.alarmTagId ? 'img' : undefined)"
       :aria-label="nodeAriaLabel(node)" :aria-pressed="node.type === 'switch' ? state(node) === 'running' : undefined"
       :aria-disabled="!editing && feedbackTypes.includes(node.type) ? !commandEnabled(node.action.tagId, node) || (node.type !== 'slider' && !controlReferenceGood(node)) : undefined" @pointerdown.stop="!editing && $emit('nodePointerDown', owner(node), $event)"
       @mousedown.stop="editing && $emit('nodePointerDown', owner(node), $event)" @touchstart.stop="editing && $emit('nodePointerDown', owner(node), $event)"
@@ -40,6 +40,15 @@
       </svg>
       <rect v-else-if="node.type === 'template' && (editing || !templateKnown(node))" :width="node.width" :height="node.height" fill="none" :stroke="templateKnown(node) ? '#63e6be55' : '#f59f00'" stroke-dasharray="6 4" />
       <text v-if="node.type === 'template' && !templateKnown(node)" :x="node.width / 2" :y="node.height / 2" text-anchor="middle" fill="#f59f00" font-size="13">{{ libraryFailed ? $t('screenCanvas.libraryUnavailable') : $t('screenCanvas.templateDoesNotExist', [node.templateKey]) }}</text>
+      <foreignObject v-if="node.type === 'component'" :width="node.width" :height="node.height">
+        <div xmlns="http://www.w3.org/1999/xhtml" class="hmi-sdk-host" :style="{ pointerEvents: editing ? 'none' : undefined }">
+          <HmiComponentRenderer
+            v-if="componentPackage(node)" :manifest="componentPackage(node)!.manifest" :node="node"
+            :values="values" :tag-meta="tagMeta" :locale="locale" :theme-mode="themeMode" :editing="editing"
+            @lifecycle="recordHmiComponentLifecycle" />
+          <div v-else class="hmi-sdk-missing" role="status">{{ componentPackageError(node) }}</div>
+        </div>
+      </foreignObject>
       <svg :width="node.width" :height="node.height" viewBox="0 0 140 112" overflow="visible" v-if="['pump', 'valve', 'tank', 'motor', 'fan', 'gauge', 'dial'].includes(node.type)">
         <g :stroke="color(node)" stroke-width="3" fill="none" stroke-linejoin="round">
           <g v-if="node.type === 'pump'">
@@ -337,7 +346,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useNowTicker } from '../composables/useNowTicker'
 import { Check, Position } from '@element-plus/icons-vue'
@@ -354,9 +363,28 @@ import { tr } from '../i18n'
 import { alarmMessage } from '../utils'
 import { isSampleStale } from './sampleFreshness'
 import type { CommandFeedbackState } from './commandFeedback'
+import HmiComponentRenderer from './HmiComponentRenderer'
+import { useHmiComponentsStore } from '../stores/hmiComponents'
+import { currentTheme, onThemeChanged, type ThemeMode } from '../theme'
+import { hmiComponentNodeText, recordHmiComponentLifecycle, type HmiComponentPackageView } from '../screens/hmiComponents'
 const props = withDefaults(defineProps<{ document: ScreenDocument; values?: Record<number, TagValue>; sampleMaxAge?: Record<number, number>; history?: Record<number, HistoryPoint[]>; alarmEvents?: AlarmEvent[]; alarmUnavailable?: boolean; alarmLimited?: boolean; historyUnavailable?: boolean; oeeUnavailable?: boolean; tagMeta?: Record<number, { name: string; unit: string }>; oee?: Record<number, OeeKpi>; editing?: boolean; zoom?: number; viewport?: { x: number; y: number; width: number; height: number } | null; selectedIds?: string[]; selectionBox?: ScreenRect | null; guides?: { vertical: number[]; horizontal: number[] } | null; library?: LibraryItem[]; libraryFailed?: boolean; canCommand?: (tagId: number | null) => boolean; controlBusy?: boolean; busyNodeIds?: string[]; commandFeedback?: Record<string, { state: CommandFeedbackState | 'pending' | 'ok'; text: string }>; recipeTemplates?: RecipeTemplate[]; recipes?: Recipe[]; canRecipe?: (templateId: number) => boolean; replayAt?: number | null; preview?: boolean; highlightTagIds?: number[]; lockouts?: Record<number, { kind: string; reason: string; placedBy?: string }[]>; renderTick?: number; onRenderCost?: (ms: number) => void }>(),
   { values: () => ({}), sampleMaxAge: () => ({}), history: () => ({}), alarmEvents: () => [], alarmUnavailable: false, alarmLimited: false, historyUnavailable: false, oeeUnavailable: false, tagMeta: () => ({}), oee: () => ({}), editing: false, zoom: 1, viewport: null, selectedIds: () => [], library: () => [], libraryFailed: false, busyNodeIds: () => [], highlightTagIds: () => [], commandFeedback: () => ({}), recipeTemplates: () => [], recipes: () => [], replayAt: null, preview: false, renderTick: 0 })
 const { locale } = useI18n()
+const hmiComponents = useHmiComponentsStore()
+const themeMode = ref<ThemeMode>(currentTheme())
+let disposeThemeChanged: (() => void) | undefined
+onMounted(() => {
+  void hmiComponents.ensure()
+  disposeThemeChanged = onThemeChanged(mode => { themeMode.value = mode })
+})
+onBeforeUnmount(() => disposeThemeChanged?.())
+function componentPackage(node: ScreenNode): HmiComponentPackageView | undefined {
+  return hmiComponents.resolve(node.componentKey, node.componentVersion)
+}
+function componentPackageError(node: ScreenNode): string {
+  if (!node.componentKey) return tr('hmiComponent.missingKey')
+  return tr('hmiComponent.missing', [node.componentKey, node.componentVersion ?? ''])
+}
 // 实测刷新耗时：值批次写入后到本帧 DOM 补丁完成的时间，供画面性能分析显示（只统计有回调时）。
 watch(() => props.renderTick, () => {
   if (!props.onRenderCost || typeof performance === 'undefined') return
@@ -376,6 +404,10 @@ const byId = computed(() => new Map(props.document.nodes.map(n => [n.id, n])))
 // 编辑时点中模板内部图元等同于点中实例。
 function owner(node: ScreenNode): ScreenNode { return props.editing && node.ownerId ? byId.value.get(node.ownerId) ?? node : node }
 function label(node: ScreenNode): string {
+  if (node.type === 'component') {
+    const pkg = componentPackage(node)
+    if (pkg) return hmiComponentNodeText(node, pkg.manifest, locale.value, props.values, props.tagMeta, themeMode.value) || pkg.manifest.name
+  }
   const text = node.texts?.[locale.value] || node.text
   // 图片地址不参与表达式替换；其余文本中的 ${变量名} 用画面变量或内置日期/时间替换。
   return node.type === 'image' ? text : resolveScreenText(text, props.document.variables, { date: clockDate.value, time: clockTime.value })
@@ -1050,6 +1082,8 @@ const dialTicks = computed(() => Array.from({ length: 11 }, (_, i) => {
 .recipe-pick button:disabled { opacity: .5; cursor: not-allowed; }
 .recipe-pick button:focus-visible, .recipe-pick select:focus-visible { outline: 2px solid var(--scada-accent); outline-offset: -2px; }
 .recipe-hint { color: #9fb3c8; font-size: 11px; overflow-wrap: anywhere; }
+.hmi-sdk-host { width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; }
+.hmi-sdk-missing { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 12px; border: 1px dashed #f59f00; border-radius: 8px; background: #1e293b; color: #fbbf24; font-size: 12px; text-align: center; overflow-wrap: anywhere; }
 .trend-hit { cursor: crosshair; }
 .table-sort { cursor: pointer; } .table-row { cursor: pointer; }
 .table-row .row-bg { pointer-events: all; }

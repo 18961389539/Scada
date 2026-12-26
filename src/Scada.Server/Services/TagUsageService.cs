@@ -622,6 +622,9 @@ public sealed class TagUsageService
             if (node.Bindings is not null)
                 foreach (var binding in node.Bindings.Where(binding => binding?.TagId == tagId))
                     components.Add(new(node.Id ?? "", node.Type ?? "", node.Text, "bindings.tagId"));
+            if (node.ComponentBindings is not null)
+                foreach (var binding in node.ComponentBindings.Where(binding => binding?.TagId == tagId))
+                    components.Add(new(node.Id ?? "", node.Type ?? "", node.Text, "componentBindings.tagId"));
         }
         return components;
     }
@@ -657,6 +660,9 @@ public sealed class TagUsageService
                 }
             if (node.Bindings is not null)
                 foreach (var binding in node.Bindings)
+                    if (binding?.TagId == oldTagId) { binding.TagId = newTagId; count++; }
+            if (node.ComponentBindings is not null)
+                foreach (var binding in node.ComponentBindings)
                     if (binding?.TagId == oldTagId) { binding.TagId = newTagId; count++; }
         }
         return (count, write);

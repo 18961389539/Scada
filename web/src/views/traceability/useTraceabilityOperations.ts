@@ -67,6 +67,7 @@ export function useTraceabilityOperations(options: TraceabilityOperationsOptions
         jobId: query.jobId,
         from: query.range?.[0]?.getTime(),
         to: query.range?.[1]?.getTime(),
+        status: query.status || undefined,
         page: nextPage,
         pageSize: 50
       })

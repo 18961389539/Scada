@@ -151,8 +151,16 @@ public class ProductionCountCorrection
     public double RejectDelta { get; set; }
     public double ScrapDelta { get; set; }
     public string Reason { get; set; } = "";
+    public string ReasonCode { get; set; } = "Other";
+    public string Status { get; set; } = CorrectionApprovalStatuses.Approved;
+    public bool RequiresApproval { get; set; }
+    public long? RuleVersionId { get; set; }
     public string CreatedBy { get; set; } = "";
     public long CreatedTs { get; set; }
+    public long UpdatedTs { get; set; }
+    public string? ApprovedBy { get; set; }
+    public long? ApprovedTs { get; set; }
+    public string? ApprovalNote { get; set; }
 }
 
 // 采集器上次采样快照（每产线一行），用于计算状态区间与计数器增量。

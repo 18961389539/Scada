@@ -8,7 +8,8 @@ namespace Scada.Collector.Observability;
 
 public sealed record CollectorLatencyPercentiles(string Protocol, int Samples, double P50Ms, double P95Ms, double P99Ms);
 public sealed record CollectorProtocolReliability(string Protocol, long Polls, long PollFailures, double ReadFailureRate,
-    long LostPoints, long Commands, long CommandFailures, long WriteDurationCount, double WriteDurationAvgMs);
+    long LostPoints, long Commands, long CommandFailures, long WriteDurationCount, double WriteDurationAvgMs,
+    long PollTimeouts = 0);
 
 /// <summary>
 /// 采集侧指标。诊断 DTO 只服务人看的面板，趋势与告警需要可聚合的时间序列：
@@ -53,7 +54,7 @@ public static class CollectorMetrics
 
     public static void PollFailed(ProtocolType protocol, CollectorErrorKind kind)
     {
-        Reliability.GetOrAdd(protocol, static _ => new()).Failures();
+        Reliability.GetOrAdd(protocol, static _ => new()).Failures(kind == CollectorErrorKind.Timeout);
         PollFailures.Add(1,
             new KeyValuePair<string, object?>("protocol", protocol.ToString()),
             new KeyValuePair<string, object?>("kind", kind.ToString()));
@@ -93,7 +94,8 @@ public static class CollectorMetrics
             var attempts = s.Polls + s.Failures;
             return new CollectorProtocolReliability(protocol.ToString(), s.Polls, s.Failures,
                 attempts == 0 ? 0 : s.Failures / (double)attempts, s.LostPoints, s.Commands, s.CommandFailures,
-                s.WriteDurationCount, s.WriteDurationCount == 0 ? 0 : s.WriteDurationSumMs / s.WriteDurationCount);
+                s.WriteDurationCount, s.WriteDurationCount == 0 ? 0 : s.WriteDurationSumMs / s.WriteDurationCount,
+                s.Timeouts);
         }).ToArray();
 
     public static IReadOnlyList<CollectorLatencyPercentiles> Snapshot()
@@ -145,9 +147,13 @@ public static class CollectorMetrics
 
     private sealed class ReliabilityState
     {
-        private long _polls, _failures, _lost, _commands, _commandFailures, _writeCount, _writeSumBits;
+        private long _polls, _failures, _timeouts, _lost, _commands, _commandFailures, _writeCount, _writeSumBits;
         public void Polls() => Interlocked.Increment(ref _polls);
-        public void Failures() => Interlocked.Increment(ref _failures);
+        public void Failures(bool timeout = false)
+        {
+            Interlocked.Increment(ref _failures);
+            if (timeout) Interlocked.Increment(ref _timeouts);
+        }
         public void Lost(int count) { if (count > 0) Interlocked.Add(ref _lost, count); }
         public void Command(bool success, double durationMs)
         {
@@ -164,12 +170,13 @@ public static class CollectorMetrics
         }
         public ReliabilitySnapshot Snapshot() => new(Interlocked.Read(ref _polls), Interlocked.Read(ref _failures),
             Interlocked.Read(ref _lost), Interlocked.Read(ref _commands), Interlocked.Read(ref _commandFailures),
-            Interlocked.Read(ref _writeCount), BitConverter.Int64BitsToDouble(Interlocked.Read(ref _writeSumBits)));
+            Interlocked.Read(ref _writeCount), BitConverter.Int64BitsToDouble(Interlocked.Read(ref _writeSumBits)),
+            Interlocked.Read(ref _timeouts));
     }
 
     private sealed record ReliabilitySnapshot(long Polls, long Failures, long LostPoints, long Commands,
-        long CommandFailures, long WriteDurationCount, double WriteDurationSumMs)
+        long CommandFailures, long WriteDurationCount, double WriteDurationSumMs, long Timeouts = 0)
     {
-        public static readonly ReliabilitySnapshot Empty = new(0, 0, 0, 0, 0, 0, 0);
+        public static readonly ReliabilitySnapshot Empty = new(0, 0, 0, 0, 0, 0, 0, 0);
     }
 }

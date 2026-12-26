@@ -6,7 +6,7 @@
 不超过 7 天读取 5 分钟聚合，更长区间读取小时聚合。调用方可用 `resolution=Raw|FiveMinute|Hour` 显式指定聚合级别（P1-6，别名 `5m/1h` 也可用；非法值返回 400）；显式 `Raw` 仍受 6 小时跨度限制，后台作业同样保留显式分辨率。每次最多 50 个测点、366 天、总计 20,000 个返回点。
 外部接口新增 `downsampled` 和 `pointLimit` 字段，原有 `resolution`、`series` 保持不变。
 
-SQLite 与 PostgreSQL（可选实验后端，见 [postgresql-history-operations.md](postgresql-history-operations.md)）的趋势读取均采用流式处理，不先把完整结果装入内存：PostgreSQL 用 Npgsql DataReader 逐行读取，归档月与在线分区多路归并只保留各源一行头，1000 万行实库验证见 P1-5 验收记录。按时间桶保留首尾、极小值和极大值；
+SQLite 与 PostgreSQL（显式可选后端，支持级别由生产可选准入证据决定，见 [postgresql-history-operations.md](postgresql-history-operations.md)；PostgreSQL 容量推荐表与标定方法见该手册 §10）的趋势读取均采用流式处理，不先把完整结果装入内存：PostgreSQL 用 Npgsql DataReader 逐行读取，归档月与在线分区多路归并只保留各源一行头，1000 万行实库验证见 P1-5 验收记录。按时间桶保留首尾、极小值和极大值；
 每桶另外保留坏质量/仿真采样的首尾点，避免坏质量断段或单点短尖峰在抽稀中丢失。
 这是趋势预览，不能代替完整质量区间分析。前端图表按绘图区像素宽度再做一次保峰抽稀，
 已做像素抽稀后不再交给 LTTB 二次抽稀，缩放前后峰值都可查。报告接口保持精确统计。

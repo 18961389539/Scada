@@ -124,4 +124,54 @@ public class OpcDaTests
         await Assert.ThrowsAsync<IOException>(() => d.ReadAsync(device, plan));
         Assert.False(d.IsConnected);
     }
+
+    [Fact]
+    public async Task FakeClientBatchReRegistrationAfterComFailureAndMaximumItemId()
+    {
+        var ts = new DateTime(2026, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        var fake = new FakeClient();
+        const int batch = 200;
+        for (var i = 0; i < batch; i++) fake.Items[$"Ch.Dev.Tag{i}"] = new(i + 0.5d, 0xC0, ts, 0);
+        var maxItemId = new string('I', 512);
+        fake.Items[maxItemId] = new(512.25d, 0xC0, ts, 0);
+
+        var device = D();
+        var validDevice = new Device { Name = "d", Protocol = ProtocolType.OpcDa, ProtocolOptions = "{\"progId\":\"Matrikon.OPC.Simulation.1\"}" };
+        Assert.Null(ConfigurationValidator.Tag(T(1, maxItemId, TagDataType.Float), validDevice));
+        Assert.Contains("512", ConfigurationValidator.Tag(T(1, maxItemId + "X", TagDataType.Float), validDevice));
+
+        var tags = Enumerable.Range(0, batch).Select(i => T(i + 1, $"Ch.Dev.Tag{i}", TagDataType.Double)).ToList();
+        tags.Add(T(9001, maxItemId, TagDataType.Float));
+        var plan = new ReadPlan { Tags = tags };
+
+        await using var d = new OpcDaDriver(() => fake, () => true);
+        await d.ConnectAsync(device);
+        var values = await d.ReadAsync(device, plan);
+        Assert.Equal(batch + 1, values.Count);
+        Assert.All(values, v => { Assert.Equal(TagQuality.Good, v.Quality); Assert.Equal(new DateTimeOffset(ts).ToUnixTimeMilliseconds(), v.SourceTs); });
+        for (var i = 0; i < batch; i++) Assert.Equal(i + 0.5, values[i].Value);
+        Assert.Equal(512.25, values[^1].Value);
+        Assert.Equal(1, fake.AddCalls);
+        await d.ReadAsync(device, plan);
+        Assert.Equal(1, fake.AddCalls); // 同连接内不重复注册
+
+        // 读取期间 COM/RPC 失败：驱动断开并丢弃注册缓存。
+        fake.ThrowOnRead = true;
+        var readError = await Assert.ThrowsAsync<IOException>(() => d.ReadAsync(device, plan));
+        Assert.Contains("OPC DA 读取失败", readError.Message);
+        Assert.False(d.IsConnected);
+        fake.ThrowOnRead = false;
+
+        // 重连后必须重新 AddItems，批量点位与 512 字符最大 ItemID 全部恢复；写命令同步恢复。
+        await d.ConnectAsync(device);
+        Assert.True(d.IsConnected);
+        values = await d.ReadAsync(device, plan);
+        Assert.Equal(batch + 1, values.Count);
+        Assert.Equal(2, fake.AddCalls);
+        Assert.All(values, v => Assert.Equal(TagQuality.Good, v.Quality));
+        Assert.Equal(512.25, values[^1].Value);
+        await d.WriteAsync(device, T(1, "Ch.Dev.Tag0", TagDataType.Double, true), 77);
+        Assert.Equal(77d, fake.Writes.Single().Value); // Double 映射为 VT_R8 的 double
+        Assert.Equal("Ch.Dev.Tag0", fake.Writes.Single().Id);
+    }
 }

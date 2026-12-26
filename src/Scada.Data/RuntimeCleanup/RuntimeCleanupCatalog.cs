@@ -48,6 +48,7 @@ public static class RuntimeCleanupCatalog
         Must<OeeCounterReset>("ProductionLine", "删除产线时清掉尚未消费的人工复位声明。", "OeeEndpoints.DeleteLine"),
         Must<OeeExcludedInterval>("ProductionLine", "删除产线时清掉采集异常排除区间。", "OeeEndpoints.DeleteLine"),
         Retain<OeeRollupState>("全局滚动水位（Id = 1），不能按产线删除。"),
+        Retain<BusinessRecomputeRun>("业务重算差异报告与输入/结果指纹，供规则变更追溯，不随配置删除清理。"),
         Must<SpcSample>("SpcChart", "删除控制图时清掉样本。", "SpcChartDelete"),
         Must<SpcBaseline>("SpcChart", "删除控制图时清掉控制限基线留档。", "SpcChartDelete"),
         Must<SpcViolation>("SpcChart", "删除控制图时清掉违例。", "SpcChartDelete"),

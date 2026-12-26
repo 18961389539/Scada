@@ -123,6 +123,12 @@ public sealed class ScreenNode
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? TableColumns { get; set; }
     // 图表显示选项与目标线。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ScreenChartOptions? ChartOptions { get; set; }
+    // SDK 组件实例：引用签名组件包提供的组件键，可固定版本、配置参数与多测点绑定。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ComponentKey { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ComponentVersion { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ScreenBinding>? ComponentBindings { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, JsonElement>? ComponentParams { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ComponentTheme { get; set; }
 }
 
 public sealed record ScreenPoint(double X, double Y);
@@ -215,7 +221,11 @@ public static class ScreenExpander
         var result = new ScreenDocument { SchemaVersion = document.SchemaVersion, Width = document.Width, Height = document.Height, Background = document.Background, Nodes = [], AllowExternalImages = document.AllowExternalImages, StyleClasses = document.StyleClasses, Variables = document.Variables, SourceVersions = document.SourceVersions };
         foreach (var node in document.Nodes ?? [])
         {
-            if (node?.Type != "template") { if (node is not null) result.Nodes.Add(node); continue; }
+            if (node?.Type != "template")
+            {
+                if (node is not null) result.Nodes.Add(node.Type == "component" ? CloneRuntimeFields(node) : node);
+                continue;
+            }
             // 隐藏的模板实例整棵不展开：运行时按 node.Hidden 过滤（ScreenCanvas），
             // 展开后实例节点本身消失，若继续展开内部图元，组态时隐藏的模板会在发布后整块显示出来。
             if (node.Hidden == true) continue;
@@ -496,6 +506,39 @@ public static partial class ScreenValidator
                             Add(id, "该图表类型不支持目标线");
                     }
                 }
+            }
+            if (node.Type == "component")
+            {
+                if (templateDocument) Add(id, "模板内暂不支持 SDK 组件");
+                if (string.IsNullOrWhiteSpace(node.ComponentKey)
+                    || !Regex.IsMatch(node.ComponentKey, @"^[a-z][a-z0-9._-]{1,63}$", RegexOptions.CultureInvariant))
+                    Add(id, "SDK 组件键无效");
+                if (node.ComponentVersion is not null && !HmiComponentVersions.IsValid(node.ComponentVersion))
+                    Add(id, "SDK 组件版本无效");
+                if (node.ComponentTheme is not null
+                    && !Regex.IsMatch(node.ComponentTheme, @"^[a-zA-Z][a-zA-Z0-9_-]{0,31}$", RegexOptions.CultureInvariant))
+                    Add(id, "SDK 组件主题名称无效");
+                var componentBindings = node.ComponentBindings ?? [];
+                if (componentBindings.Count > HmiComponentSdk.MaxBindings) Add(id, $"SDK 组件绑定最多 {HmiComponentSdk.MaxBindings} 个");
+                if (componentBindings.Any(b => b is null || b.Key is null || !KeyPattern().IsMatch(b.Key))
+                    || componentBindings.Select(b => b?.Key).Distinct(StringComparer.Ordinal).Count() != componentBindings.Count)
+                    Add(id, "SDK 组件绑定键无效或重复");
+                foreach (var binding in componentBindings.Where(b => b is not null))
+                    if (binding.TagId is int bindingTagId && (bindingTagId <= 0 || tags is not null && !tags.ContainsKey(bindingTagId)))
+                        Add(id, $"SDK 组件绑定 {binding.Key} 的测点不存在{MissingTagSuffix(bindingTagId)}", ScreenIssueCategories.MissingBinding);
+                if (node.ComponentParams is { } componentParams)
+                {
+                    if (componentParams.Count > HmiComponentSdk.MaxParams) Add(id, $"SDK 组件参数最多 {HmiComponentSdk.MaxParams} 个");
+                    if (componentParams.Any(pair => pair.Key is null || !KeyPattern().IsMatch(pair.Key)
+                        || pair.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+                        || pair.Value.ValueKind == JsonValueKind.String && (pair.Value.GetString()?.Length ?? 0) > 500))
+                        Add(id, "SDK 组件参数配置无效");
+                }
+            }
+            else if (node.ComponentKey is not null || node.ComponentVersion is not null || node.ComponentBindings is { Count: > 0 }
+                || node.ComponentParams is { Count: > 0 } || node.ComponentTheme is not null)
+            {
+                Add(id, "SDK 组件字段只能用于 component 图元");
             }
             if (ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Reset) && node.ResetMode is not (null or "alarms" or "tag")) Add(id, "复位模式不支持");
             if (ScreenNodeRegistry.Has(node.Type, ScreenNodeFeature.Silence) && node.SilenceMinutes is int silenceMinutes && silenceMinutes is < 1 or > 120) Add(id, "消音时长必须在 1 至 120 分钟之间");

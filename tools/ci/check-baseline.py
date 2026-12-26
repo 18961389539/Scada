@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """统一构建信息与文档基线门禁。
 
-1. 校验根目录 build-info.json 与迁移清单的三库 schema 条数一致；
+1. 校验根目录 build-info.json 与迁移清单的三库 schema 条数一致、sdk 与 global.json 一致；
 2. 扫描文档中的当前基线提交号，与 build-info.json 的 commit 不一致即失败；
 3. 明确标注为历史验收时点/历史记录的文档可保留旧提交号，但不会被当成当前基线。
 """
@@ -87,12 +87,28 @@ def validate_build_info(root: Path, errors: list[str]) -> dict | None:
     except Exception:  # noqa: BLE001
         errors.append("build-info.json 的 buildTime 必须是 ISO 8601 时间")
 
+    sdk_path = root / "global.json"
+    if not sdk_path.is_file():
+        errors.append("缺少 global.json（无法校验 build-info.json 的 sdk）")
+    else:
+        try:
+            expected_sdk = str(load_json(sdk_path).get("sdk", {}).get("version", "")).strip()
+            if not expected_sdk:
+                errors.append("global.json 缺少 sdk.version")
+            elif info.get("sdk") != expected_sdk:
+                errors.append(
+                    f"build-info.json sdk={info.get('sdk') or '(缺失)'} 与 global.json ({expected_sdk}) 不一致"
+                )
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"global.json 无法解析：{exc}")
+
     manifest_path = root / "tools/migration-baseline/manifest.json"
-    if not manifest_path.is_file() and not (root / ".git").exists():
+    if not manifest_path.is_file():
         errors.append("缺少 tools/migration-baseline/manifest.json")
         return info
     try:
-        manifest = load_migration_manifest(root, commit if isinstance(commit, str) else "")
+        # 以当前工作树迁移清单为准；CI 检出提交后工作树与该提交一致，本地未提交迁移需先同步 build-info。
+        manifest = load_json(manifest_path)
         schema = info.get("schema") or {}
         for key, context in (("config", "Config"), ("runtime", "Runtime"), ("history", "History")):
             declared = str(schema.get(key, ""))

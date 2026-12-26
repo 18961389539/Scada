@@ -228,4 +228,82 @@ public class Iec104Tests
         var unknown = await Assert.ThrowsAsync<IOException>(() => driver.WriteAsync(device, step, 0));
         Assert.Contains("结果未知", unknown.Message);
     }
+
+    [Fact]
+    public async Task LargeBatchAtMaximumIoaRefreshesAfterLinkDropAndReconnect()
+    {
+        // 最大 24 位信息对象地址 16777215 可配置，16777216 越界。
+        Assert.True(Iec104Address.TryParse("M_SP:16777215;cmd=C_SC:16777215", out var maxAddress, out var addrError), addrError);
+        Assert.Equal(16_777_215, maxAddress.Ioa);
+        Assert.Equal(16_777_215, maxAddress.CommandIoa);
+        Assert.False(Iec104Address.TryParse("M_SP:16777216", out _, out var tooLarge));
+        Assert.Contains("16777215", tooLarge);
+
+        await using var rtu = new Iec104Simulator();
+        const int batch = 260;
+        const int maxIoa = 16_777_215;
+        for (var i = 1; i <= batch; i++) rtu.Image.Add((M_SP_NA, i, [(byte)(i % 2)]));
+        rtu.Image.Add((M_ME_NC, maxIoa, Iec104Simulator.Float(1.25f)));
+        rtu.Image.Add((M_SP_NA, maxIoa, [0x01]));
+        var ts = new DateTime(2026, 3, 4, 5, 6, 7, 890, DateTimeKind.Utc);
+        var device = D(rtu.Port);
+        await using var driver = new Iec104Driver();
+        var beforeConnectMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await driver.ConnectAsync(device);
+
+        var tags = new List<Tag>();
+        for (var i = 1; i <= batch; i++) tags.Add(T(i, $"M_SP:{i}", TagDataType.Bool));
+        tags.Add(T(9001, $"M_ME_NC:{maxIoa}", TagDataType.Float));
+        tags.Add(T(9002, $"M_SP:{maxIoa}", TagDataType.Bool));
+        var plan = new ReadPlan { Tags = tags };
+
+        // 冷启动总召：260 个遥信 + 最大地址遥测/遥信全部进入缓存。
+        var v = (await Eventually(() => driver.ReadAsync(device, plan), _ => driver.GeneralInterrogationComplete)).ToDictionary(x => x.TagId);
+        Assert.All(Enumerable.Range(1, batch), i =>
+        {
+            Assert.Equal(i % 2, v[i].Value);
+            Assert.Equal(TagQuality.Good, v[i].Quality);
+            // 不带时标的 M_SP_NA 由采集层打本地接收时间，而不是留空。
+            Assert.InRange(v[i].SourceTs!.Value, beforeConnectMs - 2000, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 2000);
+        });
+        Assert.Equal(1.25, v[9001].Value);
+        Assert.Equal(TagQuality.Good, v[9001].Quality);
+        Assert.Equal(1, v[9002].Value);
+
+        // 最大 IOA 的带时标自发上送（CP56Time2a）+ SQ=1 顺序信息体一次刷新 50 个遥信。
+        await rtu.Send(M_ME_TF, CotSpont, maxIoa, [.. Iec104Simulator.Float(7.5f)[..5], .. Iec104Codec.Cp56(ts)]);
+        await rtu.SendSequence(M_SP_NA, CotSpont, 1, [.. Enumerable.Range(1, 50).Select(i => new byte[] { (byte)((i + 1) % 2) })]);
+        v = (await Eventually(() => driver.ReadAsync(device, plan),
+            x => x.Single(y => y.TagId == 9001).Value == 7.5 && x.Single(y => y.TagId == 1).Value == 0)).ToDictionary(x => x.TagId);
+        Assert.Equal(new DateTimeOffset(ts).ToUnixTimeMilliseconds(), v[9001].SourceTs);
+        Assert.All(Enumerable.Range(1, 50), i => Assert.Equal((i + 1) % 2, v[i].Value));
+
+        // 最大 IOA 的遥控命令：SBO 选择/执行都带 16777215。
+        await driver.WriteAsync(device, T(9003, $"M_SP:{maxIoa};cmd=C_SC:{maxIoa}", TagDataType.Bool, true), 1);
+        var maxCommands = rtu.Received.Where(x => x.TypeId == C_SC_NA && x.Objects[0].Ioa == maxIoa).ToArray();
+        Assert.Equal(2, maxCommands.Length);
+        Assert.Equal(0x81, maxCommands[0].Objects[0].Element[0]);
+        Assert.Equal(0x01, maxCommands[1].Objects[0].Element[0]);
+
+        // 链路断开：驱动由接收循环判离线，断线期间读取直接报错。
+        var interrogationsBefore = rtu.Received.Count(x => x.TypeId == C_IC_NA);
+        rtu.Image.Clear();
+        for (var i = 1; i <= batch; i++) rtu.Image.Add((M_SP_NA, i, [0x01]));
+        rtu.Image.Add((M_ME_NC, maxIoa, Iec104Simulator.Float(9.5f)));
+        rtu.Image.Add((M_SP_NA, maxIoa, [0x00]));
+        rtu.Drop();
+        Assert.False(await Eventually(() => Task.FromResult(driver.IsConnected), x => !x, 5000));
+        await Assert.ThrowsAsync<IOException>(() => driver.ReadAsync(device, plan));
+
+        // 重连：STARTDT 后重新总召，缓存整体刷新为新一代数值，最大 IOA 同样刷新。
+        await driver.ConnectAsync(device);
+        Assert.True(driver.IsConnected);
+        v = (await Eventually(() => driver.ReadAsync(device, plan),
+            x => driver.GeneralInterrogationComplete && x.Single(y => y.TagId == 9001).Value == 9.5)).ToDictionary(x => x.TagId);
+        Assert.All(Enumerable.Range(1, batch), i => Assert.Equal(1, v[i].Value));
+        Assert.Equal(9.5, v[9001].Value);
+        Assert.Equal(TagQuality.Good, v[9001].Quality);
+        Assert.Equal(0, v[9002].Value);
+        Assert.True(rtu.Received.Count(x => x.TypeId == C_IC_NA) > interrogationsBefore);
+    }
 }

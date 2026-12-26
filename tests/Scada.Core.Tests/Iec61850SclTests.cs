@@ -153,6 +153,58 @@ public class Iec61850SclTests
         Assert.Equal("ok", text.Text);
     }
 
+    [Fact]
+    public void RejectsDtdExternalEntitiesAndMalformedXml()
+    {
+        const string dtd = """
+            <?xml version="1.0"?>
+            <!DOCTYPE SCL [<!ENTITY xxe SYSTEM "file:///c:/windows/win.ini">]>
+            <SCL><IED name="IED1">&xxe;</IED></SCL>
+            """;
+        Assert.False(Iec61850Scl.TryParse(dtd, out _, out var dtdError));
+        Assert.Contains("无法解析", dtdError);
+
+        const string externalDtd = """<?xml version="1.0"?><!DOCTYPE SCL SYSTEM "http://127.0.0.1:1/evil.dtd"><SCL><IED name="IED1"/></SCL>""";
+        Assert.False(Iec61850Scl.TryParse(externalDtd, out _, out var externalError));
+        Assert.Contains("无法解析", externalError);
+
+        // 截断、标签不匹配、非 SCL 根元素、重复 IED 名称（不区分大小写）均拒绝并给出可定位的错误。
+        Assert.False(Iec61850Scl.TryParse("<SCL><IED name=\"IED1\"><AccessPoint name=\"S1\">", out _, out var truncated));
+        Assert.Contains("无法解析", truncated);
+        Assert.False(Iec61850Scl.TryParse("<SCL><IED name=\"IED1\"></SCL>", out _, out var mismatched));
+        Assert.Contains("无法解析", mismatched);
+        Assert.False(Iec61850Scl.TryParse("<SCL><IED name=\"IED1\"/><IED name=\"ied1\"/></SCL>", out _, out var duplicate));
+        Assert.Contains("重复", duplicate);
+    }
+
+    [Fact]
+    public void RejectsExcessiveNestingDepthAndElementCount()
+    {
+        // 超过 MaxXmlDepth 的深层嵌套：在 DOM 构建前由 XmlReader 预扫描拒绝，不会递归爆栈。
+        var deep = new StringBuilder("<SCL><IED name=\"IED1\">");
+        var levels = Iec61850Scl.MaxXmlDepth + 5;
+        for (var i = 0; i < levels; i++) deep.Append("<a>");
+        for (var i = 0; i < levels; i++) deep.Append("</a>");
+        deep.Append("</IED></SCL>");
+        Assert.False(Iec61850Scl.TryParse(deep.ToString(), out _, out var depthError));
+        Assert.Contains("嵌套层级", depthError);
+
+        // 刚好在上限内的深度可以正常解析（无 LN/模板，得到空属性集而不是错误）。
+        var okDepth = new StringBuilder("<SCL><IED name=\"IED1\">");
+        for (var i = 0; i < Iec61850Scl.MaxXmlDepth - 2; i++) okDepth.Append("<a>");
+        for (var i = 0; i < Iec61850Scl.MaxXmlDepth - 2; i++) okDepth.Append("</a>");
+        okDepth.Append("</IED></SCL>");
+        Assert.True(Iec61850Scl.TryParse(okDepth.ToString(), out var depthDoc, out var okDepthError), okDepthError);
+        Assert.Equal(["IED1"], depthDoc.IedNames);
+
+        // 超过 MaxXmlElements 的元素轰炸同样在预扫描阶段拒绝。
+        var flood = new StringBuilder("<SCL><IED name=\"IED1\">");
+        for (var i = 0; i < Iec61850Scl.MaxXmlElements; i++) flood.Append("<a/>");
+        flood.Append("</IED></SCL>");
+        Assert.False(Iec61850Scl.TryParse(flood.ToString(), out _, out var countError));
+        Assert.Contains("元素数量", countError);
+    }
+
     private sealed class CountingStream : Stream
     {
         public int ReadBytes { get; private set; }

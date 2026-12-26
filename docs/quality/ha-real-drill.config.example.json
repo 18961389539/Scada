@@ -1,0 +1,90 @@
+{
+  "id": "HA-REAL-SITE-20261226",
+  "operator": "请填写现场执行人",
+  "witnessPerson": "请填写现场见证人",
+  "nodes": {
+    "a": {
+      "url": "https://scada-a.example.internal:5080",
+      "kill": {
+        "manual": true,
+        "instruction": "在当前节点 A 停止 SCADA 服务或进程，并确保演练期间不会被服务管理器自动拉起；保持管理网可访问以便演练工具等待租约过期。完成后按 Enter。"
+      },
+      "start": {
+        "manual": true,
+        "instruction": "在节点 A 启动 SCADA 服务并确认恢复监听。完成后按 Enter。"
+      },
+      "isolate": {
+        "manual": true,
+        "instruction": "在节点 A 阻断到节点 B 对等 HTTPS 端口以及到共享见证目录所在主机的存储流量（NFS 2049/SMB 445 等），保留 SSH/管理工具访问和节点 B 的双向往返阻断。不要改应用配置。完成后按 Enter。"
+      },
+      "heal": {
+        "manual": true,
+        "instruction": "移除节点 A 上刚才为演练添加的全部临时防火墙/路由阻断规则，确认到节点 B 与见证目录恢复可达。完成后按 Enter。"
+      },
+      "seedPendingCommand": {
+        "manual": true,
+        "instruction": "仅在节点 A 当前为主机时执行：python3 seed-ha-pending-command.py --db <runtime.db> --command-id {{pendingCommandId}} --device-id {{controlDeviceId}} --tag-id {{controlTagId}} --value {{controlValue}} --user-id {{reviewUserId}} --user-name {{reviewUserName}}。该记录仅用于演练，不触发设备写入。完成后按 Enter。"
+      }
+    },
+    "b": {
+      "url": "https://scada-b.example.internal:5080",
+      "kill": {
+        "manual": true,
+        "instruction": "在当前节点 B 停止 SCADA 服务或进程，并确保演练期间不会被服务管理器自动拉起；保持管理网可访问以便演练工具等待租约过期。完成后按 Enter。"
+      },
+      "start": {
+        "manual": true,
+        "instruction": "在节点 B 启动 SCADA 服务并确认恢复监听。完成后按 Enter。"
+      },
+      "isolate": {
+        "manual": true,
+        "instruction": "在节点 B 阻断到节点 A 对等 HTTPS 端口以及到共享见证目录所在主机的存储流量（NFS 2049/SMB 445 等），保留 SSH/管理工具访问和节点 A 的双向往返阻断。不要改应用配置。完成后按 Enter。"
+      },
+      "heal": {
+        "manual": true,
+        "instruction": "移除节点 B 上刚才为演练添加的全部临时防火墙/路由阻断规则，确认到节点 A 与见证目录恢复可达。完成后按 Enter。"
+      },
+      "seedPendingCommand": {
+        "manual": true,
+        "instruction": "仅在节点 B 当前为主机时执行：python3 seed-ha-pending-command.py --db <runtime.db> --command-id {{pendingCommandId}} --device-id {{controlDeviceId}} --tag-id {{controlTagId}} --value {{controlValue}} --user-id {{reviewUserId}} --user-name {{reviewUserName}}。该记录仅用于演练，不触发设备写入。完成后按 Enter。"
+      }
+    }
+  },
+  "actions": {
+    "breakWitness": {
+      "manual": true,
+      "instruction": "在第三故障域的共享见证存储上使两台节点均无法打开见证目录（例如临时拒绝两台服务账号的共享权限或 chmod 000 目录且父目录不可由其重建）；不要只断一台。完成后按 Enter。"
+    },
+    "restoreWitness": {
+      "manual": true,
+      "instruction": "恢复共享见证目录的原始权限/挂载与独占锁语义，确认 lease.json/lease.lock 可读写且不是符号链接。完成后按 Enter。"
+    }
+  },
+  "auth": {
+    "username": "admin",
+    "passwordEnv": "SCADA_HA_DRILL_PASSWORD"
+  },
+  "control": {
+    "tagId": 1234,
+    "value": 1,
+    "confirmed": true
+  },
+  "review": {
+    "result": "not_executed",
+    "note": "真实双机演练注入的未执行测试命令；现场已确认无设备动作"
+  },
+  "historyProbe": {
+    "tagIds": [
+      1234
+    ],
+    "lookbackMs": 900000
+  },
+  "options": {
+    "pollIntervalMs": 300,
+    "leaseTimeoutMs": 90000,
+    "recoveryTimeoutMs": 90000,
+    "commandReplicationTimeoutMs": 30000,
+    "requestTimeoutMs": 15000,
+    "settleMs": 1000
+  }
+}

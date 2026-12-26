@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Scada.Engine.Health;
 using Scada.Engine.Maintenance;
 
@@ -33,7 +34,12 @@ public sealed record WorkerHealthEntry(
     int QueueDepth,
     long LastSuccessTs,
     long LastFailureTs,
-    string? LastError);
+    string? LastError,
+    string? RunbookId = null,
+    string? RunbookUrl = null,
+    string? SuggestedAction = null,
+    string? TraceId = null,
+    string? DiagnosticBundleUrl = null);
 
 public sealed record WorkerHealthSnapshot(
     long GeneratedTs,
@@ -66,6 +72,7 @@ public sealed class WorkerHealthRegistry : IHealthContributor
         public long LastFailureTs { get; set; }
         public long OpenedTs { get; set; }
         public string? LastError { get; set; }
+        public string? LastTraceId { get; set; }
         public int SafeStopCalls { get; set; }
     }
 
@@ -97,6 +104,9 @@ public sealed class WorkerHealthRegistry : IHealthContributor
         state.ConsecutiveFailures++;
         state.LastFailureTs = now;
         state.LastError = error;
+        state.LastTraceId = Activity.Current is { TraceId: var trace } && trace != default
+            ? trace.ToHexString()
+            : ActivityTraceId.CreateRandom().ToHexString();
         if (state.ConsecutiveFailures >= state.RetryLimit)
         {
             if (state.Status != WorkerHealthStatus.CircuitOpen) state.OpenedTs = now;
@@ -147,9 +157,12 @@ public sealed class WorkerHealthRegistry : IHealthContributor
             // 仍未连续成功前 CoreReady 保持降级，直到下一次成功更新。
             if (state.Status == WorkerHealthStatus.CircuitOpen && now - state.OpenedTs > (long)CircuitCooldown.TotalMilliseconds)
                 state.Status = WorkerHealthStatus.Degraded;
+            var runbook = OperationalRunbooks.ForWorker(state.Name);
+            var action = $"查看 /api/workers/health 与诊断包中该 Worker 的 LastError/TraceId，修复根因后等待冷却自动半开；核心安全路径故障时保持设备安全状态，不要重复下发控制。";
             return new WorkerHealthEntry(state.Name, state.Tier, state.Status, state.FailureCount,
                 state.ConsecutiveFailures, state.RetryLimit, state.QueueCapacity, state.QueueDepth,
-                state.LastSuccessTs, state.LastFailureTs, state.LastError);
+                state.LastSuccessTs, state.LastFailureTs, state.LastError,
+                runbook.Id, runbook.Url, action, state.LastTraceId, OperationalRunbooks.DiagnosticBundleUrl);
         }).OrderBy(x => x.Tier).ThenBy(x => x.Name, StringComparer.Ordinal).ToArray();
         var failedCore = entries.Where(x => IsCoreFailure(x)).Select(x => x.Name).ToArray();
         return new WorkerHealthSnapshot(now, failedCore.Length == 0, failedCore, entries);
@@ -161,12 +174,20 @@ public sealed class WorkerHealthRegistry : IHealthContributor
         foreach (var worker in snapshot.Workers)
         {
             if (worker.Status == WorkerHealthStatus.CircuitOpen)
+            {
+                var runbook = OperationalRunbooks.ForWorker(worker.Name);
                 yield return new SystemWarning($"worker_{worker.Name.ToLowerInvariant()}_circuit_open",
-                    $"后台服务 {worker.Name} 已进入熔断（连续失败 {worker.ConsecutiveFailures} 次）：{worker.LastError}",
-                    worker.Tier == WorkerTier.CoreSafety ? "error" : "warning");
+                    $"后台服务 {worker.Name} 已进入熔断（连续失败 {worker.ConsecutiveFailures} 次）：{worker.LastError}；处置建议：{worker.SuggestedAction}；处理手册：{runbook.Url}",
+                    worker.Tier == WorkerTier.CoreSafety ? "error" : "warning",
+                    worker.RunbookId, worker.RunbookUrl, worker.SuggestedAction, worker.TraceId, OperationalRunbooks.DiagnosticBundleUrl);
+            }
             else if (worker.Tier == WorkerTier.CoreData && worker.QueueCapacity > 0 && worker.QueueDepth >= worker.QueueCapacity)
+            {
+                var runbook = OperationalRunbooks.ForWorker(worker.Name, "queue_full");
                 yield return new SystemWarning($"worker_{worker.Name.ToLowerInvariant()}_queue_full",
-                    $"后台服务 {worker.Name} 队列已满（{worker.QueueDepth}/{worker.QueueCapacity}）");
+                    $"后台服务 {worker.Name} 队列已满（{worker.QueueDepth}/{worker.QueueCapacity}）；处置建议：排查下游消费/数据库/网络是否变慢并查看对应模块手册；处理手册：{runbook.Url}",
+                    "warning", runbook.Id, runbook.Url, runbook.SuggestedAction, worker.TraceId, OperationalRunbooks.DiagnosticBundleUrl);
+            }
         }
     }
 

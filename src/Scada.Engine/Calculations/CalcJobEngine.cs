@@ -107,8 +107,14 @@ public sealed class CalcJobEngine(
     ICSharpScriptLicense? license = null,
     CalculationExplanationStore? explanations = null,
     IFactoryCalendar? calendar = null,
-    IReplayEventSink? replaySink = null) : BackgroundService, IHealthContributor
+    IReplayEventSink? replaySink = null,
+    IOptions<CSharpScriptOptions>? scriptOptions = null) : BackgroundService, IHealthContributor
 {
+    private sealed record PublicationSecuritySnapshot(
+        long Id, int JobId, long Revision, string ReadTags, string WriteTags, string Libraries,
+        string LibraryVersions, string ScriptHash, string LibraryHash, string Signature,
+        string SigningKeyId, string ApprovalStatus, string Approver, long? ApprovedTs);
+
     private sealed class Running
     {
         public required CalcJob Job;
@@ -143,6 +149,81 @@ public sealed class CalcJobEngine(
         private Task? _execution;
         public Task? Execution { get => Volatile.Read(ref _execution); set => Volatile.Write(ref _execution, value); }
         public string? StateProblem;
+        public PublicationSecuritySnapshot? PublicationSecurity;
+        public string? ScriptHash;
+        public string? InputDigest;
+        public string? OutputDigest;
+        public string? ApprovalStatus;
+        public bool SignatureVerified;
+    }
+
+    private readonly CSharpScriptOptions? _scriptOptions = scriptOptions?.Value ?? (csharp as CSharpScriptHost)?.ScriptOptions;
+    private readonly string[] _scriptVerificationKeys = BuildScriptVerificationKeys(
+        scriptOptions?.Value ?? (csharp as CSharpScriptHost)?.ScriptOptions);
+    public bool RequiresSignedExecution => _scriptOptions?.RequireScriptSignature == true;
+
+    private static string[] BuildScriptVerificationKeys(CSharpScriptOptions? options)
+    {
+        var keys = new List<string>(options?.ScriptTrustedPublicKeys?.Where(key => !string.IsNullOrWhiteSpace(key)) ?? []);
+        if (!string.IsNullOrWhiteSpace(options?.ScriptSigningPrivateKeyPath))
+        {
+            try { keys.Add(ScriptPublicationSignature.PublicKeyFromPrivate(File.ReadAllText(options.ScriptSigningPrivateKeyPath))); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or System.Security.Cryptography.CryptographicException or ArgumentException) { }
+        }
+        return keys.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    public void ProtectPublication(CalcJobPublication row, int jobId)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        row.ScriptHash = ScriptAuditDigest.HashText(row.Script);
+        row.LibraryHash = ScriptAuditDigest.HashText(row.LibrarySource);
+        row.ApprovalStatus = string.IsNullOrWhiteSpace(row.Approver) || row.ApprovedTs is null
+            ? ScriptPublicationSignature.ApprovalStatusPending
+            : ScriptPublicationSignature.ApprovalStatusApproved;
+        if (row.ApprovalStatus != ScriptPublicationSignature.ApprovalStatusApproved) return;
+        var keyPath = _scriptOptions?.ScriptSigningPrivateKeyPath;
+        if (string.IsNullOrWhiteSpace(keyPath))
+        {
+            if (RequiresSignedExecution)
+                throw new CSharpScriptException("config", "已要求脚本签名，但未配置 ScriptSigningPrivateKeyPath。");
+            return;
+        }
+        string privateKey;
+        try { privateKey = File.ReadAllText(keyPath); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new CSharpScriptException("config", "无法读取脚本签名私钥：" + exception.Message);
+        }
+        var manifest = new ScriptPublicationManifest(jobId, row.Revision, row.ScriptHash, row.LibraryHash,
+            row.ReadTags, row.WriteTags, row.Libraries, row.LibraryVersions, row.Approver, row.ApprovedTs ?? 0);
+        try { row.Signature = ScriptPublicationSignature.Sign(manifest, privateKey); }
+        catch (Exception exception) when (exception is System.Security.Cryptography.CryptographicException or ArgumentException or FormatException)
+        {
+            throw new CSharpScriptException("config", "脚本签名失败：" + exception.Message);
+        }
+        row.SigningKeyId = string.IsNullOrWhiteSpace(_scriptOptions?.ScriptSigningKeyId)
+            ? ScriptPublicationSignature.DefaultSigningKeyId : _scriptOptions!.ScriptSigningKeyId;
+    }
+
+    private bool VerifyPublication(CalcJob job, PublicationSecuritySnapshot? publication)
+    {
+        if (publication is null || publication.JobId != job.Id || publication.Revision != job.PublishedRevision
+            || publication.ScriptHash.Length == 0 || publication.LibraryHash.Length == 0) return false;
+        if (!string.Equals(ScriptAuditDigest.HashText(job.PublishedScript), publication.ScriptHash, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(ScriptAuditDigest.HashText(job.PublishedLibrarySource), publication.LibraryHash, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(job.PublishedReadTags, publication.ReadTags, StringComparison.Ordinal)
+            || !string.Equals(job.PublishedWriteTags, publication.WriteTags, StringComparison.Ordinal)
+            || !string.Equals(job.PublishedLibraries, publication.Libraries, StringComparison.Ordinal)) return false;
+        if (!RequiresSignedExecution) return true;
+        if (!string.Equals(publication.ApprovalStatus, ScriptPublicationSignature.ApprovalStatusApproved, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(publication.Approver) || publication.ApprovedTs is null or <= 0
+            || string.IsNullOrWhiteSpace(publication.Signature)) return false;
+        var manifest = new ScriptPublicationManifest(publication.JobId, publication.Revision,
+            publication.ScriptHash, publication.LibraryHash, publication.ReadTags, publication.WriteTags,
+            publication.Libraries, publication.LibraryVersions, publication.Approver, publication.ApprovedTs ?? 0);
+        return ScriptPublicationSignature.Verify(manifest, publication.Signature, _scriptVerificationKeys);
     }
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -243,8 +324,15 @@ public sealed class CalcJobEngine(
         var outputs = await db.Tags.AsNoTracking().Where(x => x.Kind == TagKind.Derived && x.JobId != null)
             .Select(x => new { x.Id, JobId = x.JobId!.Value, x.JobOutput }).ToListAsync(ct);
         var catalog = await ScriptCatalogAsync(db, ct);
-        var publications = await db.CalcJobPublications.AsNoTracking()
-            .Select(x => new { x.JobId, x.Id, x.Revision, x.LibraryVersions }).ToListAsync(ct);
+        var publicationRows = await db.CalcJobPublications.AsNoTracking()
+            .Select(x => new
+            {
+                x.Id, x.JobId, x.Revision, x.ReadTags, x.WriteTags, x.Libraries, x.LibraryVersions,
+                x.ScriptHash, x.LibraryHash, x.Signature, x.SigningKeyId, x.ApprovalStatus, x.Approver, x.ApprovedTs
+            }).ToListAsync(ct);
+        var publications = publicationRows.Select(x => new PublicationSecuritySnapshot(
+            x.Id, x.JobId, x.Revision, x.ReadTags, x.WriteTags, x.Libraries, x.LibraryVersions,
+            x.ScriptHash, x.LibraryHash, x.Signature, x.SigningKeyId, x.ApprovalStatus, x.Approver, x.ApprovedTs)).ToList();
         foreach (var removed in _jobs.Keys.Where(id => jobs.All(j => j.Id != id)).ToList())
             if (_jobs[removed].Execution is not null) _reload = true;
             else { _jobs.Remove(removed); _areaTags.TryRemove(removed, out _); }
@@ -297,6 +385,7 @@ public sealed class CalcJobEngine(
             var publication = publications.Where(x => x.JobId == job.Id && x.Revision == job.PublishedRevision)
                 .OrderByDescending(x => x.Id).FirstOrDefault();
             running.PublicationId = publication?.Id;
+            running.PublicationSecurity = publication;
             running.LibraryVersions = publication?.LibraryVersions ?? "";
             if (job.IsScript && job.PublishedRevision == 0) running.Error = "脚本尚未发布";
             if (isNew && restoredError is not null) running.Error ??= restoredError;
@@ -353,7 +442,8 @@ public sealed class CalcJobEngine(
         var names = await LookupNamesAsync(ids.Concat(writes), ct);
         var plant = await PlantContextAsync(job, now, ct);
         var finiteArgument = argument is double value && double.IsFinite(value) ? value : (double?)null;
-        var reply = await csharp.RunAsync(new("", "run", job.Script, inputs, writes, now, job.IntervalMs / 1000d, names, plant.History, plant.Alarms, finiteArgument, job.PublishedLibrarySource), ct);
+        var reply = await csharp.RunAsync(new CSharpScriptRequest("", "run", job.Script, inputs, writes, now, job.IntervalMs / 1000d,
+            names, plant.History, plant.Alarms, finiteArgument, job.PublishedLibrarySource) { PreviewOnly = true }, ct);
         var samples = ids.Select(id =>
         {
             var input = inputs[id];
@@ -481,6 +571,7 @@ public sealed class CalcJobEngine(
             State = JsonSerializer.Deserialize<JobRuntimeState>(JsonSerializer.Serialize(original.State))!,
             IdentityProblem = original.IdentityProblem, IdentityCheckedTs = original.IdentityCheckedTs, StateProblem = original.StateProblem,
             InvokeArgument = original.InvokeArgument, PublicationId = original.PublicationId, LibraryVersions = original.LibraryVersions,
+            PublicationSecurity = original.PublicationSecurity,
             LastTerminationReason = original.LastTerminationReason, LastPolicyVersion = original.LastPolicyVersion, LastExecutorVersion = original.LastExecutorVersion,
             TaskState = original.TaskState, ErrorCode = original.ErrorCode, CorrelationId = original.CorrelationId };
         // 副本沿用同一来源代次与序号基线：脚本执行期间产出的值仍属于同一运行实例，
@@ -666,6 +757,11 @@ public sealed class CalcJobEngine(
         if (running.IdentityProblem is not null) throw new TagExpressionException("执行身份无效：" + running.IdentityProblem);
         var maxAge = Math.Max(1, job.MaxGapSec) * 1000L;
         var inputs = CalcScript.ParseIds(job.ReadTags).ToDictionary(id => id, id => Capture(cache.Get(id), now, maxAge));
+        running.ScriptHash = ScriptAuditDigest.HashText(job.PublishedScript);
+        running.InputDigest = ScriptAuditDigest.Digest(inputs);
+        running.OutputDigest = ScriptAuditDigest.EmptyOutputs;
+        running.ApprovalStatus = "NotRequired";
+        running.SignatureVerified = false;
         if (inputs.Values.Any(input => input.Simulated)) running.State.PeriodIncludesSimulation = true;
         double Read(int id)
         {
@@ -688,12 +784,48 @@ public sealed class CalcJobEngine(
             var plant = await PlantContextAsync(job, now, ct);
             if (plant.History.Values.Any(points => points.Any(point => point.Simulated))) running.State.PeriodIncludesSimulation = true;
             var argument = running.InvokeArgument;
+            var request = new CSharpScriptRequest("", "run", job.Script, inputs, writeTags, now, builtIns["dt"],
+                running.TagNames, plant.History, plant.Alarms, argument, job.PublishedLibrarySource);
+            running.ScriptHash = ScriptAuditDigest.HashText(job.PublishedScript);
+            running.InputDigest = ScriptAuditDigest.DigestInputs(request);
+            running.OutputDigest = ScriptAuditDigest.EmptyOutputs;
+            running.ApprovalStatus = running.PublicationSecurity?.ApprovalStatus ?? "Missing";
+            running.SignatureVerified = false;
+            if (RequiresSignedExecution || running.PublicationSecurity is { ScriptHash.Length: > 0 })
+            {
+                if (!VerifyPublication(job, running.PublicationSecurity))
+                    throw new CSharpScriptException("policy", "脚本发布签名、脚本哈希或审批状态校验失败，拒绝执行。",
+                        ScriptTerminationReasons.PolicyRejected);
+                if (RequiresSignedExecution && running.PublicationSecurity is { } publication)
+                {
+                    running.SignatureVerified = true;
+                    request = request with
+                    {
+                        RequireSignedExecution = true,
+                        JobId = job.Id,
+                        ScriptRevision = job.PublishedRevision,
+                        PublicationId = publication.Id,
+                        ScriptHash = publication.ScriptHash,
+                        LibraryHash = publication.LibraryHash,
+                        ScriptSignature = publication.Signature,
+                        SigningKeyId = publication.SigningKeyId,
+                        ApprovalStatus = publication.ApprovalStatus,
+                        ApprovedBy = publication.Approver,
+                        ApprovedTs = publication.ApprovedTs ?? 0,
+                        ApprovedReadTags = job.PublishedReadTags,
+                        ApprovedWriteTags = job.PublishedWriteTags,
+                        ApprovedLibraries = job.PublishedLibraries,
+                        LibraryVersions = publication.LibraryVersions
+                    };
+                }
+            }
             var watch = Stopwatch.StartNew();
             CSharpScriptReply result;
             try
             {
-                result = await csharp.RunAsync(new("", "run", job.Script, inputs, writeTags, now, builtIns["dt"], running.TagNames, plant.History, plant.Alarms, argument, job.PublishedLibrarySource), ct);
+                result = await csharp.RunAsync(request, ct);
                 watch.Stop();
+                running.OutputDigest = ScriptAuditDigest.DigestOutputs(result);
             }
             catch (CSharpScriptException)
             {
@@ -722,6 +854,7 @@ public sealed class CalcJobEngine(
         {
             var result = running.Script!.Execute(Read, builtIns);
             outputs = result.Outputs; writes = result.Writes; running.Steps = result.Steps; running.Ms = result.ElapsedMs;
+            running.OutputDigest = ScriptAuditDigest.Digest(new { success = true, outputs, writes, steps = result.Steps, elapsedMs = result.ElapsedMs });
         }
         foreach (var (name, value) in outputs) running.State.Values[name] = value;
         var errors = new List<string>();
@@ -781,9 +914,11 @@ public sealed class CalcJobEngine(
         ScriptProtocol.ErrorCanceled => ScriptTerminationReasons.Canceled,
         ScriptProtocol.ErrorCompile => ScriptTerminationReasons.CompileError,
         ScriptProtocol.ErrorLimits => ScriptTerminationReasons.Limits,
+        ScriptProtocol.ErrorCpuLimit => ScriptTerminationReasons.CpuLimit,
+        ScriptProtocol.ErrorMemoryLimit => ScriptTerminationReasons.MemoryLimit,
+        ScriptProtocol.ErrorTimeout => ScriptTerminationReasons.Timeout,
         ScriptProtocol.ErrorProtocol => ScriptTerminationReasons.ProtocolError,
         ScriptProtocol.ErrorPolicy or "policy" => ScriptTerminationReasons.PolicyRejected,
-        "timeout" => ScriptTerminationReasons.Timeout,
         "worker_exited" or "unavailable" => ScriptTerminationReasons.WorkerExited,
         _ => ScriptTerminationReasons.ScriptError
     };
@@ -806,7 +941,10 @@ public sealed class CalcJobEngine(
                 LibraryVersions = running.LibraryVersions, PolicyVersion = running.LastPolicyVersion ?? "",
                 ExecutorVersion = running.LastExecutorVersion ?? "", TerminationReason = reason,
                 ElapsedMs = Math.Round(elapsedMs, 3), Success = success,
-                Error = errorText, ErrorCode = running.ErrorCode, CorrelationId = running.CorrelationId, Ts = now
+                Error = errorText, ErrorCode = running.ErrorCode, CorrelationId = running.CorrelationId,
+                ScriptHash = running.ScriptHash ?? "", InputDigest = running.InputDigest ?? "",
+                OutputDigest = running.OutputDigest ?? ScriptAuditDigest.EmptyOutputs,
+                ApprovalStatus = running.ApprovalStatus ?? "", SignatureVerified = running.SignatureVerified, Ts = now
             });
             if (running.StateProblem is null)
             {

@@ -121,7 +121,7 @@ public static class OeeConfigurationQueries
         return Results.Ok(page.Items.Select(x => OeeMapper.CounterEventViewOf(x, names.GetValueOrDefault(x.LineId))));
     }
 
-    public static async Task<IResult> ListCorrectionsAsync(long? from, long? to, int? lineId, int? take, HttpContext http,
+    public static async Task<IResult> ListCorrectionsAsync(long? from, long? to, int? lineId, int? take, string? status, HttpContext http,
         IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
     {
         var access = await http.GetAccessAsync();
@@ -136,6 +136,7 @@ public static class OeeConfigurationQueries
         var q = runtime.ProductionCountCorrections.AsNoTracking()
             .Where(x => visibleLineIds.Contains(x.LineId) && x.PeriodFrom < toMs && x.PeriodTo > fromMs);
         if (lineId is int l) q = q.Where(x => x.LineId == l);
+        if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
         var page = await PagedQuery.ExecuteAsync(http,
             q.OrderByDescending(x => x.CreatedTs).ThenByDescending(x => x.Id), size, ct);
         var rowLineIds = page.Items.Select(x => x.LineId).Distinct().ToArray();

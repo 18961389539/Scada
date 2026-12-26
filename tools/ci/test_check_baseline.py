@@ -27,6 +27,10 @@ def write(path: Path, text: str) -> None:
 
 def fixture(root: Path, commit: str = "d8379bd") -> None:
     write(
+        root / "global.json",
+        json.dumps({"sdk": {"version": "10.0.302", "rollForward": "latestPatch"}}),
+    )
+    write(
         root / "build-info.json",
         json.dumps(
             {
@@ -34,6 +38,7 @@ def fixture(root: Path, commit: str = "d8379bd") -> None:
                 "version": "0.1.0",
                 "commit": commit,
                 "buildTime": "2026-12-25T23:18:00+08:00",
+                "sdk": "10.0.302",
                 "schema": {"config": "31", "runtime": "31", "history": "1"},
             }
         ),
@@ -94,7 +99,13 @@ def main() -> int:
         schema_failed = run(root)
         assert schema_failed.returncode != 0 and "schema.runtime" in schema_failed.stderr, schema_failed.stderr
 
-    print("[baseline-test] 通过：当前基线通过、过期提交被拒绝、历史记录不误报、schema 漂移被拒绝。")
+        info["schema"]["runtime"] = "31"
+        info["sdk"] = "10.0.999"
+        write(root / "build-info.json", json.dumps(info))
+        sdk_failed = run(root)
+        assert sdk_failed.returncode != 0 and "sdk=10.0.999" in sdk_failed.stderr, sdk_failed.stderr
+
+    print("[baseline-test] 通过：当前基线通过、过期提交被拒绝、历史记录不误报、schema 漂移与 SDK 漂移被拒绝。")
     return 0
 
 

@@ -17,6 +17,7 @@ jobs:
     outputs:
       version: ${{ steps.generate.outputs.version }}
       commit: ${{ steps.generate.outputs.commit }}
+      sdk: ${{ steps.generate.outputs.sdk }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,6 +34,7 @@ jobs:
           const info = JSON.parse(fs.readFileSync('build-info.json', 'utf8'))
           console.log(`version=${info.version}`)
           console.log(`commit=${info.commit}`)
+          console.log(`sdk=${info.sdk}`)
           NODE
       - name: 上传统一构建信息
         uses: actions/upload-artifact@v4
@@ -48,6 +50,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -62,6 +67,12 @@ jobs:
         run: pwsh ./tools/check-baseline.ps1
       - name: 基线门禁负向自测
         run: python tools/ci/test_check_baseline.py
+      - name: 任务状态文档与单一来源一致性门禁
+        run: node tools/ci/generate-status-docs.mjs --check
+      - name: 任务状态生成器正负向自测
+        run: node tools/ci/test-generate-status-docs.mjs
+      - name: 版本验收摘要生成器自测
+        run: node tools/ci/test-generate-acceptance-summary.mjs
       - name: 发布包统一元数据自测
         run: node tools/release/test-release-metadata.mjs
       - name: 迁移链体检
@@ -136,7 +147,7 @@ jobs:
       - name: 运行 SQLite 与 PostgreSQL 共用历史契约、P1-5 生产化与 1000 万行验证
         run: >-
           dotnet test tests/Scada.Engine.Tests/Scada.Engine.Tests.csproj -c Release --nologo
-          --filter "FullyQualifiedName~HistoryBackendContractTests|FullyQualifiedName~PostgresHistoryMigrationTests|FullyQualifiedName~PostgresHistoryProductionTests|FullyQualifiedName~PostgresVsSqliteSemanticsTests|FullyQualifiedName~PostgresHistoryTenMillionTests|FullyQualifiedName~PostgresHistoryStreamingTests|FullyQualifiedName~HistoryStreamingQueryTests"
+          --filter "FullyQualifiedName~HistoryBackendContractTests|FullyQualifiedName~PostgresHistoryMigrationTests|FullyQualifiedName~PostgresHistoryProductionTests|FullyQualifiedName~PostgresVsSqliteSemanticsTests|FullyQualifiedName~PostgresHistoryTenMillionTests|FullyQualifiedName~PostgresHistoryStreamingTests|FullyQualifiedName~PostgresProductionAdmissionTests|FullyQualifiedName~PostgresProductionReadinessTests|FullyQualifiedName~PostgresCapacityPlannerTests|FullyQualifiedName~HistoryDualWriteComparerTests|FullyQualifiedName~HistorySoakRunnerTests|FullyQualifiedName~HistoryStreamingQueryTests"
           --logger "console;verbosity=normal"
 
   dependency-audit:
@@ -566,6 +577,8 @@ jobs:
         run: |
           node ../tools/drills/test-delivery-checklist.mjs
           node ../tools/drills/test-delivery-archive.mjs
+      - name: 真实双机主备演练编排器离线自测
+        run: node ../tools/drills/test-ha-real-drill.mjs
       - name: 上传已验收前端产物
         uses: actions/upload-artifact@v4
         with:
@@ -728,3 +741,83 @@ jobs:
           name: playwright-results
           path: web/test-results
           if-no-files-found: ignore
+
+  acceptance-summary:
+    name: 版本验收摘要与文档-CI 状态一致性
+    needs:
+      - build-info
+      - quality-docs
+      - industry-packs
+      - secret-scan
+      - history-postgres-contract
+      - dependency-audit
+      - api-contract
+      - code-standards
+      - linux-backend
+      - acceptance
+      - backend-fast
+      - backend-server
+      - endurance-regression
+      - coverage
+      - frontend
+      - smoke
+      - e2e
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 下载本次构建信息
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: build-info
+          path: build-info-ci
+      - name: 下载覆盖率测试产物
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "dotnet-coverage-*"
+          path: ci-artifacts
+      - name: 下载回归与端到端结果产物
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "*-results"
+          path: ci-artifacts
+      - name: 下载可重复验收报告
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: acceptance-report
+          path: ci-artifacts/acceptance-report
+      - name: 生成 ci-status.json 与版本验收摘要
+        env:
+          JOB_RESULTS: >-
+            {"build-info":"${{ needs['build-info'].result }}","quality-docs":"${{ needs['quality-docs'].result }}","industry-packs":"${{ needs['industry-packs'].result }}","secret-scan":"${{ needs['secret-scan'].result }}","history-postgres-contract":"${{ needs['history-postgres-contract'].result }}","dependency-audit":"${{ needs['dependency-audit'].result }}","api-contract":"${{ needs['api-contract'].result }}","code-standards":"${{ needs['code-standards'].result }}","linux-backend":"${{ needs['linux-backend'].result }}","acceptance":"${{ needs['acceptance'].result }}","backend-fast":"${{ needs['backend-fast'].result }}","backend-server":"${{ needs['backend-server'].result }}","endurance-regression":"${{ needs['endurance-regression'].result }}","coverage":"${{ needs['coverage'].result }}","frontend":"${{ needs['frontend'].result }}","smoke":"${{ needs['smoke'].result }}","e2e":"${{ needs['e2e'].result }}"}
+        run: |
+          set -euo pipefail
+          mkdir -p build-info-ci
+          if [ ! -f build-info-ci/build-info.json ]; then cp build-info.json build-info-ci/build-info.json; fi
+          node tools/ci/generate-acceptance-summary.mjs \
+            --output-dir acceptance-summary \
+            --build-info build-info-ci/build-info.json \
+            --jobs-json "$JOB_RESULTS" \
+            --artifacts-root ci-artifacts \
+            --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --workflow "$GITHUB_WORKFLOW"
+          cat acceptance-summary/VERSION_ACCEPTANCE_SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+      - name: 校验文档任务状态与本轮 CI 结果一致
+        run: node tools/ci/generate-status-docs.mjs --check --ci-status acceptance-summary/ci-status.json
+      - name: 上传版本验收摘要
+        uses: actions/upload-artifact@v4
+        with:
+          name: version-acceptance-summary
+          path: |
+            acceptance-summary/ci-status.json
+            acceptance-summary/VERSION_ACCEPTANCE_SUMMARY.md
+          retention-days: 90
+          if-no-files-found: error

@@ -19,6 +19,7 @@ public sealed class TraceabilityRecordConfiguration : IEntityTypeConfiguration<T
         entity.Property(x => x.SnPath).IsRequired().HasMaxLength(20).HasDefaultValue("");
         entity.Property(x => x.CycleNo).IsRequired().HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.JobName).IsRequired().HasMaxLength(100);
+        entity.Property(x => x.RuleSnapshotHash).IsRequired().HasMaxLength(64).HasDefaultValue("");
         entity.HasIndex(x => x.CycleId).IsUnique();
         entity.HasIndex(x => new { x.Sn, x.Ts });
         entity.HasIndex(x => new { x.AreaId, x.Ts });

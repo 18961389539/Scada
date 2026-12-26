@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "frozenAt": "2026-12-25",
-  "commit": "d8379bd",
+  "commit": "faf45d8",
   "status": "awaiting-dedicated-machine",
   "note": "固定负载、脚本与场景清单已冻结；固定测试机规格与采集 P95 基线须在专用测试机上标定后回填，在此之前不得宣称正式性能验收达标。",
   "scales": {
@@ -107,6 +107,6 @@
     "tests/Scada.Endurance.Tests/HaHeartbeatEnduranceTests.cs": "6d735fbb662cfc01dbfa2d2e1e8a045cd6e3c8b105847ee6b7986d665d3eaf02",
     "tests/Scada.Endurance.Tests/Scada.Endurance.Tests.csproj": "1c261ff47e666dd158e842fa1385f1cfe69a83c4143f6c4bc3df7e748bcceda7",
     "web/tests/endurance-latency.spec.ts": "93d55df1098d3c0d1ce463584a67a50fe751b920871f61261e43242b1da63428",
-    ".github/workflows/endurance.yml": "fe1812dbf79882c961477a03c5d7ed0f328c0d27bc5464ff74fe9706c99a99d3"
+    ".github/workflows/endurance.yml": "0e12b6aa9c3b3ebee377efb4bf54fd79ad4b81dbccf3fde162e7873931102a89"
   }
 }

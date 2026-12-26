@@ -41,6 +41,15 @@ public sealed class PostgresHistoryMigrationTests
         }
 
         var migration = new HistoryMigrationService(dir.Path, connection, settings);
+        var preflight = await migration.PreflightAsync();
+        Assert.True(preflight.CanStart, string.Join("；", preflight.Checks.Where(c => c.Status == "fail").Select(c => $"{c.Code}: {c.Detail}")));
+        Assert.True(preflight.TargetServerMajor >= 14);
+        Assert.True(preflight.TargetEmpty);
+        Assert.Contains(preflight.Checks, c => c.Code == "source-readable" && c.Status == "pass");
+        Assert.Contains(preflight.Checks, c => c.Code == "target-server-version" && c.Status is "pass" or "warn");
+        Assert.Contains(preflight.Checks, c => c.Code == "target-privileges" && c.Status == "pass");
+        Assert.Contains(preflight.Checks, c => c.Code == "target-empty" && c.Status == "pass");
+        Assert.True(preflight.EstimatedTargetBytes > 0);
         var preview = await migration.PreviewAsync();
         Assert.True(preview.CanStart, preview.EmptyReason);
         Assert.Equal(3, preview.RawRows);
@@ -52,9 +61,29 @@ public sealed class PostgresHistoryMigrationTests
         var report = await migration.MigrateAsync(runId);
         Assert.True(report.Status == "Completed", report.Error);
         Assert.True(report.Verified);
+        Assert.NotNull(report.ServerVersion);
+        Assert.Equal(preflight.TargetServerMajor, report.ServerMajor);
+        Assert.Equal(preview.Fingerprint, report.Fingerprint);
+        Assert.Equal(report.SourceRows, report.TargetRows);
+        var evidence = migration.CreateEvidence(report);
+        Assert.True(evidence.Ok, string.Join("；", evidence.Problems ?? []));
+        Assert.Equal(PostgresProductionReadiness.GateMigration, evidence.Gate);
+        Assert.Equal(report.SourceRows ?? 0, (long)evidence.Metrics["sourceRows"]);
+        Assert.Equal(0, evidence.Metrics["mismatchCount"]);
+        Assert.Equal("Completed", evidence.Facts["status"]);
+        Assert.Equal("true", evidence.Facts["verified"]);
+        Assert.True(evidence.Metrics["durationSeconds"] > 0);
 
         var verify = await migration.VerifyAsync(runId);
         Assert.True(verify.Verified, verify.Error);
+        var verifyEvidence = migration.CreateEvidence(verify);
+        Assert.True(verifyEvidence.Ok, string.Join("；", verifyEvidence.Problems ?? []));
+        Assert.Equal("Completed", verifyEvidence.Facts["status"]);
+
+        // 目标库已有数据后预检必须给出阻断项（与 MigrateAsync 拒绝覆盖一致）。
+        var preflightAfter = await migration.PreflightAsync();
+        Assert.False(preflightAfter.CanStart);
+        Assert.Contains(preflightAfter.Checks, c => c.Code == "target-empty" && c.Status == "fail");
 
         // 目标库已有数据时普通新运行必须拒绝，避免覆盖现场历史。
         await Assert.ThrowsAsync<InvalidOperationException>(() => migration.MigrateAsync(runId + "b"));

@@ -56,6 +56,9 @@
         <span v-if="chartModel.pixelSampled" data-test="trend-pixel-sampled">{{ $t('trendsView.pixelSampled', [chartModel.pixelOriginal, chartModel.pixelKept]) }}</span>
         <span v-if="isAggregated && hasData" data-test="trend-granularity">{{ granularityNote }}</span>
       </p>
+      <el-tag v-if="staleData" type="warning" effect="dark" size="small" class="trend-stale-badge" data-test="trend-stale-badge">
+        {{ $t('trendsView.staleDataBadge') }}
+      </el-tag>
       <p v-if="displayedQuery" id="trend-result-context" class="trend-result-context muted tiny" role="status" data-test="trend-result-context">{{ $t('trendsView.resultContext', [formatTime(displayedQuery.from), formatTime(displayedQuery.to), displayedQuery.tagIds.length]) }}</p>
       <p v-if="zoomRange" class="tiny zoom-banner" role="status" data-test="trend-zoom-banner">
         <span data-test="trend-zoom-state">{{ $t('trendsView.zoomDrilled', [formatTime(zoomRange.from), formatTime(zoomRange.to), resolutionLabel]) }}</span>
@@ -90,10 +93,11 @@
         <span v-if="hasRecoveredGap" class="tiny muted" data-test="gap-layer-recovered">{{ $t('trendsView.gapLegendRecovered') }}</span>
       </div>
 
-      <div v-if="isAggregated && hasData" class="raw-tools" data-test="raw-segment-tools">
-        <el-button size="small" :type="selectingRaw ? 'primary' : 'default'" data-test="raw-select-start" @click="toggleRawSelection">
+      <div v-if="hasData" class="raw-tools" data-test="raw-segment-tools">
+        <el-button v-if="isAggregated" size="small" :type="selectingRaw ? 'primary' : 'default'" data-test="raw-select-start" @click="toggleRawSelection">
           {{ selectingRaw ? $t('trendsView.selectingRange') : $t('trendsView.selectRange') }}
         </el-button>
+        <el-button v-if="rawFullRangeAvailable" size="small" data-test="raw-open-range" @click="openFullRawRange">{{ $t('trendsView.viewRawRange') }}</el-button>
         <template v-if="selectedRawRange">
           <span class="tiny mono" data-test="raw-selected-range">{{ formatTime(selectedRawRange.from) }} ~ {{ formatTime(selectedRawRange.to) }}</span>
           <el-button size="small" type="primary" :loading="rawLoading" data-test="raw-open" @click="loadRawSegment">{{ $t('trendsView.viewRawSegment') }}</el-button>
@@ -112,29 +116,44 @@
           <el-alert v-else-if="rawUnavailable" :title="rawUnavailable" type="warning" :closable="false" show-icon data-test="raw-segment-message" />
           <el-alert v-else-if="!rawPointCount" :title="$t('trendsView.rawSegmentEmpty')" type="info" :closable="false" show-icon data-test="raw-segment-message" />
           <template v-else>
-            <p class="tiny muted" data-test="raw-segment-count">{{ $t('trendsView.rawSegmentCount', [rawPointCount, rawTagCount]) }}</p>
-            <p v-if="rawPointCount > RAW_ROW_LIMIT" class="tiny muted" data-test="raw-segment-truncated">{{ $t('trendsView.rawSegmentTruncated', [RAW_ROW_LIMIT]) }}</p>
-            <div class="raw-table-wrap">
-              <table class="raw-table">
-                <thead>
-                  <tr>
-                    <th>{{ $t('trendsView.time') }}</th>
-                    <th>{{ $t('trendsView.tags') }}</th>
-                    <th>{{ $t('trendsView.value') }}</th>
-                    <th>{{ $t('trendsView.quality') }}</th>
-                    <th>{{ $t('trendsView.sourceColumn') }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(row, index) in rawVisibleRows" :key="index" data-test="raw-row">
-                    <td class="mono">{{ formatTime(row.ts) }}</td>
-                    <td>{{ row.tag }}</td>
-                    <td class="mono">{{ row.displayValue }}</td>
-                    <td>{{ row.quality }}</td>
-                    <td>{{ row.source }}</td>
-                  </tr>
-                </tbody>
-              </table>
+            <p class="tiny muted" data-test="raw-segment-count">
+              {{ $t('trendsView.rawSegmentCount', [rawPointCount, rawTagCount]) }}
+              <span data-test="raw-loaded-count"> · {{ $t('trendsView.rawRowsLoaded', [rawRows.length]) }}</span>
+              <span v-if="rawLoadingMore"> · {{ $t('trendsView.rawRowsLoadingMore') }}</span>
+            </p>
+            <p v-if="rawCapped" class="tiny muted" data-test="raw-segment-truncated">{{ $t('trendsView.rawRowsCapped', [RAW_ROW_CAP]) }}</p>
+            <!-- 100,000 行原始记录表：只挂载视口附近的几十行，滚动接近已加载末尾时按 nextCursor 追加下一页 -->
+            <div
+              ref="rawScrollRef"
+              class="raw-table-wrap raw-virtual"
+              role="table"
+              :aria-rowcount="rawRows.length"
+              data-test="raw-virtual-table"
+              @scroll.passive="onRawScroll"
+            >
+              <div class="raw-virtual-header raw-grid" role="row">
+                <span role="columnheader">{{ $t('trendsView.time') }}</span>
+                <span role="columnheader">{{ $t('trendsView.tags') }}</span>
+                <span role="columnheader">{{ $t('trendsView.value') }}</span>
+                <span role="columnheader">{{ $t('trendsView.quality') }}</span>
+                <span role="columnheader">{{ $t('trendsView.sourceColumn') }}</span>
+              </div>
+              <div class="raw-virtual-canvas" role="rowgroup" :style="{ height: `${rawWindow.totalHeight}px` }">
+                <div
+                  v-for="(row, index) in visibleRawRows"
+                  :key="row.key"
+                  class="raw-virtual-row raw-grid"
+                  role="row"
+                  data-test="raw-row"
+                  :style="{ transform: `translateY(${rawWindow.offset + index * RAW_ROW_HEIGHT}px)`, height: `${RAW_ROW_HEIGHT}px` }"
+                >
+                  <span class="mono" role="cell">{{ formatTime(row.ts) }}</span>
+                  <span role="cell">{{ row.tag }}</span>
+                  <span class="mono" role="cell">{{ row.displayValue }}</span>
+                  <span role="cell">{{ row.quality }}</span>
+                  <span role="cell">{{ row.source }}</span>
+                </div>
+              </div>
             </div>
           </template>
         </template>
@@ -218,10 +237,11 @@ import { Download, Search } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
 import { alarmApi, deviceApi, historyApi, tagApi } from '../api'
 import { errorMessage } from '../api/http'
-import type { AlarmEvent, Device, HistoryAnalysisResult, HistoryGap, HistoryPoint, HistoryQualityInterval, HistorySeries, Tag, TagQuality } from '../types'
+import type { AlarmEvent, Device, HistoryAnalysisResult, HistoryGap, HistoryPoint, HistoryQualityInterval, HistoryRawRow, HistorySeries, Tag, TagQuality } from '../types'
 import { exportCsv, formatTime, levelLabel, levelType, qualityLabels } from '../utils'
 import { formatValue } from '../utils'
 import { usePolling } from '../composables/usePolling'
+import { useVirtualRows } from '../composables/useVirtualRows'
 import { derivePagePresence, isForbiddenError, useBrowserOnline } from '../composables/pagePresence'
 import { tr } from '../i18n'
 import { chartPalette, onThemeChanged } from '../theme'
@@ -332,10 +352,16 @@ let disposed = false, catalogLoaded = false
 let activeQuery: AbortController | null = null
 let activeRaw: AbortController | null = null
 let activeExport: AbortController | null = null
+let activeAnalysis: AbortController | null = null
+let activeAlarmMarks: AbortController | null = null
 let zoomTimer: number | undefined
 let suppressZoomUntil = 0
 function abortActiveQuery(): void {
   if (activeQuery) { activeQuery.abort(); activeQuery = null }
+}
+function abortAuxiliaryQueries(): void {
+  activeAnalysis?.abort(); activeAnalysis = null
+  activeAlarmMarks?.abort(); activeAlarmMarks = null
 }
 function isCancelError(error: unknown): boolean {
   const err = error as { code?: string; name?: string } | null
@@ -495,6 +521,8 @@ const resolutionLabel = computed(() => {
 
 const totalPoints = computed(() => series.value.reduce((sum, item) => sum + item.points.length, 0))
 const hasData = computed(() => totalPoints.value > 0)
+// 过期数据明显标识：已有曲线但刷新失败/离线时保留旧曲线并亮出警告徽标（与 PageStatusBar/页存在态一致）。
+const staleData = computed(() => hasData.value && (!!backgroundError.value || !!queryError.value || !online.value))
 const canAnalyze = computed(() => !!displayedQuery.value && displayedQuery.value.tagIds.length <= 20 && displayTo.value - displayFrom.value <= 24 * 3600_000)
 const playStep = computed(() => Math.max(1, Math.round((displayTo.value - displayFrom.value) / 2000)))
 
@@ -705,39 +733,45 @@ const granularityNote = computed(() => {
   return tr('trendsView.granularityNote', [label])
 })
 
-const RAW_ROW_LIMIT = 200
+const RAW_PAGE_LIMIT = 5000
+const RAW_ROW_CAP = 100_000
+const RAW_ROW_HEIGHT = 28
 const selectingRaw = ref(false)
 const selectedRawRange = ref<{ from: number; to: number } | null>(null)
 const rawPanelOpen = ref(false)
 const rawLoading = ref(false)
+const rawLoadingMore = ref(false)
 const rawError = ref('')
 const rawUnavailable = ref('')
 const rawQueryRange = ref<{ from: number; to: number } | null>(null)
-const rawResultSeries = ref<HistorySeries[]>([])
+const rawRows = ref<RawRow[]>([])
+const rawNextCursor = ref<string | null>(null)
+const rawHasMore = ref(false)
+const rawCapped = ref(false)
+const rawTotal = ref<number | null>(null)
 let rawSeq = 0
 
-interface RawRow { ts: number; tag: string; displayValue: string; quality: string; source: string }
-const rawPointCount = computed(() => rawResultSeries.value.reduce((sum, item) => sum + item.points.length, 0))
-const rawTagCount = computed(() => rawResultSeries.value.filter(item => item.points.length > 0).length)
-const rawAllRows = computed<RawRow[]>(() => {
-  const rows: RawRow[] = []
-  for (const item of rawResultSeries.value) {
-    const tag = tags.value.find(tag => tag.id === item.tagId)
-    const unit = tag?.unit ?? ''
-    const isBoolean = tag?.dataType === 'Bool'
-    for (const point of item.points) {
-      rows.push({
-        ts: point.ts,
-        tag: tagName(item.tagId),
-        displayValue: formatTrendValue(point.value, { unit, isBoolean }, false, valueLabels),
-        quality: qualityLabels[point.quality],
-        source: point.simulated ? tr('trendsView.sourceSimulation') : tr('trendsView.sourceField')
-      })
-    }
+interface RawRow { key: string; tagId: number; ts: number; tag: string; displayValue: string; quality: string; source: string }
+const rawPointCount = computed(() => rawTotal.value ?? rawRows.value.length)
+const rawTagCount = computed(() => new Set(rawRows.value.map(row => row.tagId)).size)
+function toRawRow(item: HistoryRawRow): RawRow {
+  const tag = tags.value.find(tag => tag.id === item.tagId)
+  const unit = tag?.unit ?? ''
+  const isBoolean = tag?.dataType === 'Bool'
+  return {
+    key: `${item.tagId}-${item.ts}`,
+    tagId: item.tagId,
+    ts: item.ts,
+    tag: tagName(item.tagId),
+    displayValue: formatTrendValue(item.value, { unit, isBoolean }, false, valueLabels),
+    quality: qualityLabels[item.quality],
+    source: item.simulated ? tr('trendsView.sourceSimulation') : tr('trendsView.sourceField')
   }
-  return rows.sort((a, b) => a.ts - b.ts)
-})
-const rawVisibleRows = computed(() => rawAllRows.value.slice(0, RAW_ROW_LIMIT))
+}
+const { containerRef: rawScrollRef, window: rawWindow, onScroll: trackRawScroll, reset: resetRawScroll } =
+  useVirtualRows(() => rawRows.value.length, { rowHeight: RAW_ROW_HEIGHT, overscan: 8, fallbackViewportHeight: 280 })
+const visibleRawRows = computed(() => rawRows.value.slice(rawWindow.value.start, rawWindow.value.end))
+const rawFullRangeAvailable = computed(() => !!displayedQuery.value && displayTo.value - displayFrom.value <= RAW_LIMIT_MS)
 
 function extractBrushRange(params: unknown): { from: number; to: number } | null {
   const payload = params as { areas?: { coordRange?: unknown; coordRanges?: unknown }[]; batch?: { areas?: { coordRange?: unknown; coordRanges?: unknown }[] }[] }
@@ -780,7 +814,11 @@ function onBrushEnd(params: unknown): void {
   rawPanelOpen.value = false
   rawError.value = ''
   rawUnavailable.value = ''
-  rawResultSeries.value = []
+  rawRows.value = []
+  rawNextCursor.value = null
+  rawHasMore.value = false
+  rawCapped.value = false
+  rawTotal.value = null
   deactivateBrush()
 }
 
@@ -791,38 +829,61 @@ function clearRawSelection(): void {
   selectedRawRange.value = null
   rawPanelOpen.value = false
   rawLoading.value = false
+  rawLoadingMore.value = false
   rawError.value = ''
   rawUnavailable.value = ''
   rawQueryRange.value = null
-  rawResultSeries.value = []
+  rawRows.value = []
+  rawNextCursor.value = null
+  rawHasMore.value = false
+  rawCapped.value = false
+  rawTotal.value = null
+  resetRawScroll()
   if (selectingRaw.value) deactivateBrush()
 }
 
-async function loadRawSegment(): Promise<void> {
-  const range = selectedRawRange.value
-  if (!range || rawLoading.value) return
+function openFullRawRange(): void {
+  if (!rawFullRangeAvailable.value || !displayedQuery.value) return
+  const range = { from: displayedQuery.value.from, to: displayedQuery.value.to }
+  selectedRawRange.value = range
+  void loadRawRange(range)
+}
+
+function loadRawSegment(): void {
+  if (selectedRawRange.value) void loadRawRange(selectedRawRange.value)
+}
+
+async function loadRawRange(range: { from: number; to: number }): Promise<void> {
+  if (rawLoading.value) return
   const seq = ++rawSeq
   activeRaw?.abort()
   const controller = new AbortController()
   activeRaw = controller
   rawPanelOpen.value = true
   rawLoading.value = true
+  rawLoadingMore.value = false
   rawError.value = ''
   rawUnavailable.value = ''
   rawQueryRange.value = range
-  rawResultSeries.value = []
+  rawRows.value = []
+  rawNextCursor.value = null
+  rawHasMore.value = false
+  rawCapped.value = false
+  rawTotal.value = null
+  resetRawScroll()
   try {
     if (range.to - range.from > RAW_LIMIT_MS) {
       rawError.value = tr('trendsView.rawSegmentTooLong')
       return
     }
-    const result = await historyApi.queryRaw(displayedQuery.value?.tagIds ?? selectedTags.value, range.from, range.to, { signal: controller.signal })
+    const tagIds = displayedQuery.value?.tagIds ?? selectedTags.value
+    const page = await historyApi.rawRowsPage(tagIds, range.from, range.to, { limit: RAW_PAGE_LIMIT, signal: controller.signal })
     if (seq !== rawSeq || controller.signal.aborted) return
-    if (result.resolution !== 'Raw' || result.downsampled) {
-      rawUnavailable.value = tr('trendsView.rawSegmentAggregateOnly')
-      return
-    }
-    rawResultSeries.value = result.series ?? []
+    applyRawPage(page.items)
+    rawNextCursor.value = page.nextCursor
+    rawHasMore.value = page.hasMore && rawRows.value.length < RAW_ROW_CAP
+    rawCapped.value = page.hasMore && rawRows.value.length >= RAW_ROW_CAP
+    rawTotal.value = page.total ?? null
   } catch (error) {
     if (seq === rawSeq && !controller.signal.aborted && !isCancelError(error)) {
       rawError.value = errorMessage(error, tr('trendsView.rawSegmentFailed'))
@@ -830,8 +891,49 @@ async function loadRawSegment(): Promise<void> {
   } finally {
     if (seq === rawSeq) {
       rawLoading.value = false
-      if (activeRaw === controller) activeRaw = null
     }
+  }
+}
+
+function applyRawPage(items: HistoryRawRow[]): void {
+  if (!items.length) return
+  rawRows.value.push(...items.map(toRawRow))
+}
+
+function onRawScroll(): void {
+  trackRawScroll()
+  maybeLoadMoreRaw()
+}
+
+function maybeLoadMoreRaw(): void {
+  if (!rawPanelOpen.value || !rawHasMore.value || rawLoadingMore.value || rawLoading.value) return
+  const window = rawWindow.value
+  if (window.total > 0 && window.end >= window.total - 10) void loadMoreRawRows()
+}
+
+async function loadMoreRawRows(): Promise<void> {
+  const cursor = rawNextCursor.value
+  const range = rawQueryRange.value
+  const tagIds = displayedQuery.value?.tagIds ?? selectedTags.value
+  const controller = activeRaw
+  if (!cursor || !range || !tagIds.length || rawLoadingMore.value || !rawHasMore.value) return
+  if (!controller || controller.signal.aborted) return
+  const seq = rawSeq
+  rawLoadingMore.value = true
+  try {
+    const page = await historyApi.rawRowsPage(tagIds, range.from, range.to, { cursor, limit: RAW_PAGE_LIMIT, signal: controller.signal })
+    if (seq !== rawSeq || controller.signal.aborted) return
+    applyRawPage(page.items)
+    rawNextCursor.value = page.nextCursor
+    rawHasMore.value = page.hasMore && rawRows.value.length < RAW_ROW_CAP
+    rawCapped.value = page.hasMore && rawRows.value.length >= RAW_ROW_CAP
+    if (page.total != null) rawTotal.value = page.total
+  } catch (error) {
+    if (seq === rawSeq && !controller.signal.aborted && !isCancelError(error)) {
+      rawError.value = errorMessage(error, tr('trendsView.rawSegmentFailed'))
+    }
+  } finally {
+    if (seq === rawSeq) rawLoadingMore.value = false
   }
 }
 
@@ -890,6 +992,7 @@ function resetZoom(): void {
 
 function invalidateQuery(): void {
   querySeq++
+  abortAuxiliaryQueries()
   loading.value = false
   backgroundRefreshing.value = false
   analysisLoading.value = false
@@ -971,6 +1074,7 @@ async function query(resetPlayback = true, background = false): Promise<void> {
   const seq = ++querySeq
   // 新查询开始前取消仍在上一个查询请求（快速切换时间范围/测点时旧请求立即中止）。
   abortActiveQuery()
+  abortAuxiliaryQueries()
   const controller = new AbortController()
   activeQuery = controller
   // 后台自动刷新不点亮全页 loading、不清空已有曲线；失败进入「过期」提示而不是把图变成错误页。
@@ -1016,8 +1120,14 @@ async function query(resetPlayback = true, background = false): Promise<void> {
       cursorTs.value = Math.min(requestTo, Math.max(requestFrom, cursorTs.value))
     }
     render()
-    void loadAlarmMarks(seq, requestTags, requestFrom, requestTo)
-    if (requestTags.length <= 20 && requestTo - requestFrom <= 24 * 3600_000) void loadAnalysis(seq, requestTags, requestFrom, requestTo)
+    const marksController = new AbortController()
+    activeAlarmMarks = marksController
+    void loadAlarmMarks(seq, requestTags, requestFrom, requestTo, marksController.signal)
+    if (requestTags.length <= 20 && requestTo - requestFrom <= 24 * 3600_000) {
+      const analysisController = new AbortController()
+      activeAnalysis = analysisController
+      void loadAnalysis(seq, requestTags, requestFrom, requestTo, analysisController.signal)
+    }
   } catch (error) {
     if (seq !== querySeq || controller.signal.aborted || isCancelError(error)) return
     const message = errorMessage(error, tr('trendsView.queryFailed'))
@@ -1104,13 +1214,13 @@ function alarmPageQuery(alarm: AlarmEvent): { path: string; query: Record<string
   return { path: '/alarms', query }
 }
 
-async function loadAlarmMarks(seq: number, tagIds: number[], requestFrom: number, requestTo: number): Promise<void> {
+async function loadAlarmMarks(seq: number, tagIds: number[], requestFrom: number, requestTo: number, signal: AbortSignal): Promise<void> {
   alarmMarksError.value = ''
   alarmMarksCapped.value = false
   if (!canViewAlarms.value) { alarmMarks.value = []; trendAlarms.value = []; return }
   try {
-    const alarms = await alarmApi.query({ from: requestFrom, to: requestTo, tagIds, touch: true, limit: alarmMarkLimit, includeShelved: true })
-    if (seq !== querySeq) return
+    const alarms = await alarmApi.query({ from: requestFrom, to: requestTo, tagIds, touch: true, limit: alarmMarkLimit, includeShelved: true }, signal)
+    if (seq !== querySeq || signal.aborted) return
     trendAlarms.value = alarms
     alarmListLimit.value = 20
     alarmMarksCapped.value = alarms.length >= alarmMarkLimit
@@ -1145,12 +1255,12 @@ async function loadAlarmMarks(seq: number, tagIds: number[], requestFrom: number
     alarmMarks.value = marks
     render()
   } catch (error) {
-    if (seq !== querySeq) return
+    if (seq !== querySeq || signal.aborted || isCancelError(error)) return
     alarmMarks.value = []
     trendAlarms.value = []
     alarmListLimit.value = 20
     alarmMarksError.value = errorMessage(error, tr('trendsUx.alarmMarksFailed'))
-  }
+  } finally { if (activeAlarmMarks?.signal === signal) activeAlarmMarks = null }
 }
 
 function onMarkClick(params: unknown): void {
@@ -1161,15 +1271,18 @@ function onMarkClick(params: unknown): void {
   void router.push(alarmPageQuery(alarm))
 }
 
-async function loadAnalysis(seq: number, tagIds: number[], requestFrom: number, requestTo: number): Promise<void> {
+async function loadAnalysis(seq: number, tagIds: number[], requestFrom: number, requestTo: number, signal: AbortSignal): Promise<void> {
   analysisLoading.value = true
   try {
-    const result = await historyApi.analyze(tagIds, requestFrom, requestTo)
-    if (seq === querySeq) analysis.value = result
+    const result = await historyApi.analyze(tagIds, requestFrom, requestTo, signal)
+    if (seq === querySeq && !signal.aborted) analysis.value = result
   } catch (error) {
-    if (seq === querySeq) analysisError.value = errorMessage(error, tr('trendsView.analysisFailed'))
+    if (seq === querySeq && !signal.aborted && !isCancelError(error)) analysisError.value = errorMessage(error, tr('trendsView.analysisFailed'))
   } finally {
-    if (seq === querySeq) analysisLoading.value = false
+    if (seq === querySeq) {
+      analysisLoading.value = false
+      if (activeAnalysis?.signal === signal) activeAnalysis = null
+    }
   }
 }
 
@@ -1505,6 +1618,7 @@ onBeforeUnmount(() => {
   disposed = true
   disposeTheme?.()
   abortActiveQuery()
+  abortAuxiliaryQueries()
   activeRaw?.abort()
   activeExport?.abort()
   if (zoomTimer !== undefined) window.clearTimeout(zoomTimer)
@@ -1536,6 +1650,7 @@ onBeforeUnmount(() => {
   min-height: 300px;
 }
 .trend-result-context { margin: 10px 0; }
+.trend-stale-badge { margin-top: 6px; }
 .trend-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; }
 .zoom-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; color: var(--scada-text-secondary); }
 .quality-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 0; }
@@ -1626,8 +1741,10 @@ onBeforeUnmount(() => {
   margin-bottom: 6px;
 }
 .raw-title { font-weight: 600; font-size: 13px; }
-.raw-table-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--scada-border); border-radius: 4px; }
-.raw-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.raw-table th, .raw-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--scada-border); white-space: nowrap; }
-.raw-table th { position: sticky; top: 0; background: var(--scada-panel-muted); color: var(--scada-text-secondary); font-weight: 600; }
+.raw-table-wrap { height: 360px; overflow: auto; border: 1px solid var(--scada-border); border-radius: 4px; }
+.raw-grid { display: grid; grid-template-columns: 180px minmax(160px, 1.4fr) minmax(90px, 1fr) 90px 80px; align-items: center; column-gap: 8px; padding: 0 8px; }
+.raw-virtual-header { position: sticky; top: 0; z-index: 1; height: 30px; background: var(--scada-panel-muted); color: var(--scada-text-secondary); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--scada-border); }
+.raw-virtual-canvas { position: relative; }
+.raw-virtual-row { position: absolute; left: 0; right: 0; top: 0; font-size: 12px; border-bottom: 1px solid var(--scada-border); white-space: nowrap; }
+.raw-virtual-row > span { overflow: hidden; text-overflow: ellipsis; }
 </style>

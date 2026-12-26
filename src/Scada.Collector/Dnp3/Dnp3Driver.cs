@@ -118,6 +118,12 @@ public sealed class Dnp3Driver : IDeviceDriver
             }
             return values;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or SocketException or TimeoutException or ObjectDisposedException)
+        {
+            Close(ex.Message);
+            throw;
+        }
         finally { _gate.Release(); }
     }
 
@@ -136,6 +142,12 @@ public sealed class Dnp3Driver : IDeviceDriver
                 : Dnp3Codec.AnalogOperate(NextApp(), address.Index, value);
             await PollAsync(app, cancellationToken);
             LastError = null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or SocketException or TimeoutException or ObjectDisposedException)
+        {
+            Close(ex.Message);
+            throw;
         }
         finally { _gate.Release(); }
     }

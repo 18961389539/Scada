@@ -198,11 +198,25 @@
         <el-form-item :label="$t('oee.reject')"><el-input-number v-model="corrForm.rejectDelta" /></el-form-item>
         <el-form-item :label="$t('oee.scrap')"><el-input-number v-model="corrForm.scrapDelta" /></el-form-item>
         <el-form-item :label="$t('oee.reason')" prop="reason" :error="fieldErrors.reason"><el-input v-model="corrForm.reason" maxlength="200" data-test="oee-corr-reason" /></el-form-item>
+        <el-form-item :label="$t('businessSemantics.reasonCode')">
+          <el-select v-model="corrForm.reasonCode" class="dialog-select" data-test="oee-corr-reason-code">
+            <el-option v-for="code in correctionReasonCodes" :key="code" :value="code" :label="correctionReasonCodeLabel(code)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('businessSemantics.requireApproval')">
+          <el-switch v-model="corrForm.requireApproval" data-test="oee-corr-require-approval" />
+          <span class="tiny muted form-hint">{{ $t('businessSemantics.approvalHint') }}</span>
+        </el-form-item>
       </el-form>
       <template #footer><el-button :disabled="saving" @click="corrGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-corr-save" @click="saveCorr">{{ $t('oee.save') }}</el-button></template>
     </el-dialog>
-    <el-dialog v-model="corrHistDlg" :title="$t('ux.events.correctionHistory')" width="760px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving">
+    <el-dialog v-model="corrHistDlg" :title="$t('ux.events.correctionHistory')" width="1080px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving">
       <el-alert v-if="corrHistError" :title="corrHistError" type="error" :closable="false" show-icon class="dialog-alert" />
+      <div class="toolbar">
+        <el-select v-model="corrHistStatus" clearable :placeholder="$t('businessSemantics.approvalStatus')" :aria-label="$t('businessSemantics.approvalStatus')" style="width: 160px" data-test="oee-corr-status-filter" @change="loadCorrHistory">
+          <el-option v-for="status in correctionStatuses" :key="status" :value="status" :label="correctionStatusLabel(status)" />
+        </el-select>
+      </div>
       <el-table v-loading="corrHistLoading" :data="corrHistRows" size="small" data-test="oee-correction-history" :empty-text="corrHistError || $t('ux.events.correctionHistoryEmpty')">
         <el-table-column prop="lineName" :label="$t('oee.line')" min-width="110" show-overflow-tooltip />
         <el-table-column :label="$t('ux.events.correctionRecordedAt')" width="150" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.createdTs) }}</template></el-table-column>
@@ -210,7 +224,26 @@
         <el-table-column :label="$t('ux.events.correctionAmount')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ correctionAmountText(row) }}</template></el-table-column>
         <el-table-column :label="$t('ux.events.correctionShift')" min-width="100" show-overflow-tooltip><template #default="{ row }">{{ shiftNameFor(row.lineId, row.periodFrom) }}</template></el-table-column>
         <el-table-column prop="reason" :label="$t('oee.reason')" min-width="140" show-overflow-tooltip />
+        <el-table-column :label="$t('businessSemantics.reasonCode')" width="130" show-overflow-tooltip><template #default="{ row }">{{ correctionReasonCodeLabel(row.reasonCode || 'Other') }}</template></el-table-column>
         <el-table-column prop="createdBy" :label="$t('ux.events.correctionOperator')" min-width="100" show-overflow-tooltip />
+        <el-table-column :label="$t('businessSemantics.approvalStatus')" width="110" show-overflow-tooltip>
+          <template #default="{ row }"><el-tag size="small" :type="correctionStatusType(row.status)">{{ correctionStatusLabel(row.status || 'Approved') }}</el-tag></template>
+        </el-table-column>
+        <el-table-column :label="$t('businessSemantics.approvedBy')" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ row.approvedBy || '—' }}</span>
+            <span v-if="row.approvalNote" class="tiny muted"> · {{ row.approvalNote }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('common.actions')" width="130" fixed="right">
+          <template #default="{ row }">
+            <template v-if="row.status === 'Pending' && canApproveCorrection(row)">
+              <el-button link type="primary" size="small" data-test="oee-corr-approve" @click="decideCorrection(row, true)">{{ $t('businessSemantics.approve') }}</el-button>
+              <el-button link type="danger" size="small" data-test="oee-corr-reject" @click="decideCorrection(row, false)">{{ $t('businessSemantics.reject') }}</el-button>
+            </template>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
       </el-table>
       <template #footer><el-button :disabled="saving" @click="corrHistDlg = false">{{ $t('common.cancel') }}</el-button></template>
     </el-dialog>
@@ -242,7 +275,7 @@
 import ShiftTimeZoneBar from '../components/ShiftTimeZoneBar.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { oeeApi, type DowntimeReason, type OeeThresholds, type ProductionLine, type ProductionProduct, type ProductionShift, type DowntimeEvent, type LineState, type CountCorrectionRow } from '../api/oee'
 import { areaApi } from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -374,6 +407,25 @@ function isCarriedOver(row: DowntimeEvent): boolean {
 function signed(value: number): string { return value > 0 ? `+${value}` : String(value) }
 function correctionAmountText(row: CountCorrectionRow): string {
   return `${t('oee.good')} ${signed(row.goodDelta)} / ${t('oee.reject')} ${signed(row.rejectDelta)} / ${t('oee.scrap')} ${signed(row.scrapDelta)}`
+}
+const correctionReasonCodes = ['ManualCount', 'SensorFault', 'CounterReset', 'Rework', 'ScrapReclassification', 'Other']
+const correctionStatuses = ['Pending', 'Approved', 'Rejected']
+function correctionReasonCodeLabel(code: string): string {
+  const key = `businessSemantics.reasonCodes.${code}`
+  const text = t(key)
+  return text === key ? code : text
+}
+function correctionStatusLabel(status: string): string {
+  const key = `businessSemantics.statuses.${status}`
+  const text = t(key)
+  return text === key ? status : text
+}
+function correctionStatusType(status?: string): 'warning' | 'success' | 'danger' {
+  return status === 'Approved' ? 'success' : status === 'Rejected' ? 'danger' : 'warning'
+}
+function canApproveCorrection(row: CountCorrectionRow): boolean {
+  const line = lines.value.find(item => item.id === row.lineId)
+  return !!line && can(auth.user, 'Configure', line.areaId) && auth.user?.userName !== row.createdBy
 }
 
 function applyEventRoute(): boolean {
@@ -633,13 +685,13 @@ async function saveRecover(): Promise<void> {
   if (ok) recoverDlg.value = false
 }
 
-interface CorrectionForm { lineId?: number; start: Date; end: Date; goodDelta: number; rejectDelta: number; scrapDelta: number; reason: string }
-const corrDlg = ref(false), corrForm = ref<CorrectionForm>({ lineId: defaultEventLineId(), start: new Date(), end: new Date(), goodDelta: 0, rejectDelta: 0, scrapDelta: 0, reason: '' })
+interface CorrectionForm { lineId?: number; start: Date; end: Date; goodDelta: number; rejectDelta: number; scrapDelta: number; reason: string; reasonCode: string; requireApproval: boolean }
+const corrDlg = ref(false), corrForm = ref<CorrectionForm>({ lineId: defaultEventLineId(), start: new Date(), end: new Date(), goodDelta: 0, rejectDelta: 0, scrapDelta: 0, reason: '', reasonCode: 'Other', requireApproval: false })
 function editCorrection() {
   if (disposed || saving.value || thOpening.value) return
   resetErrors()
   const to = Date.now()
-  corrForm.value = { lineId: defaultEventLineId(), start: new Date(to - 3600000), end: new Date(to), goodDelta: 0, rejectDelta: 0, scrapDelta: 0, reason: '' }
+  corrForm.value = { lineId: defaultEventLineId(), start: new Date(to - 3600000), end: new Date(to), goodDelta: 0, rejectDelta: 0, scrapDelta: 0, reason: '', reasonCode: 'Other', requireApproval: false }
   corrDlg.value = true
 }
 async function saveCorr(): Promise<void> {
@@ -649,7 +701,8 @@ async function saveCorr(): Promise<void> {
   if (!lineId) { formError.value = t('oee.lineRequired'); return }
   const ok = await saveWith(corrFormRef.value, () => oeeApi.correct({
     lineId, periodFrom: form.start.getTime(), periodTo: form.end.getTime(),
-    goodDelta: form.goodDelta, rejectDelta: form.rejectDelta, scrapDelta: form.scrapDelta, reason: form.reason
+    goodDelta: form.goodDelta, rejectDelta: form.rejectDelta, scrapDelta: form.scrapDelta, reason: form.reason,
+    reasonCode: form.reasonCode, requireApproval: form.requireApproval
   }), async () => { await loadDowntimes(); if (corrHistDlg.value) await loadCorrHistory() })
   if (ok) corrDlg.value = false
 }
@@ -671,7 +724,7 @@ async function saveReset() {
 }
 
 // 产量修正留痕：交班时可回看某笔修正的产线、修正量、原因、操作人与影响班次。
-const corrHistDlg = ref(false), corrHistRows = ref<CountCorrectionRow[]>([]), corrHistLoading = ref(false), corrHistError = ref('')
+const corrHistDlg = ref(false), corrHistRows = ref<CountCorrectionRow[]>([]), corrHistLoading = ref(false), corrHistError = ref(''), corrHistStatus = ref('')
 async function openCorrHistory(): Promise<void> {
   if (disposed) return
   corrHistDlg.value = true
@@ -685,10 +738,35 @@ async function loadCorrHistory(): Promise<void> {
   corrHistLoading.value = true
   corrHistError.value = ''
   try {
-    const rows = await oeeApi.corrections({ from, to, lineId: eventLineId.value })
+    const rows = await oeeApi.corrections({ from, to, lineId: eventLineId.value, status: corrHistStatus.value || undefined })
     if (!disposed) corrHistRows.value = rows
   } catch (error) {
     if (!disposed) corrHistError.value = errorMessage(error, t('oee.loadFailed'))
+  } finally { if (!disposed) corrHistLoading.value = false }
+}
+async function decideCorrection(row: CountCorrectionRow, approve: boolean): Promise<void> {
+  if (disposed || corrHistLoading.value || !canApproveCorrection(row)) return
+  let note = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      t(approve ? 'businessSemantics.approvalNotePrompt' : 'businessSemantics.rejectionNotePrompt'),
+      t(approve ? 'businessSemantics.approve' : 'businessSemantics.reject'),
+      { confirmButtonText: t(approve ? 'businessSemantics.approve' : 'businessSemantics.reject'), cancelButtonText: t('common.cancel'), inputPlaceholder: t('businessSemantics.approvalNote') }
+    )
+    note = result.value ?? ''
+  } catch {
+    return
+  }
+  corrHistLoading.value = true
+  corrHistError.value = ''
+  try {
+    if (approve) await oeeApi.approveCorrection(row.id, note || undefined)
+    else await oeeApi.rejectCorrection(row.id, note || undefined)
+    if (disposed) return
+    ElMessage.success(t(approve ? 'businessSemantics.approved' : 'businessSemantics.rejected'))
+    await loadCorrHistory()
+  } catch (error) {
+    if (!disposed) corrHistError.value = errorMessage(error, t('oee.saveFailed'))
   } finally { if (!disposed) corrHistLoading.value = false }
 }
 

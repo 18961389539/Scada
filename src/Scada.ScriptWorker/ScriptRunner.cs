@@ -26,55 +26,99 @@ internal static class ScriptRunner
             var script = (IScadaScript)Activator.CreateInstance(assembly.GetType("Scada.Generated.Script", throwOnError: true)!)!;
             using var timeout = new CancellationTokenSource();
             if (request.TimeoutMs > 0) timeout.CancelAfter(request.TimeoutMs);
-            // 评审项 09：单次脚本 CPU 时间与输出大小上限（Host 在请求里下发，缺省用共享常量）。
+            // 单次脚本 CPU 时间、内存与输出大小上限（Host 在请求里下发，缺省用共享常量）。
             var cpuLimitMs = Math.Clamp(request.CpuTimeMs > 0 ? request.CpuTimeMs : CSharpScriptLimits.DefaultCpuTimeMs,
                 CSharpScriptLimits.MinCpuTimeMs, CSharpScriptLimits.MaxCpuTimeMs);
             var maxOutputBytes = Math.Clamp(request.MaxOutputBytes > 0 ? request.MaxOutputBytes : CSharpScriptLimits.DefaultMaxOutputBytes,
                 CSharpScriptLimits.MinMaxOutputBytes, CSharpScriptLimits.MaxMaxOutputBytes);
+            var memoryLimitMb = Math.Clamp(request.MemoryLimitMb > 0 ? request.MemoryLimitMb : 512,
+                CSharpScriptLimits.MinMemoryLimitMb, CSharpScriptLimits.MaxMemoryLimitMb);
+            var wallLimitMs = request.TimeoutMs > 0 ? request.TimeoutMs : 3_000;
             // 串口等待也观察这个令牌：脚本超时不再依赖宿主杀进程，未完成的读会被取消并回滚端口。
             var context = new ScriptContext(request, compiled.Outputs, serial, timeout.Token);
             execution.Context = context;
 
-            var cpuExceeded = 0;
-            using var watchdogStop = new CancellationTokenSource();
-            var watchdog = Task.Run(async () =>
+            // 0=正常，1=墙钟超时，2=CPU 超限，3=内存超限。看门狗用独立线程，
+            // 避免脚本阻塞线程池后看门狗无法调度；同步死循环在宽限期内不退出时直接结束 Worker 进程。
+            var reason = 0;
+            var started = Stopwatch.GetTimestamp();
+            using var watchdogStop = new ManualResetEventSlim(false);
+            var watchdog = new Thread(() =>
             {
+                using var process = Process.GetCurrentProcess();
                 try
                 {
-                    using var process = Process.GetCurrentProcess();
-                    var baseline = process.TotalProcessorTime;
-                    while (!watchdogStop.IsCancellationRequested)
+                    process.Refresh();
+                    var cpuBaseline = process.TotalProcessorTime;
+                    var graceDeadline = 0L;
+                    var pendingReason = 0;
+                    while (true)
                     {
-                        await Task.Delay(20, watchdogStop.Token).ConfigureAwait(false);
-                        process.Refresh();
-                        var used = (process.TotalProcessorTime - baseline).TotalMilliseconds;
-                        if (used <= cpuLimitMs + 50) continue;
-                        Interlocked.Exchange(ref cpuExceeded, 1);
-                        try { timeout.Cancel(); } catch (ObjectDisposedException) { }
-                        // 配合取消的脚本会在宽限期内退出并返回 cpu_limit 明确错误；
-                        // 忽略取消令牌（同步死循环）的脚本由看门狗结束 Worker 进程，宿主按进程 CPU 增量识别为 cpu_limit。
-                        await Task.Delay(150, watchdogStop.Token).ConfigureAwait(false);
-                        if (Volatile.Read(ref cpuExceeded) == 1)
+                        if (watchdogStop.Wait(20)) break;
+                        if (pendingReason != 0)
                         {
-                            WorkerLog.Write("warn", $"script {request.Id} exceeded cpu limit ({cpuLimitMs} ms), terminating worker");
-                            Environment.Exit(3);
+                            if (Stopwatch.GetTimestamp() < graceDeadline) continue;
+                            reason = pendingReason;
+                            break;
                         }
-                        return;
+                        process.Refresh();
+                        var usedCpu = (process.TotalProcessorTime - cpuBaseline).TotalMilliseconds;
+                        var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        var managedBytes = GC.GetTotalMemory(forceFullCollection: false);
+                        pendingReason = elapsed >= wallLimitMs ? 1
+                            : usedCpu > cpuLimitMs + 50 ? 2
+                            : managedBytes > (long)memoryLimitMb * 1024 * 1024 ? 3 : 0;
+                        if (pendingReason == 0) continue;
+                        Interlocked.Exchange(ref reason, pendingReason);
+                        try { timeout.Cancel(); } catch (ObjectDisposedException) { }
+                        graceDeadline = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * 0.15);
                     }
                 }
-                catch (OperationCanceledException) { }
-            });
+                catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or NotSupportedException) { }
+                finally
+                {
+                    var finalReason = Volatile.Read(ref reason);
+                    if (finalReason != 0 && !watchdogStop.IsSet)
+                    {
+                        var code = finalReason == 1 ? 4 : finalReason == 2 ? 3 : 5;
+                        WorkerLog.Write("warn", $"script {request.Id} exceeded {(code == 4 ? "time limit" : code == 3 ? "cpu limit" : "memory limit")}, terminating worker");
+                        WorkerTerminationSignal.Write(request.Id, code == 4 ? "timeout" : code == 3 ? "cpu_limit" : "memory_limit");
+                        Environment.Exit(code);
+                    }
+                }
+            }) { IsBackground = true, Name = "scada-script-watchdog" };
+            watchdog.Start();
             try
             {
                 await script.ExecuteAsync(context, timeout.Token);
             }
+            catch (OutOfMemoryException)
+            {
+                Interlocked.CompareExchange(ref reason, 3, 0);
+                throw new WorkerRequestException(ScriptProtocol.ErrorMemoryLimit, $"脚本内存超过限制（{memoryLimitMb} MB）。");
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested || Volatile.Read(ref reason) != 0)
+            {
+                var current = Volatile.Read(ref reason);
+                if (current == 0) current = 1;
+                throw current switch
+                {
+                    1 => new WorkerRequestException(ScriptProtocol.ErrorTimeout, $"脚本执行时间超过限制（{wallLimitMs} ms）。"),
+                    2 => new WorkerRequestException(ScriptProtocol.ErrorCpuLimit, $"脚本 CPU 时间超过限制（{cpuLimitMs} ms）。"),
+                    _ => new WorkerRequestException(ScriptProtocol.ErrorMemoryLimit, $"脚本内存超过限制（{memoryLimitMb} MB）。")
+                };
+            }
             finally
             {
-                watchdogStop.Cancel();
-                try { await watchdog.ConfigureAwait(false); } catch (OperationCanceledException) { }
+                watchdogStop.Set();
+                if (watchdog.Join(250) == false) WorkerLog.Write("warn", "watchdog did not stop within 250 ms");
             }
-            if (Volatile.Read(ref cpuExceeded) == 1)
+            if (Volatile.Read(ref reason) == 2)
                 throw new WorkerRequestException(ScriptProtocol.ErrorCpuLimit, $"脚本 CPU 时间超过限制（{cpuLimitMs} ms）。");
+            if (Volatile.Read(ref reason) == 3)
+                throw new WorkerRequestException(ScriptProtocol.ErrorMemoryLimit, $"脚本内存超过限制（{memoryLimitMb} MB）。");
+            if (Volatile.Read(ref reason) == 1)
+                throw new WorkerRequestException(ScriptProtocol.ErrorTimeout, $"脚本执行时间超过限制（{wallLimitMs} ms）。");
 
             var snapshot = context.Snapshot();
             if (snapshot.Outputs.Count > CSharpScriptLimits.MaxOutputs || snapshot.Writes.Count > CSharpScriptLimits.MaxWritableTags || snapshot.Logs.Length > CSharpScriptLimits.MaxLogs)
@@ -92,6 +136,8 @@ internal static class ScriptRunner
     public static ScriptError Describe(Exception exception)
     {
         if (exception is WorkerRequestException requestError) return new(requestError.Code, Truncate(requestError.Message));
+        if (exception is OutOfMemoryException)
+            return new ScriptError(ScriptProtocol.ErrorMemoryLimit, "脚本内存超过限制。");
         var inner = exception is TargetInvocationException { InnerException: { } nested } ? nested : exception;
         foreach (var frame in new StackTrace(inner, fNeedFileInfo: true).GetFrames() ?? [])
         {

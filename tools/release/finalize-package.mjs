@@ -8,6 +8,9 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFi
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createZip } from '../drills/lib/zip.mjs'
 import { createBuildInfo, validateBuildInfo } from '../ci/generate-build-info.mjs'
+import {
+  TRUST_SCHEMA_VERSION, collectFiles, signDeclaration, sha256, auditEntry, appendAudit
+} from './runtime-trust.mjs'
 
 const args = process.argv.slice(2)
 const option = name => {
@@ -16,7 +19,7 @@ const option = name => {
 }
 const rootArg = args.find(arg => !arg.startsWith('--') && !args[args.indexOf(arg) - 1]?.startsWith('--'))
 if (!rootArg) {
-  throw new Error('Usage: node finalize-package.mjs <staged-dir> --product <name> --version <v> --commit <sha> [--private-key <pem>] [--build-info <json>] [--runtime <rid>] [--build <n>] [--build-time <iso>] [--web-lock <path>] [--require <a,b>] [--zip <path>] [--metadata-out <dir>]')
+  throw new Error('Usage: node finalize-package.mjs <staged-dir> --product <name> --version <v> --commit <sha> [--private-key <pem>] [--build-info <json>] [--runtime <rid>] [--build <n>] [--build-time <iso>] [--web-lock <path>] [--require <a,b>] [--zip <path>] [--metadata-out <dir>] [--issuer <name>] [--package-kind <kind>] [--package-id <id>] [--minimum-runtime-version <v>] [--valid-from <iso>] [--valid-to <iso>] [--valid-days <n>] [--key-id <id>] [--dependency-digest <sha256>] [--trust-policy <json>] [--installed-by <name>] [--audit <jsonl>]')
 }
 const root = resolve(rootArg)
 const privateKeyOption = option('private-key')
@@ -31,6 +34,17 @@ const webLock = option('web-lock')
 const required = option('require')
 const zipPath = option('zip') ? resolve(option('zip')) : undefined
 const metadataOut = option('metadata-out') ? resolve(option('metadata-out')) : undefined
+const productKindMap = {
+  'Scada.Server': 'server', 'Scada.Gateway': 'gateway', 'Scada.Desktop': 'desktop',
+  'Scada.BackupTool': 'backup-tool', 'Scada.IndustryPacks': 'industry-pack'
+}
+const packageKind = option('package-kind') ?? productKindMap[product] ?? 'driver'
+const packageId = option('package-id') ?? product
+const issuer = option('issuer') ?? 'Scada Release'
+const minimumRuntimeVersion = option('minimum-runtime-version') ?? version
+const keyId = option('key-id') ?? 'scada-release'
+const validFrom = option('valid-from') ?? new Date().toISOString()
+const validTo = option('valid-to') ?? new Date(Date.parse(validFrom) + Number(option('valid-days') ?? 365) * 86400000).toISOString()
 function throwError(message) { throw new Error(message) }
 
 const tools = resolve(import.meta.dirname)
@@ -54,6 +68,31 @@ writeFileSync(join(root, 'build-info.json'), `${JSON.stringify(buildInfo, null, 
 
 run('generate-sbom.mjs', [root, ...baseArgs, ...(webLock ? ['--web-lock', resolve(webLock)] : [])])
 run('generate-package-docs.mjs', [root, ...baseArgs])
+
+// 统一运行时包信任声明：签发者、版本、最低运行时版本、依赖摘要、有效期与 RSA-SHA256 签名。
+// 必须在 package-manifest 之前生成，使 trust 文件本身也纳入 release-manifest.files 与校验和。
+if (privateKey) {
+  const files = collectFiles(root)
+  const dependencyDigest = option('dependency-digest') ?? files['dependencies.json']
+    ?? sha256(JSON.stringify(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))))
+  const declaration = {
+    schemaVersion: TRUST_SCHEMA_VERSION,
+    packageKind, packageId, issuer, version, minimumRuntimeVersion,
+    dependencyDigest: String(dependencyDigest).toLowerCase(),
+    validFrom, validTo, keyId, files
+  }
+  const signature = signDeclaration(declaration, readFileSync(privateKey, 'utf8'))
+  writeFileSync(join(root, 'runtime-package-trust.json'), `${JSON.stringify({ declaration, signature }, null, 2)}\n`, 'utf8')
+  writeFileSync(join(root, 'runtime-package-trust.sig'), `${signature}\n`, 'ascii')
+  appendAudit(option('audit') ? resolve(option('audit')) : '', auditEntry({
+    packageKind, packageId, issuer, keyId, version,
+    artifactSha256: sha256(`${JSON.stringify(declaration)}\n${signature}`),
+    dependencyDigest: declaration.dependencyDigest,
+    source: 'finalize-package', installedBy: option('installed-by') ?? 'release-pipeline',
+    result: 'signed', action: 'sign'
+  }))
+}
+
 const requiredFiles = new Set(['build-info.json', 'release-notes.md', 'sbom.spdx.json', 'migration-report.json'])
 for (const value of (required ?? '').split(',').map(item => item.trim()).filter(Boolean)) requiredFiles.add(value)
 const manifestArgs = [root, ...baseArgs, '--require-dependencies', '--require', [...requiredFiles].join(',')]
@@ -80,7 +119,9 @@ if (zipPath) {
     const publicKeyFile = join(dirname(zipPath), `${basename(zipPath)}.verify-public.pem`)
     writeFileSync(publicKeyFile, publicKey, { mode: 0o644 })
     try {
-      run('verify-release-package.mjs', [zipPath, '--public-key', publicKeyFile, '--product', product, '--version', version, '--commit', commit])
+      run('verify-release-package.mjs', [zipPath, '--public-key', publicKeyFile, '--product', product, '--version', version, '--commit', commit,
+        ...(option('trust-policy') ? ['--trust-policy', resolve(option('trust-policy'))] : []),
+        ...(option('installed-by') ? ['--installed-by', option('installed-by')] : [])])
     } finally {
       // 临时公钥仅用于本次回放校验，不进入发布物。
       unlinkSync(publicKeyFile)
@@ -94,7 +135,8 @@ if (metadataOut) {
   mkdirSync(metadataOut, { recursive: true })
   const prefix = zipPath ? basename(zipPath) : product
   for (const name of ['build-info.json', 'release-notes.md', 'checksums.txt', 'sbom.spdx.json', 'migration-report.json',
-    'release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt', 'dependencies.json', 'sbom.cdx.json']) {
+    'release-manifest.json', 'release-manifest.sig', 'SHA256SUMS.txt', 'dependencies.json', 'sbom.cdx.json',
+    'runtime-package-trust.json', 'runtime-package-trust.sig']) {
     if (!readdirSync(root).includes(name)) continue
     copyFileSync(join(root, name), join(metadataOut, `${prefix}.${name}`))
   }

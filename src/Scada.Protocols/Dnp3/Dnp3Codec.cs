@@ -494,16 +494,45 @@ public static class Dnp3Codec
         foreach (var group in objects.GroupBy(x => (x.Group, x.Variation)))
         {
             var items = group.OrderBy(x => x.Index).ToList();
+            if (items.Count == 0) continue;
+            if (items.Any(x => x.Index is < 0 or > 0xFFFF))
+                throw new ArgumentOutOfRangeException(nameof(objects), "DNP3 点号超出 0–65535");
+            if (items.Count > 0xFFFF)
+                throw new ArgumentOutOfRangeException(nameof(objects), "DNP3 单组对象数量超出 65535");
             app.Add(group.Key.Group);
             app.Add(group.Key.Variation);
-            app.Add(0x17);
-            app.Add((byte)items.Count);
+            // 0x17（1 字节数量 + 1 字节索引）只能表达 0–255 的点号和最多 255 个对象；
+            // 点号超过 255 或数量超过 255 时改用 0x28（2 字节数量 + 2 字节索引前缀）。
+            var wideIndex = items.Count > 255 || items[^1].Index > 255;
+            if (wideIndex)
+            {
+                app.Add(0x28);
+                app.Add((byte)items.Count);
+                app.Add((byte)(items.Count >> 8));
+            }
+            else
+            {
+                app.Add(0x17);
+                app.Add((byte)items.Count);
+            }
             foreach (var item in items)
             {
-                app.Add((byte)item.Index);
+                if (item.Payload is null) throw new ArgumentNullException(nameof(objects), "DNP3 对象负载不能为空");
+                if (wideIndex)
+                {
+                    app.Add((byte)item.Index);
+                    app.Add((byte)(item.Index >> 8));
+                }
+                else
+                {
+                    app.Add((byte)item.Index);
+                }
                 app.AddRange(item.Payload);
             }
         }
+        if (app.Count > MaxApplicationLength)
+            throw new ArgumentOutOfRangeException(nameof(objects),
+                $"DNP3 响应 {app.Count} 字节超过单应用报文上限 {MaxApplicationLength} 字节，需拆分多次上送");
         return app.ToArray();
     }
 }

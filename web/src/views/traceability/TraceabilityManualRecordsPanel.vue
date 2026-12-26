@@ -20,6 +20,11 @@
       <el-select v-model="filters.jobId" clearable filterable :placeholder="$t('traceability.allJobs')" data-test="trace-manual-query-job">
         <el-option v-for="job in jobs" :key="job.id" :value="job.id" :label="job.name" />
       </el-select>
+      <el-select v-model="filters.status" clearable :placeholder="$t('businessSemantics.approvalStatus')" :aria-label="$t('businessSemantics.approvalStatus')" data-test="trace-manual-query-status">
+        <el-option value="Pending" :label="$t('businessSemantics.statuses.Pending')" />
+        <el-option value="Approved" :label="$t('businessSemantics.statuses.Approved')" />
+        <el-option value="Rejected" :label="$t('businessSemantics.statuses.Rejected')" />
+      </el-select>
       <el-date-picker
         v-model="filters.range"
         type="datetimerange"
@@ -67,6 +72,26 @@
           <el-tag :type="outcomeType(row.outcome)">{{ outcomeLabel(row.outcome) }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column :label="$t('businessSemantics.approvalStatus')" width="110" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tag :type="statusType(row.status)" size="small">{{ $t(`businessSemantics.statuses.${row.status || 'Approved'}`) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('businessSemantics.approvedBy')" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span>{{ row.approvedBy || '-' }}</span>
+          <span v-if="row.approvalNote" class="tiny muted"> · {{ row.approvalNote }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="canApprove" :label="$t('common.actions')" width="130" fixed="right">
+        <template #default="{ row }">
+          <template v-if="row.status === 'Pending'">
+            <el-button link type="primary" size="small" data-test="trace-manual-approve" @click="emit('approve', row)">{{ $t('businessSemantics.approve') }}</el-button>
+            <el-button link type="danger" size="small" data-test="trace-manual-reject" @click="emit('reject', row)">{{ $t('businessSemantics.reject') }}</el-button>
+          </template>
+          <span v-else class="muted">-</span>
+        </template>
+      </el-table-column>
     </el-table>
     <el-pagination
       :current-page="page"
@@ -94,11 +119,16 @@ withDefaults(defineProps<{
   page: number
   loading?: boolean
   error?: string
+  canApprove?: boolean
 }>(), {
   loading: false,
-  error: ''
+  error: '',
+  canApprove: false
 })
 
 const filters = defineModel<ManualRecordFilterModel>('filters', { required: true })
-const emit = defineEmits<{ search: [page: number] }>()
+const emit = defineEmits<{ search: [page: number]; approve: [row: TraceabilityManualRecord]; reject: [row: TraceabilityManualRecord] }>()
+function statusType(status?: string): 'warning' | 'success' | 'danger' {
+  return status === 'Approved' ? 'success' : status === 'Rejected' ? 'danger' : 'warning'
+}
 </script>

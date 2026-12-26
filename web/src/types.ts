@@ -604,6 +604,25 @@ export interface HistorySeries {
   points: HistoryPoint[]
 }
 
+/** 历史原始记录表的单行（/api/history/rows 游标分页）。 */
+export interface HistoryRawRow {
+  tagId: number
+  ts: number
+  value: number
+  quality: TagQuality
+  text?: string | null
+  simulated?: boolean
+}
+
+export interface HistoryRawRowPage {
+  items: HistoryRawRow[]
+  nextCursor: string | null
+  hasMore: boolean
+  limit: number
+  /** 可选的总行数提示（部分服务端实现提供；缺省时前端按 hasMore 继续追加）。 */
+  total?: number | null
+}
+
 export interface HistorySnapshotItem {
   tagId: number
   value?: number | null
@@ -1241,6 +1260,8 @@ export interface SpcSample {
   gapBefore: boolean
   rangeValid: boolean
   limitsProvisional: boolean
+  ruleVersion?: number
+  ruleSetHash?: string
 }
 
 export interface SpcChart {
@@ -1283,6 +1304,8 @@ export interface SpcChart {
   latestSample: SpcSample | null
   skipReason?: string | null
   activeRules: SpcViolationRule[]
+  ruleVersion?: number
+  ruleSetHash?: string
 }
 
 export interface SpcChartInput {

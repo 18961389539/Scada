@@ -36,6 +36,7 @@ export interface ManualRecordFilterModel {
   cycleNo: string
   jobId?: number
   range: [Date, Date] | null
+  status?: string
 }
 
 export interface AttemptFilterModel {
@@ -62,6 +63,7 @@ export interface ManualRecordFormModel {
   source: string
   originalRecordId?: number
   values: ManualRecordValueInput[]
+  requireApproval: boolean
 }
 
 export interface BindLotFormModel {
@@ -95,7 +97,7 @@ export const DEFAULT_RECORD_FILTERS: RecordFilterModel = {
 }
 
 export function createManualRecordFilters(): ManualRecordFilterModel {
-  return { sn: '', cycleNo: '', jobId: undefined, range: null }
+  return { sn: '', cycleNo: '', jobId: undefined, range: null, status: '' }
 }
 
 export function createAttemptFilters(): AttemptFilterModel {
@@ -111,7 +113,8 @@ export function createManualRecordForm(): ManualRecordFormModel {
     reason: '',
     source: 'Manual',
     originalRecordId: undefined,
-    values: [{ name: '', tagId: 0, value: 0, unit: '' }]
+    values: [{ name: '', tagId: 0, value: 0, unit: '' }],
+    requireApproval: false
   }
 }
 

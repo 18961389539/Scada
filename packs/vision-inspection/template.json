@@ -77,5 +77,65 @@
     "reportTemplates": "reports/report-templates.json",
     "recipeTemplates": "recipes/recipe-templates.json"
   },
-  "attachments": []
+  "attachments": [],
+  "lifecycle": {
+    "migrations": [],
+    "fieldPreview": {
+      "enabled": true,
+      "includeFields": [
+        "name",
+        "label",
+        "type",
+        "default",
+        "required",
+        "pattern",
+        "min",
+        "max",
+        "maxLength"
+      ]
+    },
+    "overrides": {
+      "protectedParameters": [
+        "stationName",
+        "productModel",
+        "tagPrefix",
+        "deviceIp",
+        "plcAddress",
+        "plcBaseAddress"
+      ],
+      "protectedFields": [
+        "devices.host",
+        "devices.port",
+        "devices.stationNumber",
+        "tags.name",
+        "tags.address",
+        "tags.scale",
+        "tags.offset",
+        "alarmRules.threshold",
+        "alarmRules.level",
+        "screens.documentJson"
+      ]
+    },
+    "acceptance": {
+      "checks": [
+        "integrity",
+        "dependencies",
+        "tag-bindings",
+        "alarm-bindings",
+        "screen-bindings",
+        "checksum"
+      ],
+      "requireAll": true
+    },
+    "rollback": {
+      "snapshotBeforeUpgrade": true,
+      "preserveOverrides": true,
+      "maxSnapshots": 5
+    },
+    "batch": {
+      "continueOnFailure": true,
+      "maxConcurrency": 1,
+      "progressEvery": 1
+    }
+  }
 }

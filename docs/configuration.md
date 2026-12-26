@@ -83,6 +83,14 @@
 | `ConfigDbPath` | `"data/scada.db"` | ✓ | — |
 | `DriverPluginRoot` | `（无）` | — | 外部驱动插件目录。为空时（默认）不加载任何外部程序集。 配置目录后仍须把 DLL 的 SHA-256 写入 DriverPluginAllowSha256；插件自带的托管/非托管依赖 也要逐一并入允许列表，未列入的程序集一律拒绝（只校验主文件等于给替换依赖留后门）。 覆盖已有内置协议还须写入 DriverPluginOverrideProtocols；IEC 61850 无内置实现，只需通过允许列表。 |
 | `DriverPluginRequireSignature` | `（无）` | — | — |
+| `DriverPluginMaxConcurrentOperations` | `32` | — | 插件运行资源配额与自动隔离：单插件并发/每秒调用上限、连续异常后隔离阈值与冷却时间。 0 表示不限制对应项；失败阈值与并发至少按 1 处理，避免配置误填放大故障。 |
+| `DriverPluginMaxOperationsPerSecond` | `200` | — | — |
+| `DriverPluginFailureThreshold` | `3` | — | — |
+| `DriverPluginQuarantineMs` | `60_000` | — | — |
+| `DriverPluginMaxPackageFiles` | `512` | — | 安装包预检上限：文件总数与总字节数，超限在复制/加载前拒绝。 |
+| `DriverPluginMaxPackageBytes` | `256L * 1024 * 1024` | — | — |
+| `HmiComponentRoot` | `""` | — | HMI 组件包根目录。空字符串表示配置库同目录下的 hmi-components。 组件以签名 manifest.json 安装，按版本保存以支持升级、固定版本渲染与回滚。 |
+| `HmiComponentRequireSignature` | `true` | — | — |
 | `RuntimeDbPath` | `""` | — | 空字符串表示与配置库同目录的 runtime.db。报警、命令账本、网关收件箱和 OEE 采样写在这里。 |
 | `OpcPkiRoot` | `（无）` | — | — |
 | `CapacitySampleIntervalSeconds` | `300` | ✓ | 容量历史采样周期与保留天数（采样文件位于配置库同目录，不占用历史目录空间）。 |
@@ -241,6 +249,12 @@
 | `BackupRetentionDays` | `30` | ✓ | — |
 | `BackupKeepLatest` | `7` | ✓ | 完整备份保留：至少保留最近 N 份；超过 BackupRetentionDays 天且不在最近 N 份内的删除。异地目标按各自的 KeepLatest 保留。 |
 | `BackupDrillEnabled` | `true` | ✓ | 每次定时/手动“备份并演练”后，把备份还原到临时目录并做完整性与数量核对。 |
+| `BackupVerifyIntervalDays` | `7` | ✓ | 独立定期演练：每周备份完整性校验与每月隔离环境恢复（天，0=关闭）。与全量备份周期相互独立，不依赖新备份产生。 |
+| `BackupIsolatedRestoreIntervalDays` | `30` | ✓ | — |
+| `BackupOfflineRoot` | `""` | ✓ | 离线归档根目录（独立磁盘/NAS/离线介质）：完整备份演练/校验通过后另存一份加密包与 SHA-256 索引，周校验同时复核最新离线副本。 |
+| `BackupRpoTargetMinutes` | `10080` | ✓ | 备份恢复演练 RPO/RTO 统计目标（分钟，仅用于状态判定与报告展示，不阻断备份创建）；0=不设目标。 |
+| `BackupRtoTargetMinutes` | `120` | ✓ | — |
+| `BackupIssueTicketEnabled` | `true` | ✓ | 定期校验/隔离恢复或备份流水线失败时自动生成问题单（backup-issue-tickets.json）并进入健康告警。 |
 | `BackupPassword` | `（无）` | — | **敏感** 备份包加密口令。配置后新备份写成 full_*.zip.enc（PBKDF2-SHA256 + AES-256-CBC + HMAC-SHA256）， 校验、演练与还原都要同一口令；留空则沿用明文 ZIP。包里含 Data Protection 密钥（可解出设备口令与 通知密钥）和全部用户口令哈希，凡需要把包拷贝出站点（发给厂商排查、进共享盘、随工单流转）都应设置。 旧明文包在设置口令后仍可校验与还原，不会被拒。 |
 | `BackupPasswordPrevious` | `（无）` | — | **敏感** / <summary>口令轮换后仅用于打开旧加密包，不作新备份。</summary> |
 
@@ -330,6 +344,7 @@
 | `DriverPluginAllowSha256` | `string[]` | — |
 | `DriverPluginOverrideProtocols` | `string[]` | — |
 | `DriverPluginTrustedPublicKeys` | `string[]` | 驱动插件签名信任根（RSA PEM 公钥）。配置后要求每个加载的 DLL 旁有 <Dll>.sig（RSA-SHA256 PKCS#1 v1.5 对 DLL 原始字节签名，Base64 文本）；DriverPluginRequireSignature=true 且未配置公钥时一律拒绝加载。 |
+| `HmiComponentTrustedPublicKeys` | `string[]` | — |
 | `BackupTargets` | `List<BackupTargetOptions>` | — |
 | `CollectorTargetAllowlist` | `List<string>` | 采集侧出站目标策略：默认只允许环回与内网地址，避免把公网 IP 误配成设备后对外发起连接。 白名单支持精确 IP、CIDR（如 10.20.0.0/16）与 *.域 后缀；配置白名单后主机名也必须命中。 |
 | `NotificationTargetAllowlist` | `List<string>` | 通知出站白名单：公网 IP 必须命中此名单或内置云邮件/短信网关。域名默认放行。 |

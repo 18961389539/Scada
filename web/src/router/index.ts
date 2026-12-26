@@ -35,6 +35,7 @@ const router = createRouter({
         { path: 'report-center', component: () => import('../views/ReportCenterView.vue'), meta: { title: tr('ux.reports.business') } },
         { path: 'config/calculations', component: () => import('../views/CalculationsView.vue'), meta: { title: tr('index.calculatedTags'), policy: 'any-configure' } },
         { path: 'config/oee', component: () => import('../views/OeeConfigView.vue'), meta: { title: tr('navMenu.oeeConfig'), policy: 'any-configure' } },
+        { path: 'config/business-semantics', component: () => import('../views/BusinessSemanticsView.vue'), meta: { title: tr('navMenu.businessSemantics'), policy: 'global-configure' } },
         { path: 'config/object-templates/:id', component: () => import('../views/ObjectTemplateEditorView.vue'), meta: { title: tr('index.deviceTemplateEditor'), policy: 'global-configure' } },
         { path: 'screens', component: () => import('../views/ScreensView.vue'), meta: { title: tr('navMenu.screenCatalog') } },
         { path: 'workspace', component: () => import('../views/ScreenWorkspaceView.vue'), meta: { title: tr('workspace.title'), policy: 'any-view' } },

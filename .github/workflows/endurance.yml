@@ -61,6 +61,14 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' && inputs.scale == 'medium') && 4500 || 540 }}
     steps:
       - uses: actions/checkout@v4
+      - name: 校验固定机环境冻结（CPU/内存/磁盘/OS/网络）
+        if: github.event_name == 'schedule' || (inputs.duration_seconds == '0' && inputs.fault_cycles == '0')
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath 'docs/quality/endurance/machine-freeze.json')) {
+            throw '缺少 docs/quality/endurance/machine-freeze.json：正式长稳前必须在专用固定机冻结 CPU/内存/磁盘/OS/网络条件'
+          }
+          ./tools/ci/collect-machine-freeze.ps1 -Mode verify
       - name: 运行长时测试（small/medium）
         shell: pwsh
         env:
@@ -98,6 +106,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: 校验固定机环境冻结（CPU/内存/磁盘/OS/网络）
+        if: inputs.duration_seconds == '0' && inputs.fault_cycles == '0'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath 'docs/quality/endurance/machine-freeze.json')) {
+            throw '缺少 docs/quality/endurance/machine-freeze.json：正式大型长稳前必须冻结固定机环境'
+          }
+          ./tools/ci/collect-machine-freeze.ps1 -Mode verify
       - name: 发起独立持久化测试进程
         id: start
         shell: pwsh

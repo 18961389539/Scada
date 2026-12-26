@@ -233,6 +233,65 @@ public sealed class HistoryStreamingQueryTests(ITestOutputHelper output)
         return list;
     }
 
+    [Fact]
+    public async Task RawRowsCursorPagesCoverEveryRowOnceInStableOrderAndStopAtPageBoundary()
+    {
+        const int pointsPerTag = 2500;
+        var ids = new[] { 2, 5, 9 };
+        var store = new SyntheticStreamStore();
+        store.Raw = (ct) => Generate(ct);
+        async IAsyncEnumerable<HistoryValue> Generate([EnumeratorCancellation] CancellationToken ct)
+        {
+            foreach (var tag in ids)
+                for (var i = 0; i < pointsPerTag; i++)
+                {
+                    if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
+                    yield return new HistoryValue(tag, i, tag * 1000 + i, i % 97 == 0 ? TagQuality.Uncertain : TagQuality.Good, Simulated: i % 499 == 0);
+                }
+            await Task.CompletedTask;
+        }
+
+        using var query = new HistoryQueryService(store, Options.Create(new ScadaSettings { HistoryQueryMaxConcurrent = 1, HistoryQueryMaxReadPoints = 1_000_000 }));
+        var first = await query.QueryRawRowsPageAsync(ids, 0, pointsPerTag - 1, null, 0, 1000);
+        Assert.Equal(1000, first.Items.Count);
+        Assert.True(first.HasMore);
+        // 流式分页只装配到 limit+1 行即停，不读取整段 7,500 行。
+        Assert.InRange(store.RowsPulled, 1001, 1100);
+        Assert.Equal(new HistoryRawRow(2, 0, 2000, TagQuality.Uncertain, null, true), first.Items[0]);
+
+        var all = new List<HistoryRawRow>(first.Items);
+        int? afterTag = null; long afterTs = 0;
+        var pages = 1;
+        var page = first;
+        while (page.HasMore)
+        {
+            var last = page.Items[^1];
+            afterTag = last.TagId; afterTs = last.Ts;
+            page = await query.QueryRawRowsPageAsync(ids, 0, pointsPerTag - 1, afterTag, afterTs, 1000);
+            pages++;
+            all.AddRange(page.Items);
+            Assert.True(pages < 12, "游标分页未在预期页数内结束");
+        }
+        Assert.Equal(ids.Length * pointsPerTag, all.Count);
+        Assert.Equal(all.Count, all.Select(x => (x.TagId, x.Ts)).Distinct().Count());
+        Assert.Equal(ids.Length * pointsPerTag / 1000 + 1, pages);
+        for (var i = 1; i < all.Count; i++)
+            Assert.True(all[i].TagId > all[i - 1].TagId || (all[i].TagId == all[i - 1].TagId && all[i].Ts > all[i - 1].Ts),
+                $"第 {i} 行顺序漂移：{all[i - 1]} -> {all[i]}");
+        Assert.Equal(0, query.ActiveQueries);
+
+        // 游标测点不在 ids 中时从下一个更大测点开始；非法页大小与取消令牌明确拒绝。
+        var skipped = await query.QueryRawRowsPageAsync(ids, 0, pointsPerTag - 1, 6, 0, 10);
+        Assert.Equal(9, skipped.Items[0].TagId);
+        Assert.Equal(0, skipped.Items[0].Ts);
+        var badLimit = await Assert.ThrowsAsync<HistoryQueryException>(() => query.QueryRawRowsPageAsync(ids, 0, 10, null, 0, 5001));
+        Assert.Equal("history_query_invalid_limit", badLimit.Code);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => query.QueryRawRowsPageAsync(ids, 0, 10, null, 0, 10, cancelled.Token));
+        Assert.Equal(0, query.ActiveQueries);
+    }
+
     private sealed class SyntheticStreamStore : IHistoryStore, IHistoryStreamReader, IHistoryAggregateStreamReader
     {
         public Func<CancellationToken, IAsyncEnumerable<HistoryValue>>? Raw;

@@ -13,6 +13,7 @@ namespace Scada.Server.Endpoints;
 
 public sealed record HistorySnapshotItem(int TagId, double? Value, TagQuality? Quality, long? SourceTs, string? Error, string? Text = null, bool Simulated = false);
 public sealed record HistoryRangeResponse(string Resolution, bool Downsampled, int PointLimit, IReadOnlyList<HistorySeries> Series, IReadOnlyList<HistoryGap> Gaps, IReadOnlyList<HistoryHoldEvidence>? Holds = null);
+public sealed record HistoryRawRowsResponse(IReadOnlyList<HistoryRawRow> Items, string? NextCursor, bool HasMore, int Limit);
 public sealed record HistorySnapshotResponse(long Ts, int Found, IReadOnlyList<HistorySnapshotItem> Items);
 public sealed record HistoryQuarantineRepairRequest(string? Content, string? Note);
 public sealed record HistoryJobAcceptedResponse(string JobId, string Status, string StatusUrl, string ResultUrl, long EstimatedSourceRows, string Priority, string Message);
@@ -122,6 +123,47 @@ public static class HistoryEndpoints
             .Produces<HistoryJobAcceptedResponse>(StatusCodes.Status202Accepted)
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
                 StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
+
+        // 大表原始记录游标分页：按 (TagId, Ts) 稳定升序，返回当前页 + nextCursor，供前端虚拟滚动按页追加，
+        // 不再一次把整段原始记录装入浏览器内存。非法/过期游标统一 400 invalid_cursor，客户端从第一页重新查询。
+        app.MapGet("/api/history/rows", async (
+            string? tagIds,
+            string? from,
+            string? to,
+            string? cursor,
+            int? limit,
+            HttpContext http,
+            HistoryQueryService queryService,
+            CancellationToken cancellationToken) =>
+        {
+            var ids = EndpointHelpers.ParseIds(tagIds);
+            if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
+            if (ids.Length > 50) return EndpointHelpers.BadRequest("单次最多查询 50 个测点");
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.History, AccessAction.Playback, "查询历史原始记录") is { } denied) return denied;
+            var toMs = EndpointHelpers.ParseTime(to, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var fromMs = EndpointHelpers.ParseTime(from, toMs - (long)TimeSpan.FromHours(1).TotalMilliseconds);
+            if (toMs < fromMs) return EndpointHelpers.BadRequest("结束时间不能早于开始时间");
+            if (toMs - fromMs > (long)TimeSpan.FromHours(6).TotalMilliseconds)
+                return EndpointHelpers.BadRequest("原始记录查询区间不能超过 6 小时，请缩小范围");
+            int? afterTagId = null;
+            long afterTs = 0;
+            if (!string.IsNullOrWhiteSpace(cursor))
+            {
+                if (!EndpointHelpers.TryDecodeLongCursor(cursor, out afterTs, out var cursorTag) || cursorTag is <= 0 or > int.MaxValue)
+                    return EndpointHelpers.InvalidCursor();
+                afterTagId = (int)cursorTag;
+            }
+            var size = Math.Clamp(limit ?? 500, 1, 5000);
+            var page = await queryService.QueryRawRowsPageAsync(ids, fromMs, toMs, afterTagId, afterTs, size, cancellationToken);
+            var next = page.HasMore && page.Items.Count > 0
+                ? EndpointHelpers.EncodeCursor(page.Items[^1].Ts, page.Items[^1].TagId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                : null;
+            EndpointHelpers.MarkCursorPage(http, page.HasMore, next);
+            return Results.Ok(new HistoryRawRowsResponse(page.Items, next, page.HasMore, page.Limit));
+        }).Produces<HistoryRawRowsResponse>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status422UnprocessableEntity, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout)
+            .WithSummary("Cursor-paginated raw history rows for virtualized tables");
 
         // 评审项 09：后台历史查询作业的查看、取结果与取消。任务按提交人隔离；系统/配置管理员可查看全部。
         app.MapGet("/api/history/jobs", async (int? limit, HttpContext http, HistoryJobService historyJobs, CancellationToken ct) =>

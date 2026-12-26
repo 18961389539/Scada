@@ -14,7 +14,12 @@ public sealed class ProductionCountCorrectionConfiguration : IEntityTypeConfigur
     {
         entity.ToTable("ProductionCountCorrection");
         entity.Property(x => x.Reason).IsRequired().HasMaxLength(500);
+        entity.Property(x => x.ReasonCode).IsRequired().HasMaxLength(40).HasDefaultValue("Other");
+        entity.Property(x => x.Status).IsRequired().HasMaxLength(20).HasDefaultValue(CorrectionApprovalStatuses.Approved);
+        entity.Property(x => x.ApprovedBy).HasMaxLength(100);
+        entity.Property(x => x.ApprovalNote).HasMaxLength(500);
         entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
         entity.HasIndex(x => new { x.LineId, x.PeriodFrom });
+        entity.HasIndex(x => x.Status);
     }
 }

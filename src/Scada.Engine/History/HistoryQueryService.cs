@@ -30,6 +30,12 @@ public sealed record HistoryQueryResult(
     IReadOnlyList<HistoryGap>? Gaps = null,
     IReadOnlyList<HistoryHoldEvidence>? Holds = null);
 
+/// <summary>历史原始记录表的单行（按 TagId、Ts 升序的键集分页输出）。</summary>
+public sealed record HistoryRawRow(int TagId, long Ts, double Value, TagQuality Quality, string? Text, bool Simulated);
+
+/// <summary>原始记录游标分页结果：只装配当前页（最多 limit 行），hasMore 表示还有下一页。</summary>
+public sealed record HistoryRawRowPage(IReadOnlyList<HistoryRawRow> Items, bool HasMore, int Limit);
+
 public sealed class HistoryQueryException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
@@ -220,6 +226,66 @@ public sealed class HistoryQueryService : IDisposable
             var series = await QueryRawExactCoreAsync(tagIds, from, to, token, limit);
             return await FinalizeAsync(new HistoryQueryResult(HistoryResolution.Raw, series), tagIds, from, to, token);
         }, cancellationToken);
+
+    /// <summary>
+    /// 大表原始记录统一游标分页：按 (TagId, Ts) 稳定升序，用上一页最后一行的 (TagId, Ts) 作为键集游标。
+    /// 流式读取并在装配到 limit+1 行后立即停止，不把整段历史装入内存；同一游标不会被新写入/删除漂移。
+    /// 传入 afterTagId 时只从该测点 afterTs 之后继续（或从下一个测点开始），每页扫描量与页大小成正比。
+    /// </summary>
+    public Task<HistoryRawRowPage> QueryRawRowsPageAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to,
+        int? afterTagId, long afterTs, int limit, CancellationToken cancellationToken = default)
+        => ExecuteAsync(async token =>
+        {
+            if (limit is < 1 or > 5000)
+                throw new HistoryQueryException("history_query_invalid_limit", "原始记录分页大小须为 1–5000");
+            var ids = tagIds.Where(id => id > 0).Distinct().OrderBy(id => id).ToArray();
+            if (ids.Length == 0 || to < from)
+                return new HistoryRawRowPage([], false, limit);
+            if (afterTagId is < 0 || afterTs < 0)
+                throw new HistoryQueryException("invalid_cursor", "分页游标无效，请从第一页重新查询");
+            var items = new List<HistoryRawRow>(limit + 1);
+            var cursorTag = afterTagId ?? 0;
+            if (cursorTag > 0 && ids.Contains(cursorTag))
+            {
+                // 同一测点内时间戳严格递增：只读该测点游标之后的部分，避免重扫前面的行。
+                if (afterTs < long.MaxValue)
+                    await AppendRawRowsAsync(ReadRawSubsetAsync([cursorTag], afterTs + 1, to, token), items, limit, token);
+            }
+            if (items.Count <= limit)
+            {
+                var remaining = cursorTag > 0 ? ids.Where(id => id > cursorTag).ToArray() : ids;
+                await AppendRawRowsAsync(ReadRawSubsetAsync(remaining, from, to, token), items, limit, token);
+            }
+            var hasMore = items.Count > limit;
+            var page = hasMore ? items.GetRange(0, limit) : items;
+            return new HistoryRawRowPage(page, hasMore, limit);
+        }, cancellationToken);
+
+    private static async Task AppendRawRowsAsync(
+        IAsyncEnumerable<HistoryValue> source, List<HistoryRawRow> target, int limit, CancellationToken token)
+    {
+        await foreach (var value in source.WithCancellation(token))
+        {
+            token.ThrowIfCancellationRequested();
+            target.Add(new HistoryRawRow(value.TagId, value.Ts, value.Value, value.Quality, value.Text, value.Simulated));
+            if (target.Count > limit) return;
+        }
+    }
+
+    private async IAsyncEnumerable<HistoryValue> ReadRawSubsetAsync(
+        int[] tagIds, long from, long to, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (tagIds.Length == 0 || from > to) yield break;
+        var stream = _store is IHistoryStreamReader reader
+            ? reader.ReadAsync(tagIds, from, to, HistoryResolution.Raw, cancellationToken)
+            : FallbackRawStreamAsync(_store.QueryRawAsync, tagIds, from, to, cancellationToken);
+        await foreach (var value in stream.WithCancellation(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return value;
+        }
+    }
 
     private async Task<IReadOnlyList<HistorySeries>> QueryRawExactCoreAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken token, int? readLimit = null)

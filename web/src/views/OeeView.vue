@@ -42,6 +42,18 @@
           </p>
           <el-alert v-if="report?.usedRollups" type="info" :closable="false" show-icon class="note" data-test="oee-rollup-note" :title="$t(report.faultCountsStored ? 'oee.rollupCountNote' : 'oee.rollupNote', [formatTime(report.detailFrom)])" />
           <p class="tiny muted" data-test="oee-caliber">{{ $t('oee.caliberHint') }}</p>
+          <section v-if="report?.provenance" class="provenance-panel" data-test="oee-provenance" :aria-label="$t('businessSemantics.provenance.title')">
+            <h3>{{ $t('businessSemantics.provenance.title') }}</h3>
+            <dl>
+              <div><dt>{{ $t('businessSemantics.provenance.timeZone') }}</dt><dd data-test="oee-provenance-timezone">{{ report.provenance.timeZoneId }}</dd></div>
+              <div><dt>{{ $t('businessSemantics.provenance.calendarVersion') }}</dt><dd data-test="oee-provenance-calendar">v{{ report.provenance.calendarVersion }}</dd></div>
+              <div><dt>{{ $t('businessSemantics.provenance.computedAt') }}</dt><dd>{{ formatTime(report.provenance.computedAtTs) }}</dd></div>
+              <div><dt>{{ $t('businessSemantics.provenance.sources') }}</dt><dd>{{ $t('businessSemantics.provenance.sourceCounts', [report.provenance.downtimeEventCount, report.provenance.excludedIntervalCount, report.provenance.correctionCount, report.provenance.rollupCount]) }}</dd></div>
+              <div class="wide"><dt>{{ $t('businessSemantics.provenance.ruleHash') }}</dt><dd><code data-test="oee-provenance-rule-hash">{{ report.provenance.ruleSetHash }}</code></dd></div>
+              <div class="wide"><dt>{{ $t('businessSemantics.provenance.inputDigest') }}</dt><dd><code>{{ report.provenance.inputDigest }}</code></dd></div>
+              <div class="wide"><dt>{{ $t('businessSemantics.provenance.resultHash') }}</dt><dd><code data-test="oee-provenance-result-hash">{{ report.provenance.resultHash }}</code></dd></div>
+            </dl>
+          </section>
           <el-alert v-if="plannedDowntimeCount" type="info" :closable="false" show-icon class="note" data-test="oee-planned-excluded" :title="$t('oee.plannedExcluded', [plannedDowntimeCount])" />
           <!-- 数据不完整：把「哪条线、哪段时间、为什么不可信」摆到指标旁边，避免用户看到数字却不知它是估算或漏计。 -->
           <el-alert v-if="dataGaps.length" type="warning" :closable="false" show-icon class="note" data-test="oee-data-gaps" :title="$t('oee.dataGapsTitle', [dataGaps.length])">
@@ -859,6 +871,14 @@ onBeforeUnmount(() => { disposed = true; querySeq++; window.removeEventListener(
 .gap-list > li { font-size: 13px; line-height: 1.6; }
 .note { margin-bottom: 8px; }
 .mt { margin-top: 8px; }
+.provenance-panel { margin: 10px 0 12px; padding: 12px 14px; border: 1px solid var(--scada-border); border-radius: var(--scada-radius); background: var(--scada-panel-muted); }
+.provenance-panel h3 { margin: 0 0 8px; font-size: 13px; color: var(--scada-text-secondary); font-weight: 600; }
+.provenance-panel dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 14px; margin: 0; }
+.provenance-panel dl > div { min-width: 0; }
+.provenance-panel dl > div.wide { grid-column: span 2; }
+.provenance-panel dt { font-size: 11px; color: var(--scada-text-muted); }
+.provenance-panel dd { margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.provenance-panel code { font-family: var(--scada-font-mono); font-size: 11px; color: var(--scada-text-secondary); }
 .loss-pane { min-height: 120px; }
 .loss-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .loss-section { margin: 16px 0 20px; }
@@ -885,6 +905,8 @@ onBeforeUnmount(() => { disposed = true; querySeq++; window.removeEventListener(
   .loss-micro-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 768px) {
+  .provenance-panel dl { grid-template-columns: 1fr; }
+  .provenance-panel dl > div.wide { grid-column: auto; }
   .loss-metrics, .loss-top3, .loss-micro-grid { grid-template-columns: 1fr; }
 }
 

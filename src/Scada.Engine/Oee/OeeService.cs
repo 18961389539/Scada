@@ -4,9 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
+using Scada.Core.Interfaces;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Engine.Calculations;
+using Scada.Engine.Semantics;
 
 namespace Scada.Engine.Oee;
 
@@ -28,18 +30,26 @@ public sealed record OeeReport(
     IReadOnlyList<OeeBreakdownRow> Trend, OeeThresholds Thresholds, bool FaultCountsStored = false,
     IReadOnlyList<OeeUnmappedCode>? UnmappedCodes = null,
     IReadOnlyList<OeeCounterEventRow>? CounterEvents = null,
-    OeeStrictComparison? StrictComparison = null);
+    OeeStrictComparison? StrictComparison = null,
+    OeeProvenance? Provenance = null);
+
+// 计算结果来源：返回本次 OEE 查询使用的口径版本、日历/时区、输入摘要与结果摘要，页面/报表可按此复核。
+public sealed record OeeProvenance(
+    string TimeZoneId, long CalendarVersion, string RuleSetHash, string InputDigest, string ResultHash,
+    long ComputedAtTs, int DowntimeEventCount, int ExcludedIntervalCount, int CorrectionCount, int RollupCount);
 
 // 状态映射解析结果：是否配置了映射、是否命中、原始码与错误，供严格模式与原始码追溯使用。
 public sealed record OeeStateMapResult(LineState State, bool Configured, bool Matched, string? RawCode, string? Error);
 
 // OEE 查询与配置：班次展开、停机/产量装载、短区间现算、长区间走预聚合。
-public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IOptions<ScadaSettings> options)
+public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+    IOptions<ScadaSettings> options, IFactoryCalendar? calendar = null)
 {
     public const long DayMs = OeeMath.DayMs;
     private readonly ScadaSettings _settings = options.Value;
 
-    public TimeZoneInfo Zone => CalcJobEngine.ResolveZone(_settings.ShiftTimeZone);
+    public TimeZoneInfo Zone => calendar?.Zone ?? CalcJobEngine.ResolveZone(_settings.ShiftTimeZone);
+    public long CalendarVersion => calendar?.CalendarVersion ?? 0;
 
     public OeeThresholds Defaults() => new();
 
@@ -64,8 +74,10 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
 
     // 展开 [from,to) 内落在指定区域的班次窗口（支持跨零点）。
     public List<OeeShiftWindow> ExpandShifts(IReadOnlyList<ProductionShift> shifts, long from, long to)
+        => ExpandShifts(shifts, from, to, Zone);
+
+    public static List<OeeShiftWindow> ExpandShifts(IReadOnlyList<ProductionShift> shifts, long from, long to, TimeZoneInfo zone)
     {
-        var zone = Zone;
         var result = new List<OeeShiftWindow>();
         if (to <= from || shifts.Count == 0) return result;
         var cursor = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(from - DayMs), zone).Date;
@@ -220,12 +232,24 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         if (to <= from) throw new ArgumentException("结束时间须晚于开始时间");
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-        var lines = await db.ProductionLines.AsNoTracking().Where(x => lineIds.Contains(x.Id)).ToListAsync(ct);
+        // 来源指纹必须使用全局口径版本，而不是当前筛选后的子集；否则同一版规则在按线/全厂页面会得到不同哈希。
+        var calendarVersion = await db.FactoryCalendarVersions.AsNoTracking()
+            .OrderByDescending(x => x.Version).Select(x => (long?)x.Version).FirstOrDefaultAsync(ct) ?? 0;
+        if (calendarVersion <= 0) calendarVersion = CalendarVersion;
+        if (calendarVersion <= 0)
+            calendarVersion = await db.SiteOperationsSettings.AsNoTracking()
+                .Select(x => (long?)x.Revision).FirstOrDefaultAsync(ct) ?? 0;
+        var allLines = await db.ProductionLines.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var lines = allLines.Where(x => lineIds.Contains(x.Id)).ToList();
         if (lines.Count == 0)
-            return new OeeReport(Empty(from, to, now), from, false, [], th);
+            return new OeeReport(Empty(from, to, now), from, false, [], th, Provenance: new OeeProvenance(
+                Zone.Id, calendarVersion, BusinessSemanticsHash.Sha256("empty-oee-rules"),
+                BusinessSemanticsHash.Sha256($"{from}|{to}|empty"), BusinessSemanticsHash.Sha256("empty-oee-result"),
+                now, 0, 0, 0, 0));
 
         var areaIds = lines.Select(l => l.AreaId).Distinct().ToList();
-        var shifts = await db.ProductionShifts.AsNoTracking().Where(x => x.Enabled && areaIds.Contains(x.AreaId)).ToListAsync(ct);
+        var allShifts = await db.ProductionShifts.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var shifts = allShifts.Where(x => x.Enabled && areaIds.Contains(x.AreaId)).ToList();
         if (shiftId is int sid) shifts = shifts.Where(s => s.Id == sid).ToList();
         // 每条产线只遵循「自己所属区域」的排班。原先把所有区域的班次合并成一套窗口套到所有产线上，
         // 会让 A 区的线在 B 区的班次里被算作生产时间，跨区域查询时 OEE 凭空变化。
@@ -259,7 +283,8 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
 
         var products = await db.ProductionProducts.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var corrections = await runtime.ProductionCountCorrections.AsNoTracking()
-            .Where(x => lineIds.Contains(x.LineId) && x.PeriodFrom < to && x.PeriodTo > from)
+            .Where(x => lineIds.Contains(x.LineId) && x.PeriodFrom < to && x.PeriodTo > from
+                && (x.Status == CorrectionApprovalStatuses.Approved || x.Status == ""))
             .ToListAsync(ct);
         if (productId is int pid) corrections = corrections.Where(c => c.ProductId == pid).ToList();
 
@@ -423,7 +448,32 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         var comparison = new OeeStrictComparison(currentMode,
             Summary("strict", MergeParts(strictParts, from, to, now, th, storedKnown)),
             Summary("loose", MergeParts(looseParts, from, to, now, th, storedKnown)));
-        return new OeeReport(merged, detailFrom, usedRollups, trend, th, !usedRollups || storedKnown, unmappedCodes, counterRows, comparison);
+        var ruleSnapshot = new OeeRuleSnapshot(
+            Zone.Id, calendarVersion, th,
+            allLines.Select(x => new OeeLineRuleSnapshot(x.Id, x.Name, x.AreaId, x.StateMapJson,
+                x.StateMapStrict, x.StateFreshnessSec, x.CountFreshnessSec, x.CounterModulus, x.IdealCycleSec,
+                x.RatedUnitsPerHour, x.TargetUnitsPerHour, x.ProductId, x.Enabled)).ToList(),
+            products.Values.OrderBy(x => x.Id).Select(x => new OeeProductRuleSnapshot(x.Id, x.Name, x.IdealCycleSec, x.RatedUnitsPerHour)).ToList(),
+            reasons.Values.OrderBy(x => x.Id).Select(x => new OeeReasonRuleSnapshot(x.Id, x.Code, x.Name, x.Category.ToString(),
+                x.IsPlanned, x.Enabled)).ToList(),
+            allShifts.Select(x => new OeeShiftRuleSnapshot(x.Id, x.Name, x.AreaId, x.StartMinute,
+                x.EndMinute, x.Days, x.Enabled)).ToList());
+        var rollupCount = rollupsByLine.Values.Sum(x => x.Count);
+        var inputDigest = BusinessSemanticsHash.HashObject(new
+        {
+            from, to, lineIds = lineIds.OrderBy(x => x).ToArray(),
+            events = events.OrderBy(x => x.Id).Select(x => new { x.Id, x.LineId, x.StartTs, x.EndTs, x.ReasonId, x.State, x.Confirmed, x.RawCode, x.Source }).ToList(),
+            anomalies = anomalies.OrderBy(x => x.Id).Select(x => new { x.Id, x.LineId, x.StartTs, x.EndTs, x.Reason, x.RawCode }).ToList(),
+            corrections = corrections.OrderBy(x => x.Id).Select(x => new { x.Id, x.LineId, x.ProductId, x.PeriodFrom, x.PeriodTo, x.GoodDelta, x.RejectDelta, x.ScrapDelta, x.Status }).ToList(),
+            counters = counterEvents.OrderBy(x => x.Id).Select(x => new { x.Id, x.LineId, x.Ts, x.Counter, x.Kind, x.PrevValue, x.CurValue, x.Delta }).ToList(),
+            rollups = rollupsByLine.Values.SelectMany(x => x).OrderBy(x => x.Granularity).ThenBy(x => x.LineId).ThenBy(x => x.BucketTs)
+                .Select(x => new { x.Granularity, x.BucketTs, x.LineId, x.ProductId, x.PlannedMs, x.RunMs, x.DownMs, x.PlannedDownMs, x.FaultMs, x.FaultCount, x.SetupMs, x.UnknownMs, x.GoodCount, x.RejectCount, x.ScrapCount, x.IdealCycleSec, x.TargetCount }).ToList()
+        });
+        var resultHash = BusinessSemanticsHash.HashObject(new { merged, trend, comparison, unmappedCodes, counterRows });
+        var provenance = new OeeProvenance(Zone.Id, calendarVersion, BusinessSemanticsHash.OeeRuleHash(ruleSnapshot),
+            inputDigest, resultHash, now, events.Count, anomalies.Count, corrections.Count, rollupCount);
+        return new OeeReport(merged, detailFrom, usedRollups, trend, th, !usedRollups || storedKnown,
+            unmappedCodes, counterRows, comparison, provenance);
     }
 
     private static OeeCaliberSummary Summary(string mode, OeeKpiResult k) => new(mode,

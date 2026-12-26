@@ -124,6 +124,8 @@ def load_template(folder: Path) -> tuple[dict, dict]:
         "attachments": template.get("attachments", []),
         "checksum": "",
     }
+    if "lifecycle" in template:
+        manifest["lifecycle"] = template["lifecycle"]
     return manifest, payload
 
 

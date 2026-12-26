@@ -145,7 +145,8 @@
             "dial", "chart-bar", "chart-pie", "chart-line", "chart-bar-horizontal", "chart-bar-stack",
             "chart-area", "chart-radar", "chart-funnel", "chart-gauge", "alarm-banner", "alarm-stats",
             "alarm-list", "table", "history-table", "oee-kpi", "switch", "slider", "spinner", "input",
-            "polyline", "equipment-panel", "reset", "jog", "pulse", "silence", "selector", "knob", "recipe"
+            "polyline", "equipment-panel", "reset", "jog", "pulse", "silence", "selector", "knob", "recipe",
+            "component"
           ]
         },
         "x": { "type": "number", "minimum": 0, "maximum": 7680 },
@@ -221,6 +222,19 @@
             "yUnit": { "type": ["string", "null"], "maxLength": 32 },
             "targetLines": { "type": ["array", "null"], "maxItems": 4, "items": { "$ref": "#/$defs/targetLine" } }
           }
+        },
+        "componentKey": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9._-]{1,63}$" },
+        "componentVersion": { "type": ["string", "null"], "maxLength": 32 },
+        "componentTheme": { "type": ["string", "null"], "maxLength": 32 },
+        "componentBindings": {
+          "type": ["array", "null"],
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/binding" }
+        },
+        "componentParams": {
+          "type": ["object", "null"],
+          "maxProperties": 32,
+          "additionalProperties": true
         }
       }
     },

@@ -3,7 +3,7 @@
     <div class="section-title">
       <div class="property-heading-text">
         {{ selectedNodes.length > 1 ? $t('screenDesignerView.elementsSelected', [selectedNodes.length]) : selected ? $t('screenDesignerView.elementProperties') : $t('screenDesignerView.canvasProperties') }}
-        <small v-if="selectedNodes.length === 1 && selected">{{ typeLabel(selected) }}<template v-if="selected.text && selected.text !== typeLabel(selected)"> · {{ selected.text }}</template> · #{{ selected.id.slice(0, 6) }}</small>
+        <small v-if="selectedNodes.length === 1 && selected">{{ typeLabel(selected) }}<template v-if="selected.text && selected.type !== 'component' && selected.text !== typeLabel(selected)"> · {{ selected.text }}</template> · #{{ selected.id.slice(0, 6) }}</small>
         <small v-if="selectedNodes.length > 1 && selectedChangedCount" data-test="selection-dirty">{{ $t('screenDesignerView.dirtyCount', [selectedChangedCount]) }}</small>
         <small v-else-if="selectedNodes.length === 1 && selectedNodeChanged" data-test="node-dirty">{{ $t('screenDesignerView.unsaved') }}</small>
         <small v-if="tagValuesError" class="tag-values-error" data-test="designer-live-unavailable">{{ $t('screenDesignerView.liveUnavailable') }}</small>
@@ -191,11 +191,14 @@
         <details class="prop-group" open data-test="property-group-basic">
           <summary>{{ $t('screenDesignerView.groupBasic') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetAppearanceHelp')" data-test="property-reset-basic" @click.stop.prevent="resetAppearance">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
           </summary>
-          <el-form-item v-if="selected.type !== 'image'" :label="$t('screenDesignerView.text')"><el-input v-model="selected.text" maxlength="500" :aria-label="$t('screenDesignerView.elementText')" /></el-form-item>
+          <el-form-item v-if="selected.type !== 'image'" :label="$t(selected.type === 'component' ? 'hmiComponent.titleTemplate' : 'screenDesignerView.text')">
+            <el-input v-model="selected.text" maxlength="500" :aria-label="$t('screenDesignerView.elementText')" :placeholder="selected.type === 'component' ? '{{i18n.name}}' : ''" data-test="node-text" />
+            <p v-if="selected.type === 'component'" class="field-hint">{{ $t('hmiComponent.titleHint') }}</p>
+          </el-form-item>
           <div class="field-pair"><el-form-item :label="$t('screenDesignerView.positionX')"><el-input-number v-model="selected.x" :min="0" :max="document.width - selected.width" :controls="false" @change="commit" /></el-form-item>
             <el-form-item :label="$t('screenDesignerView.positionY')"><el-input-number v-model="selected.y" :min="0" :max="document.height - selected.height" :controls="false" @change="commit" /></el-form-item></div>
-          <div class="field-pair"><el-form-item :label="$t('screenDesignerView.width')"><el-input-number v-model="selected.width" :min="16" :max="document.width - selected.x" :controls="false" @change="commit" /></el-form-item>
-            <el-form-item :label="$t('screenDesignerView.high')"><el-input-number v-model="selected.height" :min="16" :max="document.height - selected.y" :controls="false" @change="commit" /></el-form-item></div>
+          <div class="field-pair"><el-form-item :label="$t('screenDesignerView.width')"><el-input-number v-model="selected.width" :min="selectedMinWidth" :max="document.width - selected.x" :controls="false" @change="commit" /></el-form-item>
+            <el-form-item :label="$t('screenDesignerView.high')"><el-input-number v-model="selected.height" :min="selectedMinHeight" :max="document.height - selected.y" :controls="false" @change="commit" /></el-form-item></div>
           <el-form-item v-if="showEnglishText">
             <template #label><FieldLabel :label="$t('screenDesignerView.englishText')" :help="$t('screenDesignerView.helpEnglish')" /></template>
             <el-input v-model="englishText" maxlength="500" :placeholder="$t('screenDesignerView.defaultsToChineseText')" data-test="node-text-en" @change="commit" />
@@ -211,7 +214,7 @@
             <template #label><FieldLabel :label="$t('screenDesignerView.fontSize')" :help="$t('screenDesignerView.helpFontSize')" /></template>
             <el-input-number :model-value="selected.fontSize ?? undefined" :min="8" :max="96" :step="1" :placeholder="String(defaultFontSizes[selected.type] ?? 16)" @update:model-value="(v: number | undefined) => { if (selected) { selected.fontSize = v ?? null; commitField('fontSize') } }" />
           </el-form-item>
-          <div class="field-pair">
+          <div v-if="selected.type !== 'component'" class="field-pair">
             <el-form-item :label="$t('screenDesignerView.defaultColor')"><ColorField v-model="selected.color" :aria-label="$t('screenDesignerView.defaultColor')" @change="commitField('color')" /></el-form-item>
             <el-form-item :label="$t('screenDesignerView.activeColor')"><ColorField v-model="selected.activeColor" :aria-label="$t('screenDesignerView.activeColor')" @change="commitField('activeColor')" /></el-form-item>
           </div>
@@ -287,6 +290,97 @@
                 @update:model-value="(v: number | undefined) => setStyleNumber('radius', v)" />
             </el-form-item>
           </div>
+        </details>
+        <details v-if="selected.type === 'component'" class="prop-group" open data-test="property-group-component">
+          <summary>{{ $t('hmiComponent.propertiesGroup') }}</summary>
+          <template v-if="selectedHmiPackage">
+            <el-form-item :label="$t('hmiComponent.package')" data-field="component">
+              <div class="hmi-component-summary" data-test="component-package-summary">
+                <div class="hmi-component-summary-head">
+                  <strong>{{ hmiComponentName(selectedHmiPackage.manifest, locale) }}</strong>
+                  <el-tag size="small">{{ selectedHmiPackage.id }}</el-tag>
+                  <el-tag size="small" :type="selectedHmiPackage.signatureVerified ? 'success' : 'warning'">
+                    {{ selectedHmiPackage.signatureVerified ? $t('hmiComponent.signatureVerified') : $t('hmiComponent.signatureUnverified') }}
+                  </el-tag>
+                </div>
+                <p class="field-hint">{{ hmiComponentDescription(selectedHmiPackage.manifest, locale) }}</p>
+                <p class="field-hint mono">{{ $t('hmiComponent.sdkHostSummary', [selectedHmiPackage.manifest.sdkVersion, selectedHmiPackage.manifest.minimumHostVersion]) }}</p>
+              </div>
+            </el-form-item>
+            <el-form-item :label="$t('hmiComponent.version')" :error="fieldError('componentVersion')" data-field="componentVersion">
+              <el-select :model-value="selected.componentVersion ?? ''" :aria-label="$t('hmiComponent.version')" data-test="component-version" @update:model-value="setComponentVersion">
+                <el-option :label="$t('hmiComponent.followActiveVersion', [selectedHmiActive?.version ?? selectedHmiPackage.version])" value="" />
+                <el-option v-for="item in componentVersionOptions" :key="item.version" :value="item.version"
+                  :label="item.active ? $t('hmiComponent.versionActive', [item.version]) : `v${item.version}`" />
+              </el-select>
+              <p class="field-hint">{{ $t('hmiComponent.versionHint') }}</p>
+            </el-form-item>
+            <el-form-item :label="$t('hmiComponent.theme')" data-field="componentTheme">
+              <el-select :model-value="selected.componentTheme ?? ''" :aria-label="$t('hmiComponent.theme')" data-test="component-theme" @update:model-value="setComponentTheme">
+                <el-option :label="$t('hmiComponent.themeFollowHost')" value="" />
+                <el-option v-for="name in componentThemeOptions" :key="name" :label="componentThemeLabel(name)" :value="name" />
+              </el-select>
+            </el-form-item>
+            <el-divider data-field="componentParams">{{ $t('hmiComponent.parameters') }}</el-divider>
+            <template v-if="selectedHmiPackage.manifest.params.length">
+              <el-form-item v-for="param in selectedHmiPackage.manifest.params" :key="param.key"
+                :label="hmiParamLabel(selectedHmiPackage.manifest, param, locale)"
+                :error="fieldError(`param-${param.key}`)" :data-field="`param-${param.key}`">
+                <el-input v-if="param.type === 'string'" :model-value="componentParamText(param.key)" maxlength="500"
+                  :aria-label="hmiParamLabel(selectedHmiPackage.manifest, param, locale)"
+                  :data-test="`component-param-${param.key}`"
+                  @update:model-value="(value: string) => setComponentParam(param.key, value)" />
+                <el-input-number v-else-if="param.type === 'number'" :model-value="componentParamNumber(param.key)"
+                  :min="param.min ?? undefined" :max="param.max ?? undefined" :controls="false"
+                  :aria-label="hmiParamLabel(selectedHmiPackage.manifest, param, locale)"
+                  :data-test="`component-param-${param.key}`"
+                  @update:model-value="(value: number | undefined) => setComponentParam(param.key, value ?? param.min ?? 0)" />
+                <el-switch v-else-if="param.type === 'boolean'" :model-value="componentParamBool(param.key)"
+                  :aria-label="hmiParamLabel(selectedHmiPackage.manifest, param, locale)"
+                  :data-test="`component-param-${param.key}`"
+                  @update:model-value="(value: string | number | boolean) => setComponentParam(param.key, !!value)" />
+                <ColorField v-else-if="param.type === 'color'" :model-value="componentParamColor(param.key)"
+                  :aria-label="hmiParamLabel(selectedHmiPackage.manifest, param, locale)"
+                  :data-test="`component-param-${param.key}`"
+                  @update:model-value="(value: string) => setComponentParam(param.key, value)" />
+                <el-select v-else-if="param.type === 'enum'" :model-value="componentParamText(param.key)"
+                  :aria-label="hmiParamLabel(selectedHmiPackage.manifest, param, locale)"
+                  :data-test="`component-param-${param.key}`"
+                  @update:model-value="(value: string) => setComponentParam(param.key, value)">
+                  <el-option v-for="option in param.options ?? []" :key="option" :label="option" :value="option" />
+                </el-select>
+                <p class="field-hint">{{ componentParamHint(param) }}</p>
+              </el-form-item>
+            </template>
+            <p v-else class="muted tiny">{{ $t('hmiComponent.noParameters') }}</p>
+            <el-divider data-field="componentBindings">{{ $t('hmiComponent.bindings') }}</el-divider>
+            <template v-if="selectedHmiPackage.manifest.bindings.length">
+              <el-form-item v-for="binding in selectedHmiPackage.manifest.bindings" :key="binding.key"
+                :label="hmiBindingLabel(selectedHmiPackage.manifest, binding, locale)"
+                :error="fieldError(`binding-${binding.key}`)" :data-field="`binding-${binding.key}`">
+                <TagSelect :model-value="componentBindingTagId(binding.key)" :tags="tags" :devices="devices" :values="tagValues"
+                  :remote="!embedded && tags.length > 400" :label-formatter="tagLabel"
+                  :aria-label="hmiBindingLabel(selectedHmiPackage.manifest, binding, locale)"
+                  :data-test="`component-binding-${binding.key}`"
+                  @update:model-value="(value: number | null | undefined) => setComponentBinding(binding.key, value)" />
+                <p v-if="tagLiveText(componentBindingTagId(binding.key))" class="tag-live-row"
+                  :class="tagLiveClass(componentBindingTagId(binding.key))" :title="tagLiveTitle(componentBindingTagId(binding.key))">
+                  {{ $t('screenDesignerView.currentValue') }} · {{ tagLiveText(componentBindingTagId(binding.key)) }}
+                </p>
+                <p class="field-hint">{{ componentBindingHint(binding) }}</p>
+              </el-form-item>
+            </template>
+            <p v-else class="muted tiny">{{ $t('hmiComponent.noBindings') }}</p>
+            <el-divider>{{ $t('hmiComponent.runtimeContract') }}</el-divider>
+            <dl class="hmi-component-contract">
+              <div><dt>{{ $t('hmiComponent.permissions') }}</dt><dd>{{ selectedHmiPackage.manifest.permissions.join(', ') }}</dd></div>
+              <div><dt>{{ $t('hmiComponent.subscription') }}</dt><dd>{{ $t('hmiComponent.subscriptionSummary', [selectedHmiPackage.manifest.subscription.mode, selectedHmiPackage.manifest.subscription.throttleMs]) }}</dd></div>
+              <div><dt>{{ $t('hmiComponent.lifecycle') }}</dt><dd>{{ $t('hmiComponent.lifecycleSummary', [selectedHmiPackage.manifest.lifecycle.mount, selectedHmiPackage.manifest.lifecycle.update, selectedHmiPackage.manifest.lifecycle.unmount]) }}</dd></div>
+            </dl>
+          </template>
+          <el-alert v-else type="error" :closable="false" show-icon
+            :title="selected.componentKey ? $t('hmiComponent.missing', [selected.componentKey, selected.componentVersion ?? '']) : $t('hmiComponent.missingKey')"
+            data-test="component-package-missing" />
         </details>
         <details v-if="hasTypeSection" class="prop-group" open data-test="property-group-type">
           <summary>{{ $t('screenDesignerView.groupType') }}</summary>
@@ -675,6 +769,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { ScreenAction, ScreenAnimation, ScreenChartOptions, ScreenNode } from '../screens/model'
 import type { DesignerPanelApi } from '../screens/designerPanelApi'
 import { hasFeature, typesWith } from '../screens/nodeSpecs'
@@ -688,6 +783,11 @@ import { tr } from '../i18n'
 import { controlApi } from '../api/control'
 import { shouldWarnMomentaryConfirm } from '../screens/momentaryConfirm'
 import { textParamKeys } from '../screens/templateParams'
+import { useHmiComponentsStore } from '../stores/hmiComponents'
+import {
+  effectiveHmiParams, hmiBindingLabel, hmiComponentDescription, hmiComponentName, hmiParamLabel,
+  type HmiComponentBindingDefinition, type HmiComponentParamDefinition
+} from '../screens/hmiComponents'
 
 const props = defineProps<{ api: DesignerPanelApi }>()
 // 锁定保护：单个锁定图元整表单只读；多选时跳过锁定图元并提示。
@@ -748,6 +848,85 @@ const {
   multiTagTypes, animationSummary, setAnimType, setAnimField,
   controlRangeTypes, fieldLabel, setControlTag, syncControlTag, bindingChanged, resizeCanvas
 } = props.api
+
+const { locale } = useI18n()
+const hmiComponents = useHmiComponentsStore()
+const selectedHmiPackage = computed(() => selected.value?.type === 'component'
+  ? hmiComponents.resolve(selected.value.componentKey, selected.value.componentVersion) : undefined)
+const selectedHmiActive = computed(() => selected.value?.type === 'component'
+  ? hmiComponents.resolve(selected.value.componentKey) : undefined)
+const componentVersionOptions = computed(() => selected.value?.type === 'component'
+  ? hmiComponents.versionsOf(selected.value.componentKey) : [])
+const componentThemeOptions = computed(() => {
+  const manifest = selectedHmiPackage.value?.manifest
+  if (!manifest) return []
+  return [...new Set(['light', 'dark', ...Object.keys(manifest.themes ?? {})])]
+})
+const selectedMinWidth = computed(() => selected.value?.type === 'component'
+  ? selectedHmiPackage.value?.manifest.size.minWidth ?? 16 : 16)
+const selectedMinHeight = computed(() => selected.value?.type === 'component'
+  ? selectedHmiPackage.value?.manifest.size.minHeight ?? 16 : 16)
+const selectedComponentParams = computed<Record<string, string | number | boolean>>(() => selected.value?.type === 'component' && selectedHmiPackage.value
+  ? effectiveHmiParams(selected.value, selectedHmiPackage.value.manifest) : {})
+function setComponentVersion(value: string | number | boolean | undefined): void {
+  if (!selected.value) return
+  selected.value.componentVersion = typeof value === 'string' && value ? value : null
+  commitField('componentVersion')
+}
+function setComponentTheme(value: string | number | boolean | undefined): void {
+  if (!selected.value) return
+  selected.value.componentTheme = typeof value === 'string' && value ? value : null
+  commitField('componentTheme')
+}
+function componentThemeLabel(name: string): string {
+  if (name === 'light') return tr('hmiComponent.themeLight')
+  if (name === 'dark') return tr('hmiComponent.themeDark')
+  return name
+}
+function componentParamText(key: string): string {
+  const value = selectedComponentParams.value[key]
+  return typeof value === 'string' ? value : value == null ? '' : String(value)
+}
+function componentParamNumber(key: string): number | undefined {
+  const value = selectedComponentParams.value[key]
+  return typeof value === 'number' ? value : undefined
+}
+function componentParamBool(key: string): boolean { return selectedComponentParams.value[key] === true }
+function componentParamColor(key: string): string {
+  const value = selectedComponentParams.value[key]
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#63e6be'
+}
+function setComponentParam(key: string, value: string | number | boolean): void {
+  const node = selected.value
+  if (!node) return
+  node.componentParams = { ...(node.componentParams ?? {}), [key]: value }
+  commitField(`param-${key}`)
+}
+function componentParamHint(param: HmiComponentParamDefinition): string {
+  const parts: string[] = [param.required ? tr('hmiComponent.required') : tr('hmiComponent.optional')]
+  if (param.min != null || param.max != null) parts.push(`${param.min ?? '-∞'} ~ ${param.max ?? '+∞'}`)
+  if (param.minLength != null || param.maxLength != null) parts.push(`${param.minLength ?? 0} ~ ${param.maxLength ?? '∞'}`)
+  if (param.description) parts.push(param.description)
+  return parts.join(' · ')
+}
+function componentBindingTagId(key: string): number | null {
+  return selected.value?.componentBindings?.find(binding => binding.key === key)?.tagId ?? null
+}
+function setComponentBinding(key: string, tagId: number | null | undefined): void {
+  const node = selected.value
+  if (!node) return
+  const bindings = [...(node.componentBindings ?? [])]
+  const existing = bindings.find(binding => binding.key === key)
+  if (existing) existing.tagId = tagId ?? null
+  else bindings.push({ key, tagId: tagId ?? null })
+  node.componentBindings = bindings
+  commitField(`binding-${key}`)
+}
+function componentBindingHint(binding: HmiComponentBindingDefinition): string {
+  const parts: string[] = [binding.required ? tr('hmiComponent.required') : tr('hmiComponent.optional')]
+  if (binding.dataTypes?.length) parts.push(tr('hmiComponent.supportedTypes', [binding.dataTypes.join(', ')]))
+  return parts.join(' · ')
+}
 
 function addStyleClass(): void {
   const classes = document.value.styleClasses ?? (document.value.styleClasses = {})
@@ -953,6 +1132,15 @@ p { font-size: 12px; line-height: 1.8; }
 .hmi-state-row .el-input-number { width: 100%; }
 .hmi-state-row .el-button { padding: 5px; }
 .hmi-command-row { padding: 8px 0; border-bottom: 1px solid var(--el-border-color); margin-bottom: 8px; }
+.hmi-component-summary { display: grid; gap: 4px; width: 100%; padding: 8px; border: 1px solid var(--scada-border); border-radius: 6px; background: var(--scada-panel-muted); }
+.hmi-component-summary-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hmi-component-summary-head strong { font-size: 13px; color: var(--scada-text); }
+.hmi-component-summary .field-hint { margin: 0; }
+.hmi-component-contract { display: grid; gap: 6px; margin: 0; }
+.hmi-component-contract > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.hmi-component-contract dt { color: var(--scada-text-muted); font-size: 11px; }
+.hmi-component-contract dd { margin: 0; color: var(--scada-text-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
 .gauge-band-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px 28px; gap: 4px; margin: 8px 0; align-items: center; }
 .gauge-band-row .el-input-number { width: 100%; }
 .gauge-band-row .el-button { padding: 5px; }

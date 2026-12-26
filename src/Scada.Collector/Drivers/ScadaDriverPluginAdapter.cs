@@ -20,19 +20,30 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
     private readonly DriverHostContext _host;
     private readonly DriverCapabilities _capabilities;
     private readonly IReadOnlyList<DriverSdkViolation> _validationViolations;
+    private readonly DriverPluginRuntimeGuard? _runtimeGuard;
     private readonly SemaphoreSlim _gate;
     private readonly object _connectionLock = new();
     private DriverConnection? _connection;
     private volatile bool _disposed;
+    private Action? _releaseOnDispose;
+    private int _released;
     private string? _lastError;
 
     public ScadaDriverPluginAdapter(IScadaDriverPlugin plugin, DriverHostContext? host = null)
+        : this(plugin, host, null)
+    {
+    }
+
+    internal ScadaDriverPluginAdapter(IScadaDriverPlugin plugin, DriverHostContext? host, DriverPluginRuntimeGuard? runtimeGuard)
     {
         _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
         _capabilities = plugin.Capabilities ?? DriverCapabilities.Default;
         _validationViolations = DriverSdkValidation.ValidatePlugin(plugin);
         _host = host ?? new DriverHostContext(new NoopCredentials(), new NullDriverLogger());
-        _gate = new SemaphoreSlim(Math.Clamp(_capabilities.MaxConcurrency, 1, DriverSdkContract.MaxConcurrencyLimit));
+        _runtimeGuard = runtimeGuard;
+        var concurrency = _capabilities.MaxConcurrency;
+        if (runtimeGuard is not null) concurrency = Math.Min(concurrency, runtimeGuard.MaxConcurrentOperations);
+        _gate = new SemaphoreSlim(Math.Clamp(concurrency, 1, DriverSdkContract.MaxConcurrencyLimit));
     }
 
     public bool IsConnected
@@ -76,10 +87,10 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
         var timeoutMs = EffectiveTimeout(options.ConnectTimeoutMs, capabilityLimit: _capabilities.ConnectTimeoutMs);
         try
         {
-            var connection = await RunWithTimeoutAsync(
+            var connection = await CallPluginAsync(
+                "连接",
                 timeoutMs,
                 DriverSdkErrorCodes.ConnectTimeout,
-                "连接",
                 cancellationToken,
                 token => _plugin.ConnectAsync(options, token)).ConfigureAwait(false);
             if (connection is null)
@@ -201,9 +212,19 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
     {
         if (_disposed) return;
         _disposed = true;
-        await DisconnectCoreAsync(CancellationToken.None).ConfigureAwait(false);
-        _gate.Dispose();
+        try
+        {
+            await DisconnectCoreAsync(CancellationToken.None).ConfigureAwait(false);
+            _gate.Dispose();
+        }
+        finally
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+                _releaseOnDispose?.Invoke();
+        }
     }
+
+    internal void RegisterRelease(Action release) => _releaseOnDispose = release;
 
     private async Task<IReadOnlyList<RawTagValue>> ReadBatchAsync(IReadOnlyList<ReadRequest> batch,
         int timeoutMs, CancellationToken cancellationToken)
@@ -214,10 +235,10 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
             ReadResult? result;
             try
             {
-                result = await RunWithTimeoutAsync(
+                result = await CallPluginAsync(
+                    "读取",
                     timeoutMs,
                     DriverSdkErrorCodes.ReadTimeout,
-                    "读取",
                     cancellationToken,
                     token => _plugin.ReadAsync(batch, token)).ConfigureAwait(false);
             }
@@ -229,6 +250,11 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
             catch (DriverSdkException ex) when (IsConnectionLoss(ex.Code))
             {
                 MarkConnectionDisconnected(ex.Message);
+                throw;
+            }
+            catch (DriverSdkException ex) when (ex.Code is DriverSdkErrorCodes.QuotaExceeded or DriverSdkErrorCodes.PluginQuarantined)
+            {
+                _lastError = ex.Message;
                 throw;
             }
             if (result is null)
@@ -287,10 +313,10 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
             WriteResult? result;
             try
             {
-                result = await RunWithTimeoutAsync(
+                result = await CallPluginAsync(
+                    "写入",
                     timeoutMs,
                     DriverSdkErrorCodes.WriteTimeout,
-                    "写入",
                     cancellationToken,
                     token => _plugin.WriteAsync(batch, token)).ConfigureAwait(false);
             }
@@ -303,6 +329,11 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
             {
                 MarkConnectionDisconnected(ex.Message);
                 throw CommandFailure.Tag(ex, GatewayCommandOutcome.Unknown);
+            }
+            catch (DriverSdkException ex) when (ex.Code is DriverSdkErrorCodes.QuotaExceeded or DriverSdkErrorCodes.PluginQuarantined)
+            {
+                _lastError = ex.Message;
+                throw CommandFailure.Tag(ex, GatewayCommandOutcome.NotSent);
             }
             if (result is null)
                 throw CommandFailure.Tag(new DriverSdkException(DriverSdkErrorCodes.MalformedResponse,
@@ -503,6 +534,34 @@ public sealed class ScadaDriverPluginAdapter : IDeviceDriver
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new DriverSdkTimeoutException(timeoutCode, $"{operation}超过 {timeoutMs} 毫秒未完成，已取消");
+        }
+    }
+
+    private async Task<T> CallPluginAsync<T>(string operation, int timeoutMs, string timeoutCode,
+        CancellationToken cancellationToken, Func<CancellationToken, Task<T>> action)
+    {
+        _runtimeGuard?.BeforeCall(operation);
+        try
+        {
+            var result = await RunWithTimeoutAsync(timeoutMs, timeoutCode, operation, cancellationToken, action)
+                .ConfigureAwait(false);
+            _runtimeGuard?.RecordSuccess();
+            return result;
+        }
+        catch (DriverSdkTimeoutException)
+        {
+            _runtimeGuard?.RecordTimeout();
+            throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _runtimeGuard?.RecordCancelled();
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _runtimeGuard?.RecordFailure(ex);
+            throw;
         }
     }
 

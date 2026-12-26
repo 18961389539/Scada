@@ -13,6 +13,7 @@ using Scada.Server.Oee.Dtos;
 using Scada.Server.Oee.Mappers;
 using Scada.Server.Oee.Services;
 using Scada.Server.Oee.Validators;
+using Scada.Server.Semantics;
 using Scada.Server.Services;
 
 namespace Scada.Server.Oee.Commands;
@@ -20,15 +21,18 @@ namespace Scada.Server.Oee.Commands;
 public static class OeeConfigurationCommands
 {
     public static Task<IResult> CreateLineAsync(ProductionLineRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveLineAsync(null, r, http, f, runtimeFactory, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveLineAsync(null, r, http, f, runtimeFactory, semantics, ct);
 
     public static Task<IResult> UpdateLineAsync(int id, ProductionLineRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveLineAsync(id, r, http, f, runtimeFactory, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveLineAsync(id, r, http, f, runtimeFactory, semantics, ct);
 
     public static async Task<IResult> DeleteLineAsync(int id, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct)
     {
         await using var db = await f.CreateDbContextAsync(ct);
         var row = await db.ProductionLines.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -44,19 +48,23 @@ public static class OeeConfigurationCommands
             await using var operational = await runtimeFactory.CreateDbContextAsync(ct);
             await RuntimeCleanupExecutor.AfterDeletedAsync(operational, "ProductionLine", [id], ct);
         }
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), "删除产线", ct);
         return Results.NoContent();
     }
 
     public static Task<IResult> CreateProductAsync(ProductionProductRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveProductAsync(null, r, http, f, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveProductAsync(null, r, http, f, runtimeFactory, semantics, ct);
 
     public static Task<IResult> UpdateProductAsync(int id, ProductionProductRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveProductAsync(id, r, http, f, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveProductAsync(id, r, http, f, runtimeFactory, semantics, ct);
 
     public static async Task<IResult> DeleteProductAsync(int id, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct)
     {
         await using var db = await f.CreateDbContextAsync(ct);
         var row = await db.ProductionProducts.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -70,19 +78,23 @@ public static class OeeConfigurationCommands
             return ApiProblem.Conflict("仍有产线引用该产品");
         db.ProductionProducts.Remove(row);
         await db.SaveChangesAsync(ct);
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), "删除产品", ct);
         return Results.NoContent();
     }
 
     public static Task<IResult> CreateShiftAsync(ProductionShiftRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveShiftAsync(null, r, http, f, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveShiftAsync(null, r, http, f, semantics, ct);
 
     public static Task<IResult> UpdateShiftAsync(int id, ProductionShiftRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveShiftAsync(id, r, http, f, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveShiftAsync(id, r, http, f, semantics, ct);
 
     public static async Task<IResult> DeleteShiftAsync(int id, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct)
     {
         await using var db = await f.CreateDbContextAsync(ct);
         var row = await db.ProductionShifts.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -91,19 +103,24 @@ public static class OeeConfigurationCommands
             return await Audit.ForbidAsync(http, $"删除班次 {row.Name}", "无该区域的配置权限", "ProductionShift", id);
         db.ProductionShifts.Remove(row);
         await db.SaveChangesAsync(ct);
+        await semantics.CaptureCalendarVersionAsync(http.User.GetUserName(), "删除生产班次", ct);
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), "删除生产班次", ct);
         return Results.NoContent();
     }
 
     public static Task<IResult> CreateReasonAsync(DowntimeReasonRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveReasonAsync(null, r, http, f, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveReasonAsync(null, r, http, f, semantics, ct);
 
     public static Task<IResult> UpdateReasonAsync(int id, DowntimeReasonRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-        SaveReasonAsync(id, r, http, f, ct);
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct) =>
+        SaveReasonAsync(id, r, http, f, semantics, ct);
 
     public static async Task<IResult> DeleteReasonAsync(int id, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct)
     {
         await using var db = await f.CreateDbContextAsync(ct);
         var row = await db.DowntimeReasons.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -115,11 +132,13 @@ public static class OeeConfigurationCommands
             return await Audit.ForbidAsync(http, $"删除停机原因 {row.Code}", "全局原因需全局配置权限", "DowntimeReason", id);
         db.DowntimeReasons.Remove(row);
         await db.SaveChangesAsync(ct);
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), "删除停机原因", ct);
         return Results.NoContent();
     }
 
     private static async Task<IResult> SaveLineAsync(int? id, ProductionLineRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct)
     {
         if (OeeRules.ValidateLine(r) is { } validation) return EndpointHelpers.BadRequest(validation);
         await using var db = await f.CreateDbContextAsync(ct);
@@ -159,11 +178,13 @@ public static class OeeConfigurationCommands
         if (id is null) row.Revision = 1;
         row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
         await db.SaveChangesAsync(ct);
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), action, ct);
         return Results.Ok(OeeMapper.LineView(row));
     }
 
     private static async Task<IResult> SaveProductAsync(int? id, ProductionProductRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        BusinessSemanticsService semantics, CancellationToken ct)
     {
         if (OeeRules.ValidateProduct(r) is { } validation) return EndpointHelpers.BadRequest(validation);
         var access = await http.GetAccessAsync();
@@ -190,11 +211,12 @@ public static class OeeConfigurationCommands
         row.Revision = id is null ? 1 : row.Revision + 1;
         row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
         await db.SaveChangesAsync(ct);
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), id is null ? "新建产品" : "修改产品", ct);
         return Results.Ok(OeeMapper.ProductView(row));
     }
 
     private static async Task<IResult> SaveShiftAsync(int? id, ProductionShiftRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, BusinessSemanticsService semantics, CancellationToken ct)
     {
         if (OeeRules.ValidateShift(r) is { } validation) return EndpointHelpers.BadRequest(validation);
         var access = await http.GetAccessAsync();
@@ -214,11 +236,13 @@ public static class OeeConfigurationCommands
         row.Revision = id is null ? 1 : row.Revision + 1;
         row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
         await db.SaveChangesAsync(ct);
+        await semantics.CaptureCalendarVersionAsync(http.User.GetUserName(), "保存生产班次", ct);
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), "保存生产班次", ct);
         return Results.Ok(OeeMapper.ShiftView(row));
     }
 
     private static async Task<IResult> SaveReasonAsync(int? id, DowntimeReasonRequest r, HttpContext http,
-        IDbContextFactory<ConfigDbContext> f, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> f, BusinessSemanticsService semantics, CancellationToken ct)
     {
         if (OeeRules.ValidateReason(r) is { } validation) return EndpointHelpers.BadRequest(validation);
         var access = await http.GetAccessAsync();
@@ -243,6 +267,7 @@ public static class OeeConfigurationCommands
         row.Revision = id is null ? 1 : row.Revision + 1;
         row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
         await db.SaveChangesAsync(ct);
+        await semantics.CaptureOeeRuleVersionAsync(http.User.GetUserName(), "保存停机原因", ct);
         return Results.Ok(OeeMapper.ReasonView(row));
     }
 

@@ -59,12 +59,12 @@ public sealed class UnifiedIdempotencyMiddleware(RequestDelegate next)
         var key = resolved.Key;
         if (key.Length == 0)
         {
-            await ApiProblem.BadRequest("Idempotency-Key 不能为空", code: "invalid_idempotency_key").ExecuteAsync(http);
+            await ApiProblem.BadRequest("Idempotency-Key 不能为空", code: ApiErrorCodes.InvalidIdempotencyKey).ExecuteAsync(http);
             return;
         }
         if (key.Length > IdempotentWrite.MaxKeyLength)
         {
-            await ApiProblem.BadRequest("Idempotency-Key 过长（最多 128 个字符）", code: "invalid_idempotency_key").ExecuteAsync(http);
+            await ApiProblem.BadRequest("Idempotency-Key 过长（最多 128 个字符）", code: ApiErrorCodes.InvalidIdempotencyKey).ExecuteAsync(http);
             return;
         }
 
@@ -91,7 +91,7 @@ public sealed class UnifiedIdempotencyMiddleware(RequestDelegate next)
                 }
                 if (lookup.Kind == LookupKind.Conflict)
                 {
-                    await ApiProblem.Conflict("Idempotency-Key 已用于不同的请求", code: "idempotency_key_conflict").ExecuteAsync(http);
+                    await ApiProblem.Conflict("Idempotency-Key 已用于不同的请求", code: ApiErrorCodes.IdempotencyKeyConflict).ExecuteAsync(http);
                     return;
                 }
                 if (lookup.Kind == LookupKind.Stale)
@@ -105,7 +105,7 @@ public sealed class UnifiedIdempotencyMiddleware(RequestDelegate next)
                 {
                     http.Response.Headers.RetryAfter = "1";
                     await ApiProblem.Conflict("相同 Idempotency-Key 的请求仍在处理中，请稍后重试",
-                        code: "idempotency_in_progress").ExecuteAsync(http);
+                        code: ApiErrorCodes.IdempotencyInProgress).ExecuteAsync(http);
                     return;
                 }
                 await Task.Delay(40, http.RequestAborted);

@@ -446,6 +446,11 @@ export default {
     compareTo: '对比目标版本',
     screenRun: '画面运行',
     kiosk: '大屏展示',
+    refresh: '刷新',
+    actions: '操作',
+    close: '关闭',
+    loadFailed: '加载失败',
+    saveFailed: '保存失败',
   },
   pageState: {
     loading: '加载中…',

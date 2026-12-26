@@ -10,5 +10,8 @@ public static class SystemEndpoints
         app.MapGet("/api/system/build-info", () => Results.Ok(BuildInfo.Current))
             .AllowAnonymous()
             .Produces<BuildInfo>(StatusCodes.Status200OK);
+        app.MapGet("/api/system/api-compatibility", () => Results.Ok(ApiCompatibility.CurrentMetadata()))
+            .AllowAnonymous()
+            .Produces<ApiCompatibilityMetadata>(StatusCodes.Status200OK);
     }
 }

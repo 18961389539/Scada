@@ -21,6 +21,7 @@ public static class ScreenAreaRules
             if (node.Tags is not null) foreach (var id in node.Tags) yield return id;
             if (node.Action?.TagId is int actionTagId) yield return actionTagId;
             if (node.Animation?.TagId is int animationTagId) yield return animationTagId;
+            if (node.ComponentBindings is not null) foreach (var binding in node.ComponentBindings) if (binding?.TagId is int componentTagId) yield return componentTagId;
             if (node.Commands is not null) foreach (var command in node.Commands) if (command?.TagId is int commandTagId) yield return commandTagId;
         }
     }

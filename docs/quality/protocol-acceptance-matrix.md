@@ -41,25 +41,25 @@
 | 协议（驱动） | 样本回归 | 正常 | 断线 | 重连 | 异常质量 | 主要证据 / 缺口说明 |
 |---|---|---|---|---|---|---|
 | Modbus TCP | ✅ | ✅ | ✅ | ❌ | ✅ | 正常/非有限值/从站拒绝/畸形报文/服务端关闭见 `ModbusTcpDriverTests`；驱动级重连未单独补测（引擎级重连由 `CollectorCommandTests` 用桩驱动覆盖） |
-| Modbus RTU | ✅ 编解码 | — | — | — | — | 仅串口打开守卫（`ModbusRtuDriverTests`）；无真实/虚拟串口环境，待现场串口回环验证 |
-| Modbus ASCII | ✅ 编解码 | — | — | — | — | 同上（`ModbusRtuDriverTests.AsciiDriverUsesTheSameOpenGuard`） |
+| Modbus RTU | ✅ 编解码 | ✅ | ✅ | ✅ | ✅（驱动基类） | `ModbusVirtualSerialTests`：真实 NModbus RTU 传输栈 + 双向虚拟串口（`IStreamResource` 注入；生产默认仍走 `SerialPort`），覆盖冷启动、单点读写、200 寄存器跨单帧 125 上限的批量读取、最大地址 65535、无响应超时断开、虚拟串口恢复后重连；从站异常码只坏单块由共用 `ModbusMasterDriver` 的 `ModbusRtuOverTcpDriverTests` 覆盖；物理串口（com0com/真实 COM）留现场复验 |
+| Modbus ASCII | ✅ 编解码 | ✅ | ✅ | ✅ | ✅（驱动基类） | 同 `ModbusVirtualSerialTests`（ASCII LRC 传输栈，同一用例 `ascii=true` 分支）；串口打开守卫见 `ModbusRtuDriverTests.AsciiDriverUsesTheSameOpenGuard` |
 | Modbus RTU over TCP | ✅ | ✅ | ✅ | ✅ | ✅ | `ModbusRtuOverTcpDriverTests`：正常读写（站号+BADC）、`SlaveRejectionMarksOnlyThatBlockBadAndKeepsTheLinkUp`、`DisconnectFailsReadAndReconnectRecovers` |
-| S7 | ✅ | ✅ | ✅ | ✅ | ✅ | `S7IntegrationTests`：握手/分组读/位写、PLC 错误拒绝、超时断线后重连 |
+| S7 | ✅ | ✅ | ✅ | ✅ | ✅ | `S7IntegrationTests`：握手/分组读/位写、PLC 错误拒绝、超时断线后重连；`S7LargeBatchCoversMaximumDbAndAddressWritesAndRecoversAfterTimeoutDrop` 覆盖 170+ 点位跨块批量（DB100 120 字、DB200 40 位、DB300 10 实数、M 区）、最大 DB 65535 的 DBW65532/DBX65534.7 读写与邻位保持、S7 无源时标由采集层打时间戳、丢帧超时断开与重连恢复（注：S7.Net 0.20.0 对字节 65535 的位写地址编码有库缺陷，最大位地址取 PLC 实际支持的最后一字节 65534） |
 | 三菱 MC | ✅ | ✅ | ✅ | ✅ | ✅ | `MitsubishiMcTests`：多引擎多传输读写；`EndCodeMarksOnlyThatSpanBadAndTimeoutDisconnects`（C056 只坏该段、丢包超时断开并重连） |
 | 欧姆龙 FINS | ✅ | ✅ | ❌ | ❌ | ✅ | `OmronFinsTests`：UDP/TCP 读写、结束码与 SID 校验；断线/重连缺测 |
 | 基恩士 KV | ✅ | ✅ | ✅ | ✅ | ✅ | `KeyenceDriverTests`：正常读写/字位写、E0 只影响单点；`DisconnectAndReconnectRecoverWhileDeviceErrorIsPointScoped` |
 | 汇川 Inovance | ✅ | ✅ | ✅ | ✅ | ✅ | `InovanceTests`：H3U/AM 读写、从站拒绝只坏该块；`DisconnectFailsReadThenReconnectRecoversAcquisition` |
 | 信捷 Xinje | ✅ | ✅ | ✅ | ✅ | ✅ | `XinjeTests`：XC 映射读写；`RejectedPointIsBadWhileLinkStaysUpAndReconnectRecoversAfterDisconnect` |
 | 台达 Delta | ✅ | ✅ | ✅ | ✅ | ✅ | `DeltaTests`：DVP/AS 映射与读写；`RejectedPointIsBadWhileLinkStaysUpAndReconnectRecoversAfterDisconnect` |
-| EtherNet/IP | — | ❌ | ❌ | ❌ | ❌ | 仅连接参数/PLC 类型校验、ListIdentity 解析、未连接拒绝（`EtherNetIpDriverTests`/`EtherNetIpTests`）；无 CIP/PCCC 设备模拟器，读写/断线/重连/质量需真实 PLC 或补模拟器 |
-| OPC UA | ✅ 质量映射 | ✅ | △ | △ | ✅ | `OpcUaIntegrationTests.RealOpcServerSupportsNumericAndBitReadsWritesAndPerNodeBadQuality`（真 OPC Foundation 测试服务器，读/写/单节点坏质量）；服务器重启类断线/重连未覆盖 |
-| OPC DA | ✅ 质量映射 | △ | ✅ | ❌ | ✅ | `OpcDaTests`：假客户端读写与 Disconnect、质量/时间戳映射、非 Windows 明确报错；真 COM Server 与重连需 Windows 现场环境 |
-| MQTT | ✅ | ✅ | ✅ | ✅ | ✅ | `MqttTests`：保留消息读写确认、Broker 重启重连、`StaleValuesBecomeUncertain`、`RetainedReplayAfterReconnectKeepsOldSourceTimeAndDoesNotLookFresh`、`DuplicateAndOutOfOrderMessagesDoNotRefreshFreshness` |
+| EtherNet/IP | △ 见 §7 ProtocolFixtures | ✅ | ✅ | ✅ | ✅ | `EtherNetIpWireTests` + `EtherNetIpSimulator`：真实 `libplctag` 客户端直连进程内线级对端（封装层 RegisterSession/ListIdentity/SendRRData/SendUnitData、CIP ForwardOpen、ControlLogix 命名标签 Read/Write Tag(Fragmented)、SLC 500/MicroLogix PCCC Execute）：ListIdentity 冷启动（修正 ODVA Identity item type 0x000C）、96 点批量 + Int32/Float/Bool 读写、缺标签单点 Bad、断线/无响应超时断开与轮询重连恢复（驱动把 Read/Write/Close/Abort/Pending 视为设备级故障，不再逐点等超时）；PCCC 覆盖 N7:0/N7:255、F8:0/F8:255、坏质量与断线重连；`tests/fixtures/protocol-samples` 无 EIP 样本（统一五类样本在 `tests/ProtocolFixtures`），真实 PLC 现场日志待采集 |
+| OPC UA | ✅ 质量映射 | ✅ | ✅ | ✅ | ✅ | `OpcUaIntegrationTests`：真实 OPC Foundation 测试服务器；`RealOpcServerSupportsNumericAndBitReadsWritesAndPerNodeBadQuality` 覆盖读写/单节点坏质量/Browse 分页；`RealOpcServerSupportsLargeBatchAndRecoversAfterServerRestart` 覆盖 153 节点跨 100 分块批量读取、质量与源时标、真实服务端 `StopAsync` 后读失败且 `IsConnected=false`、同端点重建新 Host 后重连读写恢复 |
+| OPC DA | ✅ 质量映射 | △ 假客户端 200 点批量/512 字符 ItemID | ✅ 假客户端 COM 故障 | △ 假客户端重连重新注册 | ✅ | `OpcDaTests`：假客户端读写、Disconnect、200 点批量与 512 字符最大 ItemID、COM/RPC 读故障后断开并重连重新 AddItems 恢复读写、质量/时间戳/写入类型映射、非 Windows 明确报错。**真实 COM 环境未验证**：本机无 `OPC.Automation.1` ProgID、无 `OPCDAAuto.dll`/OPC Core Components 与 DA Server，需 Windows 现场专用机验收（见验收记录） |
+| MQTT | ✅ | ✅ | ✅ | ✅ | ✅ | `MqttTests`：保留消息读写确认、Broker 重启重连、`StaleValuesBecomeUncertain`、`RetainedReplayAfterReconnectKeepsOldSourceTimeAndDoesNotLookFresh`、`DuplicateAndOutOfOrderMessagesDoNotRefreshFreshness`、`LargeTopicBatchAndMaximumTopicLengthAreReadCompletely`（300 主题批量 + 512 字符最大主题） |
 | Sparkplug B | ✅ | ✅ | ✅ | ✅ | ✅ | `SparkplugTests`：BIRTH/NDATA/NDEATH/DCMD、`OldAndDuplicateDataDoNotOverrideNewerValuesAndReconnectRequiresNewBirth`、`StaleNdeathWithOtherBdSeqIsIgnored` |
-| BACnet/IP | ✅ | ✅ | ✅ | ❌ | ✅ | `BacnetTests`：WhoIs/RPM/COV 与状态标志质量、无响应断开；重连未覆盖 |
-| IEC 104 | ✅ | ✅ | ✅ | ✅ | ✅ | `Iec104Tests`：总召唤/时钟同步/质量与源时间、链路测试帧断开、`SequenceErrorClosesConnectionAndReconnectRestartsInterrogation` |
-| DNP3 | ✅ | ✅ | ✅ | ❌ | ✅ | `Dnp3DriverTests`：完整性轮询质量/源时间、CROB 写入、噪声超限断开；重连未单独覆盖 |
-| IEC 61850 | ✅ | △ | — | — | △ | `Iec61850Tests`：引用解析/质量映射（fake 适配器）；MMS 实时通信依赖另装插件，默认未安装，详见 §4 |
+| BACnet/IP | ✅ | ✅ | ✅ | ✅ | ✅ | `BacnetTests`：WhoIs/RPM/COV 与状态标志质量、无响应断开；`NoResponseDuringReadDisconnects` 覆盖静默超时→`IsConnected=false`→恢复响应后重连读回 21.5 |
+| IEC 104 | ✅ | ✅ | ✅ | ✅ | ✅ | `Iec104Tests`：总召唤/时钟同步/质量与源时间/遥控遥调 SBO/测试帧与序号错误断线重连重总召；`LargeBatchAtMaximumIoaRefreshesAfterLinkDropAndReconnect` 覆盖 260 点批量 + 最大 24 位 IOA 16777215 的遥测/遥信/遥控、SQ=1 顺序信息体刷新、CP56 源时标、链路断开后读失败与重连重新总召整体刷新缓存 |
+| DNP3 | ✅ | ✅ | ✅ | ✅ | ✅ | `Dnp3DriverTests`（完整性轮询质量/源时标、CROB、噪声超限断开）+ `Dnp3LongConnectionTests`：`LargeBatchAtMaximumIndexRefreshesAfterLinkLossAndStationRestart`（200 点分 10 个非请求上送帧 + AI/BI:65535 最大点号双字节索引、质量与源时标、链路断开后完整性轮询失败并断开、子站重启重连重新总召刷新缓存并恢复 CROB 写）；`SilentStationTimesOutConnectThenRecoversWhenItStartsAnswering` 覆盖总召超时断开与恢复；`Dnp3Codec.Response` 对 >255 点号改用限定词 0x28，超过 249 字节拒绝并提示拆帧 |
+| IEC 61850 | ✅ | △ SCL 解析 + 适配器（无内置 MMS） | — | — | ✅ | `Iec61850SclTests`：正常 SCL 实例化、模板递归上限、属性截断上报、DTD/外部实体拒绝、截断/标签不匹配、重复 IED 名称、嵌套深度 >128、元素数 >200000 拒绝；`Iec61850SclEndpointTests` 覆盖 HTTP 400 `scl.parse.failed`；`Iec61850Tests` 引用解析/品质映射（fake 适配器）；MMS 实时通信需商业/自研插件，默认未安装，详见 §4；样本 `iec61850.json` 仅引用与质量映射 |
 
 补充：`ChannelBusFairnessTests` / `ChannelBusTests` / `ChannelDiagnosticsTests` 覆盖共享总线上的轮询公平性、并发串行化与超时归因；`DeviceProbeTests` 覆盖探测复用活动连接；`WriteReadbackTests` 覆盖写后回读与命令编号稳定。
 
@@ -82,10 +82,12 @@
 
 ## 5. 剩余缺口与后续动作
 
-1. **协议模拟器缺口**：EtherNet/IP（CIP/PCCC 读写）、OPC UA 服务器重启重连、OPC DA 真 COM Server、Modbus RTU/ASCII 虚拟串口；优先补 EtherNet/IP 最小 CIP 模拟器与串口回环（如 com0com）。
-2. **重连补测**：Modbus TCP、欧姆龙 FINS、BACnet/IP、DNP3 的驱动级断线重连用例。
+1. **协议模拟器 / 真实现场缺口**：EtherNet/IP 线级模拟器（CIP/PCCC 读写）、OPC UA 真实服务端重启重连、Modbus RTU/ASCII 虚拟串口已完成自动化；仍缺 **OPC DA 真 COM Server**（需 Windows 现场专用机 + OPC Core Components + DA Server）与物理串口（com0com/RS485）复验。
+2. **重连补测**：BACnet/IP、DNP3、IEC 104 已补驱动级断线重连；仍缺 Modbus TCP、欧姆龙 FINS 的驱动级重连用例。
 3. **现场样本替换**：到现场对在用协议抓取脱敏报文（含时间戳、质量码、异常码、写入回执），按现有 JSON 结构追加到 `tests/fixtures/protocol-samples/`，同步更新 `ProtocolSampleTests` 的预期解析值与工程量。
 4. **联机验证**：接入真实设备/网关后，通过设备页「协议能力」核对 `onlineVerified` 由 false 变为 true，并记录 `lastVerifiedTs` 作为验收证据。
+
+> 2026-12-26 逐协议验收记录（含每项验收标准的证据映射与未完成现场项）见 `docs/quality/protocol-matrix-acceptance-2026-12-26.md`。
 
 ## 6. 协议异常样本与模糊测试（`Scada.Protocols`）
 

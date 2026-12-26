@@ -93,6 +93,7 @@ public sealed class DriverSdkConformanceTests
         inFlightCancellation.Cancel();
         var inFlightCancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => inFlightRead);
         Assert.IsNotType<DriverSdkTimeoutException>(inFlightCancelled);
+        await UntilAsync(() => inFlightPlugin.ReadCancelled);
         Assert.True(inFlightPlugin.ReadCancelled);
         await inFlightAdapter.DisposeAsync();
     }

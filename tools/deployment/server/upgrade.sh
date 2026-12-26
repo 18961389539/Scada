@@ -16,6 +16,9 @@ SNAPSHOT="$(backup_before_change)"
 echo "$PREVIOUS" > "$PREFIX/previous-release"
 [ -n "$SNAPSHOT" ] && echo "$SNAPSHOT" > "$PREFIX/previous-snapshot"
 ln -sfn "$TARGET" "$PREFIX/current"
+install_script_isolation
+ensure_script_signing_key
+ensure_script_server_env
 systemctl start "$SERVICE"
 if wait_healthy; then
   echo "已升级到 $VERSION（上一版本 $PREVIOUS，配置库快照 ${SNAPSHOT:-无}）"

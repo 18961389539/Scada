@@ -6,14 +6,16 @@ using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
+using Scada.Server.Hmi;
 
 namespace Scada.Server.Screens;
 
 // 组态画面发布前自动检查：把结构校验、引用校验与新增的 12 类检查统一成
 // 带规则编号 / 等级 / 图元定位信息的结果。检查只读取配置库，不修改任何画面状态：
 // 检查本身失败时只返回阻断结果（由调用方取消发布），线上正在运行的已发布画面不受影响。
-public class ScreenValidationService
+public class ScreenValidationService(HmiComponentCatalog? components = null)
 {
+    public HmiComponentCatalog? Catalog => components;
     // 单个画面订阅测点的建议上限（运行端经共享连接批量订阅，超过后实时刷新开销明显上升）。
     public const int MaxSubscribedTags = 200;
     // 同一位置“大量重叠”的判定：同一连通组内至少 5 个可见图元彼此高度重叠。
@@ -58,6 +60,13 @@ public class ScreenValidationService
             expanded = publication.Document;
             AddClassified(items, publication.Issues, document, tags, warning: false);
             AddClassified(items, publication.Warnings, document, tags, warning: true);
+            if (expanded is not null && components is not null)
+            {
+                var componentIssues = components.PinVersions(expanded, tags);
+                var rule = ScreenValidationRules.Get(ScreenValidationRules.ComponentPackageInvalid);
+                foreach (var issue in componentIssues.Distinct())
+                    items.Add(new(rule.Id, rule.Title, rule.Severity, issue.NodeId ?? "", issue.Message));
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -484,6 +493,7 @@ public class ScreenValidationService
         if (node.Action?.TagId is int actionTagId && actionTagId > 0) yield return actionTagId;
         if (node.Tags is not null) foreach (var id in node.Tags) if (id > 0) yield return id;
         if (node.Bindings is not null) foreach (var binding in node.Bindings) if (binding?.TagId is int bindingTagId && bindingTagId > 0) yield return bindingTagId;
+        if (node.ComponentBindings is not null) foreach (var binding in node.ComponentBindings) if (binding?.TagId is int componentTagId && componentTagId > 0) yield return componentTagId;
         if (node.Commands is not null) foreach (var command in node.Commands) if (command?.TagId is int commandTagId && commandTagId > 0) yield return commandTagId;
     }
 

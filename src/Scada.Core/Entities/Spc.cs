@@ -89,6 +89,9 @@ public sealed class SpcSample
     public bool LimitsProvisional { get; set; }
     public double? Cp { get; set; }
     public double? Cpk { get; set; }
+    // 产样本时采用的口径版本与规则指纹，用于历史重算与同图对比。
+    public int RuleVersion { get; set; }
+    public string RuleSetHash { get; set; } = "";
 }
 
 /// <summary>SPC 控制限基线：自动控制限冻结时按图、代次与产品/设备/工艺版本留档，便于跨版本追溯。</summary>

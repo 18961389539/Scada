@@ -5,6 +5,7 @@ import { constants, createPublicKey, createHash, verify } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { readZip } from '../drills/lib/zip.mjs'
+import { loadTrustPolicy, verifyTrust, auditEntry, appendAudit, sha256 as trustSha256 } from './runtime-trust.mjs'
 
 const args = process.argv.slice(2)
 const option = name => {
@@ -13,7 +14,7 @@ const option = name => {
 }
 const targetArg = args.find(arg => !arg.startsWith('--') && !args[args.indexOf(arg) - 1]?.startsWith('--'))
 if (!targetArg) {
-  throw new Error('Usage: node verify-release-package.mjs <package-dir-or-zip> [--public-key <pem>] [--require-signature] [--product <name>] [--version <v>] [--commit <sha>] [--sidecar <sha256>] [--report <json>]')
+  throw new Error('Usage: node verify-release-package.mjs <package-dir-or-zip> [--public-key <pem>] [--require-signature] [--trust-policy <json>] [--installed-version <v>] [--current-runtime-version <v>] [--installed-by <name>] [--source <text>] [--audit <jsonl>] [--require-trust] [--product <name>] [--version <v>] [--commit <sha>] [--sidecar <sha256>] [--report <json>]')
 }
 const target = resolve(targetArg)
 const publicKeyPath = option('public-key')
@@ -198,6 +199,49 @@ if (sidecar && existsSync(sidecar)) {
   check('R08', '归档 .sha256 摘要一致', declared[0]?.toLowerCase() === actual && declared[1] === basename(target),
     declared[0]?.toLowerCase() === actual ? `SHA-256 ${actual}` : `期望 ${declared[0]}，实际 ${actual}`)
 }
+
+// R09 统一运行时包信任声明（签发者/版本/最低运行时/依赖摘要/有效期/公钥轮换与吊销/禁止降级）。
+let trustAudit = null
+if (map.has('runtime-package-trust.json')) {
+  let trustResult = { ok: false, reasons: ['runtime-package-trust.json 无法解析'], keyId: '', declaration: null }
+  try {
+    const trust = JSON.parse(map.get('runtime-package-trust.json').toString('utf8'))
+    const signature = map.get('runtime-package-trust.sig')?.toString('utf8').trim() ?? ''
+    const policy = option('trust-policy')
+      ? loadTrustPolicy(resolve(option('trust-policy')))
+      : { requireSignature: requireSignature, activeKeys: new Map(), revokedKeyIds: new Set(),
+          revokedFingerprints: new Set(), issuerAllowlist: new Set() }
+    const publicKeyOverride = publicKeyPath && existsSync(publicKeyPath) ? readFileSync(publicKeyPath, 'utf8') : ''
+    const fileHashes = {}
+    for (const [name, data] of map.entries()) {
+      if (!metadata.has(name) && name !== 'runtime-package-trust.json' && name !== 'runtime-package-trust.sig') {
+        fileHashes[name] = sha256(data)
+      }
+    }
+    trustResult = verifyTrust({
+      declaration: trust.declaration, signature, fileHashes, trustPolicy: policy,
+      installedVersion: option('installed-version') ?? '',
+      currentRuntimeVersion: option('current-runtime-version') ?? '',
+      publicKeyOverride
+    })
+  } catch (error) { trustResult.reasons.push(error.message) }
+  const d = trustResult.declaration ?? {}
+  check('R09', '统一运行时包信任声明（签发者/有效期/最低运行时/依赖摘要/签名/吊销/禁止降级）',
+    trustResult.ok, trustResult.reasons.join('；') || `${d.packageKind}/${d.packageId} ${d.version}，签发者 ${d.issuer}，keyId ${trustResult.keyId}`)
+  trustAudit = auditEntry({
+    packageKind: d.packageKind, packageId: d.packageId, issuer: d.issuer, keyId: trustResult.keyId,
+    version: d.version, previousVersion: option('installed-version') ?? '',
+    artifactSha256: sha256(`${JSON.stringify(d)}\n${map.get('runtime-package-trust.sig')?.toString('utf8').trim() ?? ''}`),
+    dependencyDigest: d.dependencyDigest,
+    source: option('source') ?? 'package-file', installedBy: option('installed-by') ?? 'verify',
+    result: trustResult.ok ? 'verified' : 'rejected', reason: trustResult.reasons.join('；'), action: 'verify'
+  })
+} else if (args.includes('--require-trust')) {
+  check('R09', '统一运行时包信任声明', false, '缺少 runtime-package-trust.json')
+} else {
+  check('R09', '统一运行时包信任声明', true, '旧格式发布包，未包含统一信任声明（兼容模式）')
+}
+if (option('audit') && trustAudit) appendAudit(resolve(option('audit')), trustAudit)
 
 const failed = checks.filter(item => !item.ok)
 const report = { target, verdict: failed.length ? 'fail' : 'pass', checks, problems: failed.map(item => `${item.id} ${item.name}：${item.detail}`) }

@@ -160,4 +160,57 @@ public class Dnp3CodecTests
         Assert.Equal("子站否定应答（参数无效）", Dnp3Codec.RequestError(bits));
         Assert.Empty(none);
     }
+
+    [Fact]
+    public void ResponseUsesTwoOctetIndexQualifierWhenIndexExceedsOneOctet()
+    {
+        var analog = new byte[5];
+        analog[0] = Dnp3Quality.Online;
+        BinaryPrimitives.WriteInt32LittleEndian(analog.AsSpan(1), -7);
+        var ack = new byte[11];
+        ack[10] = 0;
+        var app = Dnp3Codec.Response(3, [(30, 1, 255, analog), (30, 1, 256, analog), (12, 1, 65535, ack)]);
+
+        // 同组只要有点号 >255，整组改用 0x28：2 字节数量 + 每对象 2 字节索引前缀。
+        Assert.Equal(30, app[4]);
+        Assert.Equal(1, app[5]);
+        Assert.Equal(0x28, app[6]);
+        Assert.Equal(2, app[7]);
+        Assert.Equal(0, app[8]);
+        Assert.Equal(255, app[9]);
+        Assert.Equal(0, app[10]);
+        Assert.Equal(0, app[16]);
+        Assert.Equal(1, app[17]);
+        Assert.Equal(12, app[23]);
+        Assert.Equal(0x28, app[25]);
+        Assert.Equal(1, app[26]);
+        Assert.Equal(0, app[27]);
+        Assert.Equal(0xFF, app[28]);
+        Assert.Equal(0xFF, app[29]);
+
+        Assert.True(Dnp3Codec.TryParseApplication(app, out var points, out _, out _, out var acks, out var error), error);
+        Assert.Equal([255, 256], points.Select(x => x.Index).ToArray());
+        Assert.All(points, p => Assert.Equal(-7, p.Value));
+        Assert.Equal(65535, acks.Single().Index);
+        Assert.Equal(0, acks.Single().Status);
+    }
+
+    [Fact]
+    public void ResponseKeepsCompactQualifierForSmallIndexesAndRejectsOutOfRangeOrOversize()
+    {
+        var payload = new byte[] { (byte)(Dnp3Quality.Online | Dnp3Quality.BinaryState) };
+        var app = Dnp3Codec.Response(1, [(1, 2, 3, payload), (1, 2, 7, payload)]);
+        Assert.Equal(0x17, app[6]);
+        Assert.Equal(2, app[7]);
+        Assert.Equal(3, app[8]);
+        Assert.Equal(7, app[10]);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => Dnp3Codec.Response(1, [(1, 2, 65536, payload)]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Dnp3Codec.Response(1, [(1, 2, -1, payload)]));
+
+        // 单应用报文上限 249 字节：超过时拒绝并提示拆帧，不生成对端必然拒收的超长 APDU。
+        var big = Enumerable.Range(0, 130).Select(i => ((byte)1, (byte)2, i, new byte[] { 0x81 })).ToArray();
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => Dnp3Codec.Response(1, big));
+        Assert.Contains("拆分", ex.Message);
+    }
 }

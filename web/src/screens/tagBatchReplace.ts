@@ -117,6 +117,7 @@ export function planTagReplace(doc: ScreenDocument, mapping: Record<number, numb
     ;(node.tags ?? []).forEach((id, index) => add(node, 'trend', `#${index + 1}`, id))
     ;(node.commands ?? []).forEach((command, index) => add(node, 'command', command.label || `#${index + 1}`, command.tagId))
     ;(node.bindings ?? []).forEach(binding => add(node, 'binding', binding.key, binding.tagId))
+    ;(node.componentBindings ?? []).forEach(binding => add(node, 'binding', `component:${binding.key}`, binding.tagId))
   }
   return { changes, nodeIds: [...new Set(changes.map(change => change.nodeId))] }
 }
@@ -144,6 +145,9 @@ export function applyTagReplace(doc: ScreenDocument, mapping: Record<number, num
       }
       if (node.bindings?.some(binding => binding.tagId != null && mapping[binding.tagId] != null)) {
         next.bindings = node.bindings.map(binding => binding.tagId != null && mapping[binding.tagId] != null ? { ...binding, tagId: mapping[binding.tagId] } : binding); changed = true
+      }
+      if (node.componentBindings?.some(binding => binding.tagId != null && mapping[binding.tagId] != null)) {
+        next.componentBindings = node.componentBindings.map(binding => binding.tagId != null && mapping[binding.tagId] != null ? { ...binding, tagId: mapping[binding.tagId] } : binding); changed = true
       }
       return changed ? next : node
     })

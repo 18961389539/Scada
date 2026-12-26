@@ -50,6 +50,15 @@ public sealed class HaFaultDrillArchiveTests
             Assert.Contains("# SCADA 主备故障演练报告", markdown);
             Assert.Contains("覆盖完整矩阵：是", markdown);
 
+            // 清空校验和清单不能当作“校验通过”。
+            var checksumPath = Path.Combine(directory, HaFaultDrillArchive.ChecksumsFileName);
+            var originalChecksums = await File.ReadAllTextAsync(checksumPath);
+            await File.WriteAllTextAsync(checksumPath, "");
+            var truncatedChecksums = reloaded.Verify(report.Id);
+            Assert.False(truncatedChecksums.Ok);
+            Assert.Contains(truncatedChecksums.Problems, x => x.Contains("缺少条目", StringComparison.Ordinal));
+            await File.WriteAllTextAsync(checksumPath, originalChecksums);
+
             // 篡改 Markdown 后校验必须失败。
             await File.AppendAllTextAsync(Path.Combine(directory, HaFaultDrillArchive.MarkdownFileName), "\n篡改");
             var tampered = reloaded.Verify(report.Id);

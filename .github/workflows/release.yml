@@ -815,14 +815,29 @@ jobs:
           sudo userdel "$SCADA_GATEWAY_USER" 2>/dev/null || true
           sudo rm -rf /tmp/scada-release-verify
 
+  formal-acceptance-gate:
+    name: 正式长稳三档报告与 Ubuntu Gateway SAT 发布阻断门禁
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 校验固定机 8h/72h/168h 正式报告与真实 Ubuntu SAT 证据
+        run: |
+          node tools/ci/check-formal-acceptance-gate.mjs --commit "${{ needs.prepare.outputs.commit }}"
+
   publish-release:
     name: 生成发行文档并上传 GitHub Release
-    needs: [prepare, build-windows, build-linux, verify-windows-clean, verify-linux-clean]
+    needs: [prepare, build-windows, build-linux, verify-windows-clean, verify-linux-clean, formal-acceptance-gate]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       SCADA_VERSION: ${{ needs.prepare.outputs.version }}
@@ -843,11 +858,28 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: release-assets
-      - name: 生成版本说明、数据库迁移说明、回滚说明与总摘要
+      - name: 尝试获取该提交的 CI 测试与验收摘要
+        shell: bash
+        continue-on-error: true
         run: |
-          node tools/release/generate-release-docs.mjs \
-            --version "$SCADA_VERSION" --commit "$SCADA_COMMIT" --build "$SCADA_BUILD" \
-            --previous-tag "$SCADA_PREVIOUS_TAG" --assets release-assets --output release-assets
+          set -euo pipefail
+          run_id=$(gh run list --workflow=ci.yml --commit "$SCADA_COMMIT" --json databaseId,conclusion --jq '.[] | select(.conclusion=="success") | .databaseId' | head -n 1)
+          if [ -z "$run_id" ]; then
+            echo "未找到该提交成功的 CI 运行；发布摘要将回退到提交检查页与 release 运行日志追溯"
+            exit 0
+          fi
+          gh run download "$run_id" -n version-acceptance-summary -D release-ci-summary
+          echo "CI_STATUS_FILE=release-ci-summary/ci-status.json" >> "$GITHUB_ENV"
+      - name: 生成版本说明、数据库迁移说明、回滚说明、版本验收摘要与总摘要
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--version "$SCADA_VERSION" --commit "$SCADA_COMMIT" --build "$SCADA_BUILD"
+            --previous-tag "$SCADA_PREVIOUS_TAG" --assets release-assets --output release-assets)
+          if [ -n "${CI_STATUS_FILE:-}" ] && [ -f "$CI_STATUS_FILE" ]; then
+            args+=(--ci-status "$CI_STATUS_FILE")
+          fi
+          node tools/release/generate-release-docs.mjs "${args[@]}"
       - name: 创建或更新 GitHub Release 并上传全部资产
         shell: bash
         run: |

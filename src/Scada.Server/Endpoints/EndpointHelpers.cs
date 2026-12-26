@@ -8,6 +8,7 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Alarms;
 using Scada.Server.Auth;
+using Scada.Server.Infrastructure.Paging;
 using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
@@ -64,46 +65,16 @@ public static class EndpointHelpers
 
     // 稳定翻页游标：把排序键（时间戳 + 主键/编号）编码成不透明 Base64Url 字符串。
     // 键集条件 (Ts, Id) < (cursorTs, cursorId) 不随新数据插入或旧数据删除而漂移，不能退回 offset。
-    public static string EncodeCursor(long ts, string id) =>
-        Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{ts}|{id}"))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    public static string EncodeCursor(long ts, string id) => CursorCodec.Encode(ts, id);
 
-    public static bool TryDecodeCursor(string? cursor, out long ts, out string id)
-    {
-        ts = 0;
-        id = string.Empty;
-        if (string.IsNullOrWhiteSpace(cursor)) return false;
-        try
-        {
-            var padded = cursor.Replace('-', '+').Replace('_', '/');
-            padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
-            var text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(padded));
-            var split = text.IndexOf('|');
-            if (split <= 0 || split == text.Length - 1) return false;
-            if (!long.TryParse(text.AsSpan(0, split), System.Globalization.NumberStyles.Integer,
-                    System.Globalization.CultureInfo.InvariantCulture, out ts) || ts < 0) return false;
-            id = text[(split + 1)..];
-            return id.Length > 0;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-    }
+    public static bool TryDecodeCursor(string? cursor, out long ts, out string id) =>
+        CursorCodec.TryDecode(cursor, out ts, out id);
 
     public static bool TryDecodeLongCursor(string? cursor, out long ts, out long id)
-    {
-        id = 0;
-        return TryDecodeCursor(cursor, out ts, out var text)
-            && long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out id)
-            && id > 0;
-    }
+        => CursorCodec.TryDecodeLong(cursor, out ts, out id);
 
     public static bool TryDecodeGuidCursor(string? cursor, out long ts, out Guid id)
-    {
-        id = Guid.Empty;
-        return TryDecodeCursor(cursor, out ts, out var text) && Guid.TryParse(text, out id) && id != Guid.Empty;
-    }
+        => CursorCodec.TryDecodeGuid(cursor, out ts, out id);
 
     public static void MarkCursorPage(HttpContext http, bool more, string? nextCursor)
     {

@@ -178,8 +178,9 @@ public sealed class AccessContext(int? userId, IReadOnlyList<AccessGrant> grants
     public bool Allows(AccessResource resource, AccessAction action, int? areaId = null)
     {
         var cell = PermissionMatrix.Require(resource, action);
-        return areaId is int area ? Has(cell.Permission, area)
-            : cell.Scope == AccessScope.Global ? HasGlobal(cell.Permission) : HasAny(cell.Permission);
+        // Global 资源无论是否携带具体区域，都必须持有全局授权；区域授权不得放大成全局资源权限。
+        if (cell.Scope == AccessScope.Global) return HasGlobal(cell.Permission);
+        return areaId is int area ? Has(cell.Permission, area) : HasAny(cell.Permission);
     }
 
     // 按测点依赖链所在区域细判（计算测点需要覆盖全部输入区域）。

@@ -10,6 +10,7 @@ using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Core.Protocols;
 using Scada.Core.Acquisition;
+using Scada.Collector.Drivers;
 
 namespace Scada.Collector;
 
@@ -82,7 +83,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         LivenessRegistry? liveness = null,
         IDeviceAcquisitionPaths? paths = null,
         ITagDiagnosticsRecorder? tagDiagnostics = null,
-        IDeviceStateChangeSink? stateSink = null)
+        IDeviceStateChangeSink? stateSink = null,
+        DriverPluginCatalog? pluginCatalog = null)
     {
         _stateSink = stateSink;
         _tagDiagnostics = tagDiagnostics;
@@ -100,6 +102,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         _channels = new ChannelRegistry(logger, Math.Max(settings.Value.CollectorBusDisposeGraceMs, 1));
         _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance;
         _paths.PathChanged += OnAcquisitionPathChanged;
+        if (pluginCatalog is not null) pluginCatalog.Changed += RequestReload;
     }
 
     private void OnAcquisitionPathChanged(int deviceId, AcquisitionPathKind path, string reason)

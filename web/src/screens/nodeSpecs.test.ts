@@ -46,12 +46,12 @@ const baseNode = (): ScreenNode => ({
 
 describe('node registry', () => {
   it('covers every node type exactly once with a label key', () => {
-    expect(NODE_TYPES).toHaveLength(49)
-    expect(new Set(NODE_TYPES).size).toBe(49)
+    expect(NODE_TYPES).toHaveLength(50)
+    expect(new Set(NODE_TYPES).size).toBe(50)
     for (const type of NODE_TYPES) expect(NODE_SPECS[type].labelKey).toBeTruthy()
     expect(PALETTE_ORDER).toHaveLength(47)
     expect(palette.map(item => item.type)).toEqual(oldPaletteTypes)
-    expect(new Set([...PALETTE_ORDER, 'symbol', 'template'])).toEqual(new Set(NODE_TYPES))
+    expect(new Set([...PALETTE_ORDER, 'symbol', 'template', 'component'])).toEqual(new Set(NODE_TYPES))
   })
 
   it('keeps derived lists identical to the old hardcoded ones', () => {
@@ -87,7 +87,7 @@ describe('node registry', () => {
   it('matches the shared cross-language type fixture', () => {
     const fixture = JSON.parse(readFileSync(resolve(process.cwd(), '../tests/fixtures/screen-node-types.json'), 'utf8')) as string[]
 
-    expect(fixture).toHaveLength(49)
+    expect(fixture).toHaveLength(50)
     expect([...NODE_TYPES].sort()).toEqual(fixture)
   })
 })
@@ -147,7 +147,7 @@ describe('createNode defaults', () => {
     'alarm-stats': [280, 180], 'alarm-list': [380, 200], table: [320, 180], 'history-table': [440, 180],
     'oee-kpi': [300, 200], switch: [120, 56], slider: [240, 56], spinner: [160, 56], input: [220, 84],
     polyline: [240, 120], 'equipment-panel': [320, 300], reset: [120, 56], jog: [120, 56], pulse: [120, 56],
-    silence: [120, 56], selector: [220, 72], knob: [140, 140], recipe: [300, 150]
+    silence: [120, 56], selector: [220, 72], knob: [140, 140], recipe: [300, 150], component: [360, 220]
   }
 
   it('keeps the old default size for every type', () => {
@@ -159,7 +159,7 @@ describe('createNode defaults', () => {
       const node = createNode(type)
       const label = palette.find(item => item.type === type)?.label
       expect(node.type, type).toBe(type)
-      expect(node.text, type).toBe(type === 'image' ? '' : type === 'symbol' ? tr('model.centrifugalPump') : label ?? type)
+      expect(node.text, type).toBe(type === 'image' ? '' : type === 'symbol' ? tr('model.centrifugalPump') : type === 'component' ? tr('hmiComponent.componentLabel') : label ?? type)
       expect(node.tags, type).toEqual(oldMultiTagTypes.includes(type) ? [] : null)
       expect(node.windowSec, type).toBe(oldWindowTypes.includes(type) ? 300 : null)
       expect(node.points?.length ?? null, type).toBe(type === 'polyline' ? 4 : null)

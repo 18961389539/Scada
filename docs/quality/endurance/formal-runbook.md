@@ -8,10 +8,25 @@
 | 项 | 要求 | 采集/固化方式 |
 |---|---|---|
 | 机器角色 | 专用自托管 runner，标签 `[self-hosted, windows, scada-endurance]`，不与其他构建共享 | `.github/workflows/endurance.yml` |
-| 硬件规格 | CPU 型号/物理核/逻辑核、内存、系统盘型号与剩余空间固定并留档 | `run-endurance.ps1` 的 `Get-MachineConfiguration` 写入 `run-report.json.machineConfig` |
-| 软件版本 | `.NET SDK 10.0.302`、Node 22、PowerShell 7.x、时区固定 | 同上；`global.json` 锁定 SDK |
+| 硬件规格 | CPU 型号/物理核/逻辑核、内存、系统盘型号与剩余空间固定并留档 | `tools/ci/collect-machine-freeze.ps1` 写出 `docs/quality/endurance/machine-freeze.json`；`run-endurance.ps1` 的 `Get-MachineConfiguration` 写入 `run-report.json.machineConfig` |
+| 软件版本 | `.NET SDK 10.0.302`、Node 22、PowerShell 7.x、时区固定 | `collect-machine-freeze.ps1` 采集 `dotnetSdks`/`nodeVersion`/`pwshVersion`/`timezone`；`global.json` 锁定 SDK |
+| 网络与后台负载 | 网卡与 MAC 固定、关闭自动更新/杀毒扫描/节能电源计划 | `collect-machine-freeze.ps1` 采集 `networkAdapters`/`powerPlan`，并要求 `-BackgroundLoadSuppressed` |
 | 负载口径 | 三档固定负载指纹 `9A52159B401D0B39` / `E029A5C9D64BBE42` / `EA23F1E676EAC606` | `docs/quality/endurance/baseline-freeze.json` 与 `EnduranceBaselineTests` 双重锁定 |
 | 脚本与场景 | 14 个固定脚本/用例文件 SHA-256、16 个必需场景 | `node tools/ci/check-endurance-freeze.mjs` |
+
+### 1.1 固定机冻结与漂移校验（正式运行前必做）
+
+```powershell
+# 在专用 scada-endurance 固定机上执行；记录 commit 与发布包 SHA-256
+pwsh tools/ci/collect-machine-freeze.ps1 -Mode freeze `
+  -Commit <sha> -Package '<发布包路径>' -BackgroundLoadSuppressed `
+  -Output docs/quality/endurance/machine-freeze.json
+
+# 每次正式运行前校验 CPU/内存/磁盘/OS/网络/工具链指纹未漂移
+pwsh tools/ci/collect-machine-freeze.ps1 -Mode verify
+```
+
+`.github/workflows/endurance.yml` 在 `small-medium` 与 `large-start` 作业的正式档位（未设置调试覆盖参数）已接入 `-Mode verify`；缺少 `machine-freeze.json` 或环境漂移时直接阻断运行。环境指纹排除磁盘剩余空间等易变字段。
 
 ## 2. 固定机标定（首次执行前必做）
 
@@ -96,3 +111,35 @@ npx playwright test tests/endurance-latency.spec.ts
 - 大型 168h 测试中断（`interrupted`）后保留已产生数据，但**必须重新发起完整连续 168h 窗口**，不得拼接两段结果。
 - 任何失败保留 `TestResults` 与 `metrics.jsonl` 原样归档；不得以覆盖时长/故障循环（`DurationSeconds` / `FaultCycles`）的调试运行冒充正式验收（报告会明确标记“调试运行（非正式验收）”）。
 - 固定脚本或负载参数需变更时，评审后执行 `node tools/ci/check-endurance-freeze.mjs --update`，并在标定记录中说明新旧负载指纹不可直接对比。
+
+## 7. 真实 Ubuntu Gateway 现场验收（B6 / P0-3）与 Release 阻断
+
+### 7.1 现场 SAT 执行
+
+在干净 Ubuntu 真机（真实中心 + 真实 mTLS 证书链）上以 root 执行；`*-verify` 脚本与 `--offline-hook` 由现场提供，返回 0 表示确实观察到拒绝连接/断网动作，缺失材料时对应场景标记 `blocked`，不会伪造 `passed`。
+
+```bash
+sudo bash tools/deployment/gateway/linux/run-field-sat.sh \
+  --pkg-v1 <v1发布目录> --pkg-v2 <v2发布目录> --identity identity.json \
+  --out docs/quality/evidence/YYYY-MM-DD-B6/ubuntu-sat --commit <sha> \
+  --cert-current <pem> --cert-next <pem> --cert-ca <pem> \
+  --cert-expired <pem> --cert-expired-verify <script> \
+  --cert-revoked <pem> --cert-revoked-verify <script> \
+  --center-tls-verify <script> --offline-hook <script> \
+  --center-orders <url> --center-token <token> --soak-hours 72
+```
+
+14 个场景覆盖：干净安装与真实中心握手、systemd 启停、错误配置拒绝、中心端证书校验、网关证书过期拒绝、证书吊销拒绝、中心断网与恢复、网关断网按序补传、正常升级与数据快照、升级失败自动回滚、手动回滚、证书轮换、控制命令零重复、72h 连续运行。证据输出包含 `environment.json`（OS/内核/硬件/网络/包 SHA-256/证书指纹/提交号）、`sat-report.json/.md`、逐场景 JSON、断网时间点、重传序号表、systemd journal 与 60s 采样流水。
+
+### 7.2 证据校验与发布阻断
+
+```bash
+node tools/ci/check-ubuntu-sat-evidence.mjs \
+  --evidence docs/quality/evidence/YYYY-MM-DD-B6/ubuntu-sat --commit <sha>
+
+# 三档正式报告与 SAT 证据全部归档后，按模板填写 formal-acceptance.json
+cp docs/quality/evidence/formal-acceptance.template.json docs/quality/evidence/formal-acceptance.json
+node tools/ci/check-formal-acceptance-gate.mjs --commit <sha>
+```
+
+`.github/workflows/release.yml` 的 `formal-acceptance-gate` 作业是 `publish-release` 的前置依赖：缺少 `formal-acceptance.json`、三档正式报告、固定机环境冻结、采集 P95 基线冻结或 Ubuntu SAT 证据时，GitHub Release 不会创建或上传资产。归档目录规范见 `docs/quality/evidence/README.md`。

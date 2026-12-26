@@ -159,9 +159,9 @@ public sealed class HaSecurityHardeningTests
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
         // CreateSelfSigned 的私钥默认是临时密钥；写入 CurrentUser\My 时需显式持久化私钥，
         // 否则从证书存储重新读取的证书没有可用私钥，无法代表真实安装到证书存储的服务证书。
-        using var pfx = certificate.Export(X509ContentType.Pfx, "scada-test");
-        using var storedCertificate = new X509Certificate2(
-            pfx, "scada-test", X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet);
+        var pfx = certificate.Export(X509ContentType.Pfx, "scada-test");
+        using var storedCertificate = X509CertificateLoader.LoadPkcs12(
+            pfx, "scada-test", X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
         using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadWrite);
         store.Add(storedCertificate);

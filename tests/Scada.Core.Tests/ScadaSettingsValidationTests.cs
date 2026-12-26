@@ -229,4 +229,12 @@ public class ScadaSettingsValidationTests
         };
         Assert.Empty(ScadaSettingsValidation.Validate(settings));
     }
+
+    [Fact]
+    public void HmiComponentRootRejectsInvalidPathCharacters()
+    {
+        var settings = new ScadaSettings { HmiComponentRoot = "bad\0path" };
+
+        Assert.Contains(ScadaSettingsValidation.Validate(settings), x => x.Code == "settings.hmiComponentRoot");
+    }
 }

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "requireSignature": true,
+  "rotationGraceDays": 30,
+  "issuerAllowlist": [],
+  "note": "统一运行时包信任策略模板。activeKeys 登记有效公钥（keyId -> {publicKey, issuer, validFrom}）；公钥轮换时新增 keyId 并保留旧 keyId 至 rotationGraceDays，随后将旧 keyId 或指纹移入 revokedKeys/revokedFingerprints。严禁在策略中保留空占位公钥。",
+  "activeKeys": {},
+  "revokedKeys": [],
+  "revokedFingerprints": []
+}

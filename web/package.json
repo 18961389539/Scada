@@ -23,7 +23,8 @@
     "api:types": "node scripts/generate-api-types.mjs",
     "api:types:check": "node scripts/check-api-contract.mjs",
     "api:types:update": "node scripts/check-api-contract.mjs --update",
-    "test:unit": "vitest run --coverage && node --test scripts/access-check.test.mjs scripts/draft-backup.test.mjs && node scripts/check-mock-contract.mjs"
+    "api:contract:test": "node --test scripts/api-contract-generator.test.mjs",
+    "test:unit": "vitest run --coverage && node --test scripts/access-check.test.mjs scripts/draft-backup.test.mjs scripts/api-contract-generator.test.mjs && node scripts/check-mock-contract.mjs"
   },
   "overrides": {
     "dompurify": "^3.5.2",

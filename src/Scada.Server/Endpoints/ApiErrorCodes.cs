@@ -15,6 +15,9 @@ public static class ApiErrorCodes
     public const string InvalidCursor = "invalid_cursor";
     public const string InvalidTraceId = "invalid_trace_id";
     public const string UnsupportedApiVersion = "unsupported_api_version";
+    public const string ApiVersionSunset = "api_version_sunset";
+    public const string InvalidIdempotencyKey = "invalid_idempotency_key";
+    public const string InvalidPrecondition = "invalid_precondition";
     public const string PayloadTooLarge = "payload_too_large";
     public const string RequestTooLarge = "request_too_large";
     public const string UnsupportedMediaType = "unsupported_media_type";
@@ -39,6 +42,7 @@ public static class ApiErrorCodes
     public const string ConcurrencyConflict = "concurrency_conflict";
     public const string DatabaseConflict = "database_conflict";
     public const string IdempotencyKeyConflict = "idempotency_key_conflict";
+    public const string IdempotencyInProgress = "idempotency_in_progress";
 
     public const string DatabaseUnavailable = "database_unavailable";
     public const string DatabaseTimeout = "database_timeout";
@@ -119,6 +123,9 @@ public static class ApiErrorCatalog
             New(ApiErrorCodes.InvalidCursor, 400, ScadaErrorCategory.Business),
             New(ApiErrorCodes.InvalidTraceId, 400, ScadaErrorCategory.Business),
             New(ApiErrorCodes.UnsupportedApiVersion, 400, ScadaErrorCategory.Configuration),
+            New(ApiErrorCodes.ApiVersionSunset, 410, ScadaErrorCategory.Configuration),
+            New(ApiErrorCodes.InvalidIdempotencyKey, 400, ScadaErrorCategory.Business),
+            New(ApiErrorCodes.InvalidPrecondition, 400, ScadaErrorCategory.Business),
             New(ApiErrorCodes.PayloadTooLarge, 413, ScadaErrorCategory.Business),
             New(ApiErrorCodes.RequestTooLarge, 413, ScadaErrorCategory.Business),
             New(ApiErrorCodes.UnsupportedMediaType, 415, ScadaErrorCategory.Business),
@@ -143,6 +150,7 @@ public static class ApiErrorCatalog
             New(ApiErrorCodes.ConcurrencyConflict, 409, ScadaErrorCategory.Business),
             New(ApiErrorCodes.DatabaseConflict, 409, ScadaErrorCategory.Business),
             New(ApiErrorCodes.IdempotencyKeyConflict, 409, ScadaErrorCategory.Business),
+            New(ApiErrorCodes.IdempotencyInProgress, 409, ScadaErrorCategory.Communication, retryable: true),
 
             New(ApiErrorCodes.DatabaseUnavailable, 503, ScadaErrorCategory.Communication, retryable: true),
             New(ApiErrorCodes.DatabaseTimeout, 504, ScadaErrorCategory.Communication, retryable: true),

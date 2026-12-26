@@ -34,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { historyApi } from '../api'
 import { errorMessage } from '../api/http'
 import { formatTime } from '../utils'
@@ -47,6 +47,13 @@ const visible = computed({ get: () => props.modelValue, set: value => emit('upda
 const report = ref<TrendDriftReport | null>(null)
 const validation = ref<TrendDriftValidationReport | null>(null)
 const loading = ref(false), validating = ref(false), error = ref('')
+let activeRequest: AbortController | null = null
+function abortActive(): void { activeRequest?.abort(); activeRequest = null }
+function isCancelled(cause: unknown): boolean {
+  const err = cause as { code?: string; name?: string } | null
+  return err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError'
+}
+onBeforeUnmount(abortActive)
 const tagNames = computed(() => new Map(props.tags.map(tag => [tag.id, tag.name])))
 const validationTitle = computed(() => tr('trendDrift.validationTitle', [
   validation.value?.potentialFalsePositiveRate == null ? '—' : `${Math.round(validation.value.potentialFalsePositiveRate * 100)}%`
@@ -59,19 +66,25 @@ function evidenceText(row: TrendAdvisory): string {
 }
 async function load(): Promise<void> {
   if (!props.tags.length || loading.value) return
+  abortActive()
+  const controller = new AbortController()
+  activeRequest = controller
   loading.value = true; error.value = ''
-  try { report.value = await historyApi.drift(props.tags.map(tag => tag.id), props.from, props.to) }
-  catch (cause) { error.value = errorMessage(cause, tr('trendsView.analysisFailed')) }
-  finally { loading.value = false }
+  try { report.value = await historyApi.drift(props.tags.map(tag => tag.id), props.from, props.to, 72, 24, 20, controller.signal) }
+  catch (cause) { if (!controller.signal.aborted && !isCancelled(cause)) error.value = errorMessage(cause, tr('trendsView.analysisFailed')) }
+  finally { if (activeRequest === controller) activeRequest = null; if (!controller.signal.aborted) loading.value = false }
 }
 async function validate(): Promise<void> {
   if (!props.tags.length || validating.value) return
+  abortActive()
+  const controller = new AbortController()
+  activeRequest = controller
   validating.value = true; error.value = ''
-  try { validation.value = await historyApi.driftValidation(props.tags.map(tag => tag.id), props.from, props.to) }
-  catch (cause) { error.value = errorMessage(cause, tr('trendsView.analysisFailed')) }
-  finally { validating.value = false }
+  try { validation.value = await historyApi.driftValidation(props.tags.map(tag => tag.id), props.from, props.to, 72, 24, 20, controller.signal) }
+  catch (cause) { if (!controller.signal.aborted && !isCancelled(cause)) error.value = errorMessage(cause, tr('trendsView.analysisFailed')) }
+  finally { if (activeRequest === controller) activeRequest = null; if (!controller.signal.aborted) validating.value = false }
 }
-watch(() => props.modelValue, open => { if (open) void load() }, { immediate: true })
+watch(() => props.modelValue, open => { if (open) void load(); else abortActive() }, { immediate: true })
 </script>
 
 <style scoped>

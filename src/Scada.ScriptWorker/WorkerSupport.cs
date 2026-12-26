@@ -32,6 +32,11 @@ internal static class WorkerLog
             Directory.CreateDirectory(root);
             var path = Path.Combine(root, $"worker-{Environment.ProcessId}-{DateTime.Now:yyyyMMddHHmmss}.log");
             var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+            }
             _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -63,4 +68,30 @@ internal static class WorkerLog
 
     public static void Write(string level, Exception? exception) =>
         Write(level, exception is null ? "unknown" : $"{exception.GetType().FullName}: {exception.Message}\n{exception.StackTrace}");
+}
+
+/// <summary>
+/// 同步死循环/内存炸弹由看门狗强制结束进程时，先把明确终止原因写入宿主可读的日志目录。
+/// Windows 直接启动还能靠退出码判别；Linux systemd socket 模式没有本地 Process 句柄，需要这条带内通知保留审计原因。
+/// </summary>
+internal static class WorkerTerminationSignal
+{
+    public static void Write(string requestId, string reason)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(requestId) || requestId.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch != '-')) return;
+            var root = Environment.GetEnvironmentVariable("SCADA_SCRIPT_LOG_DIR");
+            if (string.IsNullOrWhiteSpace(root)) root = Path.Combine(Path.GetTempPath(), "scada-script-logs");
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, $"termination-{requestId}.txt");
+            File.WriteAllText(path, reason);
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException) { }
+    }
 }

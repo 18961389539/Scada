@@ -77,6 +77,7 @@ internal static class ScadaWiring
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Alarms.AlarmEngine>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Calculations.CalcJobEngine>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Maintenance.BackupScheduler>());
+        services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Maintenance.BackupDrillScheduler>());
         services.AddSingleton<Scada.Engine.Maintenance.BackupSecurityHealth>();
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Maintenance.BackupSecurityHealth>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Projects.ProjectService>());
@@ -90,6 +91,7 @@ internal static class ScadaWiring
         services.AddSingleton<Scada.Core.Observability.IDiagnosticMetricsProvider, Scada.Server.Services.PrometheusDiagnosticMetricsProvider>();
         services.AddSingleton<Scada.Core.Observability.IDiagnosticBundleContributor, Scada.Server.Services.MetricThresholdDiagnosticContributor>();
         services.AddSingleton<Scada.Core.Observability.IDiagnosticBundleContributor, Scada.Server.Services.MetricAlertDiagnosticContributor>();
+        services.AddSingleton<Scada.Core.Observability.IDiagnosticBundleContributor, Scada.Server.Services.OperationalRunbookDiagnosticContributor>();
         services.AddSingleton<Scada.Server.Auth.GatewayMtlsTrustStore>();
         services.AddSingleton<Scada.Server.Auth.GatewayCertificateReportRegistry>();
         services.AddSingleton(sp => new Scada.Server.Services.GatewayReleaseStore(

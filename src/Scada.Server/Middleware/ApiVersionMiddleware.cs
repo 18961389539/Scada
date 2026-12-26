@@ -12,7 +12,7 @@ namespace Scada.Server.Middleware;
 /// </summary>
 public sealed class ApiVersionMiddleware(RequestDelegate next)
 {
-    private static readonly string[] SupportedVersions = [ApiProblem.CurrentApiVersion];
+    private static string[] SupportedVersions => ApiLifecycle.Versions.Select(x => x.Version).ToArray();
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -23,20 +23,48 @@ public sealed class ApiVersionMiddleware(RequestDelegate next)
         }
 
         context.Response.Headers[ApiProblem.VersionHeader] = ApiProblem.CurrentApiVersion;
+        var vary = context.Response.Headers.Vary.ToString();
+        if (!vary.Contains(ApiProblem.VersionHeader, StringComparison.OrdinalIgnoreCase))
+            context.Response.Headers.Vary = string.IsNullOrWhiteSpace(vary)
+                ? ApiProblem.VersionHeader
+                : vary + ", " + ApiProblem.VersionHeader;
         var traceId = RequestTrace.Resolve(context);
         using var traceScope = RequestTrace.Begin(traceId);
         var requested = context.Request.Headers[ApiProblem.VersionHeader].ToString().Trim();
-        if (requested.Length > 0 && !SupportedVersions.Contains(requested, StringComparer.Ordinal))
+        if (requested.Length == 0) requested = ApiProblem.CurrentApiVersion;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var (lifecycle, resolution) = ApiLifecycle.Find(requested, today);
+        if (lifecycle is null || resolution == ApiVersionResolution.Unknown)
         {
             var result = ApiProblem.Create(
                 StatusCodes.Status400BadRequest,
-                "unsupported_api_version",
+                ApiErrorCodes.UnsupportedApiVersion,
                 $"不支持的 API 版本“{requested}”；当前支持：{string.Join("、", SupportedVersions)}。",
                 ScadaErrorCategory.Configuration,
                 traceId: traceId);
             await result.ExecuteAsync(context);
             return;
         }
+        if (resolution == ApiVersionResolution.Sunset)
+        {
+            var result = ApiProblem.Create(
+                StatusCodes.Status410Gone,
+                ApiErrorCodes.ApiVersionSunset,
+                $"API 版本 {requested} 已于 {lifecycle.SunsetOn:yyyy-MM-dd} 停止支持；请升级到当前版本 {ApiProblem.CurrentApiVersion}。",
+                ScadaErrorCategory.Configuration,
+                traceId: traceId,
+                details: new Dictionary<string, object?>
+                {
+                    ["version"] = requested,
+                    ["sunsetOn"] = lifecycle.SunsetOn,
+                    ["successor"] = lifecycle.Successor,
+                    ["supportedVersions"] = ApiLifecycle.Versions.Select(v => v.Version).ToArray()
+                });
+            await result.ExecuteAsync(context);
+            return;
+        }
+        if (resolution == ApiVersionResolution.Deprecated)
+            ApiLifecycle.ApplyLifecycleHeaders(context.Response.Headers, lifecycle);
 
         await next(context);
     }
