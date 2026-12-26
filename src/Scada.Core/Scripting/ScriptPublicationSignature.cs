@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Scada.Core.Security;
 using System.Text.Json;
 
 namespace Scada.Core.Scripting;
@@ -97,6 +98,20 @@ public static class ScriptPublicationSignature
             || !approvedWrites.SetEquals(request.WritableTags ?? []))
             return false;
         return Verify(ManifestFor(request), request.ScriptSignature, trustedPublicKeys);
+    }
+
+    /// <summary>
+    /// 独立脚本包 ZIP 的统一信任声明校验（与 tools/release/runtime-trust.mjs 兼容）。
+    /// 数据库中的脚本审批签名仍由 VerifyRequest 负责，两者签名对象不同、互不干扰。
+    /// </summary>
+    public static RuntimePackageTrustResult VerifyWithTrustDeclaration(
+        JsonElement? declarationElement, string? signature, RuntimePackageTrustPolicy policy,
+        IReadOnlyDictionary<string, string>? actualFileHashes,
+        DateTimeOffset? now = null, string? installedVersion = null, string? currentRuntimeVersion = null)
+    {
+        var declaration = RuntimePackageTrustDeclaration.Parse(declarationElement);
+        return RuntimePackageTrustVerifier.Verify(declaration, signature, policy, actualFileHashes,
+            now, installedVersion, currentRuntimeVersion);
     }
 
     private static HashSet<int> ParseIds(string? text)

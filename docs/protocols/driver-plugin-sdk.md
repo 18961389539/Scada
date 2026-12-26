@@ -276,6 +276,8 @@ dotnet test tests\Scada.Collector.Tests\Scada.Collector.Tests.csproj --filter "F
 
 安装前强制校验：签名与逐文件完整性（修改任一文件即失败）、受信任且未吊销的公钥、有效期（过期包拒绝）、最低运行时版本、**禁止降级**（低版本不能覆盖高版本）。
 
+运行时已内建同一声明的校验器 `Scada.Core.Security.RuntimePackageTrustVerifier`（`src/Scada.Core/Security/RuntimePackageTrust.cs`）：`DriverPluginPolicy.VerifyRuntimeTrust`、`IndustryPackService.InstallAsync` 与 `ScriptPublicationSignature.VerifyWithTrustDeclaration` 共用该语义，并与 Node 工具链签名双向兼容（见 `tests/Scada.Core.Tests/RuntimePackageTrustTests.cs`）。
+
 ### 7.2 公钥轮换与旧证书吊销
 
 统一信任策略（模板见 `tools/release/runtime-trust-policy.template.json`）维护 `activeKeys`（`keyId` → PEM）、`revokedKeys`、`revokedFingerprints` 与 `rotationGraceDays`。轮换时先登记新 `keyId`，保留旧密钥至宽限期结束，随后把旧 `keyId` 或 SPKI 指纹移入吊销列表；被吊销密钥签发的包、使用错误公钥或不在此策略登记的包一律拒绝。

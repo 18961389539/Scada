@@ -32,6 +32,9 @@ public sealed class IndustryPackManifest
     public List<IndustryPackAttachment> Attachments { get; set; } = [];
     // 模板生命周期声明：迁移脚本、字段预览、覆盖保护、自动验收、批量升级与一键回滚。
     public JsonElement? Lifecycle { get; set; }
+    // 统一运行时包信任声明（与 tools/release/runtime-trust.mjs 兼容）及受信任签发公钥。
+    public JsonElement? RuntimeTrust { get; set; }
+    public string? RuntimeTrustPublicKey { get; set; }
     public string Checksum { get; set; } = "";
     public ProjectPackage? Payload { get; set; }
 }
@@ -176,6 +179,32 @@ public sealed partial class IndustryPackService(ProjectService projects, IDbCont
     {
         if (Validate(manifest) is string error) throw new ProjectException(error);
         if (await CheckDependenciesAsync(manifest, ct) is string dependencyError) throw new ProjectException(dependencyError);
+        if (manifest.RuntimeTrust is { } trustElement)
+        {
+            var declaration = RuntimePackageTrustDeclaration.Parse(
+                trustElement.ValueKind == JsonValueKind.Object && trustElement.TryGetProperty("declaration", out var inner)
+                    ? inner : trustElement);
+            var signature = trustElement.ValueKind == JsonValueKind.Object
+                && trustElement.TryGetProperty("signature", out var sig) && sig.ValueKind == JsonValueKind.String
+                ? sig.GetString() : null;
+            var active = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(manifest.RuntimeTrustPublicKey) && declaration is not null)
+            {
+                var fingerprint = RuntimePackageTrustVerifier.Fingerprint(manifest.RuntimeTrustPublicKey);
+                active[declaration.KeyId] = manifest.RuntimeTrustPublicKey;
+                active[fingerprint] = manifest.RuntimeTrustPublicKey;
+            }
+            var policy = new RuntimePackageTrustPolicy(true, 30, active,
+                new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                new HashSet<string>(StringComparer.Ordinal));
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (manifest.Payload is not null) hashes["payload.json"] = Checksum(manifest.Payload);
+            var installedRow = await GetInstalledManifestAsync(manifest.PackId, ct);
+            var trustResult = RuntimePackageTrustVerifier.Verify(declaration, signature, policy, hashes,
+                installedVersion: installedRow?.Version, currentRuntimeVersion: ProductVersion.Current);
+            if (!trustResult.Ok)
+                throw new ProjectException("行业包统一信任校验失败：" + string.Join("；", trustResult.Reasons));
+        }
         var checksum = Checksum(manifest.Payload!);
         if (!string.IsNullOrWhiteSpace(manifest.Checksum) && !manifest.Checksum.Equals(checksum, StringComparison.OrdinalIgnoreCase))
             throw new ProjectException("资源包校验和不匹配，文件可能已损坏");

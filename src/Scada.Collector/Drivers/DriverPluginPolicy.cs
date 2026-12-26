@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Scada.Core.Enums;
 using Scada.Core.Options;
+using Scada.Core.Security;
 
 namespace Scada.Collector.Drivers;
 
@@ -172,5 +173,37 @@ internal sealed class DriverPluginPolicy
         }
         reason = "驱动插件签名验证失败（签名不匹配或签名公钥不受信任）";
         return false;
+    }
+
+    /// <summary>
+    /// 统一运行时包信任声明校验：把 Scada:DriverPluginTrustedPublicKeys 映射到
+    /// runtime-trust 策略，校验签发者/有效期/最低运行时/禁止降级/吊销/逐文件哈希。
+    /// </summary>
+    public RuntimePackageTrustResult VerifyRuntimeTrust(
+        RuntimePackageTrustDeclaration declaration, string? signature,
+        IReadOnlyDictionary<string, string>? actualFileHashes,
+        string installedVersion = "", string currentRuntimeVersion = "", DateTimeOffset? now = null)
+    {
+        var reasons = new List<string>();
+        foreach (var pem in _trustedPublicKeys)
+        {
+            string fingerprint;
+            try { fingerprint = RuntimePackageTrustVerifier.Fingerprint(pem); }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException) { continue; }
+            var active = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [declaration.KeyId] = pem,
+                [fingerprint] = pem
+            };
+            var policy = new RuntimePackageTrustPolicy(SignatureVerificationRequired, 30, active,
+                new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                new HashSet<string>(StringComparer.Ordinal));
+            var result = RuntimePackageTrustVerifier.Verify(declaration, signature, policy, actualFileHashes,
+                now, installedVersion, currentRuntimeVersion);
+            if (result.Ok) return result;
+            reasons.AddRange(result.Reasons);
+        }
+        if (_trustedPublicKeys.Count == 0) reasons.Add("要求驱动插件信任声明但未配置 Scada:DriverPluginTrustedPublicKeys");
+        return new RuntimePackageTrustResult(false, reasons.Distinct(StringComparer.Ordinal).ToList(), "", "");
     }
 }

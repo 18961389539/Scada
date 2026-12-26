@@ -1,6 +1,6 @@
 # P0-3 所有运行时包信任链：落地与缺口记录（2026-12-26）
 
-> 结论先行：**统一信任声明、安装前验证、公钥轮换/旧证书吊销、失败/断电自动恢复与三类统一审计已在工具链与发布流水线层落地，六项验收标准全部通过独立探针；运行时进程内建解码 `runtime-package-trust.json` 的改造尚未完成，列为下一批 P0 收口项。**
+> 结论先行：**统一信任声明、安装前验证、公钥轮换/旧证书吊销、失败/断电自动恢复与三类统一审计已在工具链与发布流水线层落地，六项验收标准全部通过独立探针；运行时进程内建解码 `runtime-package-trust.json` 的收口已于 2026-12-26 完成，Node ↔ C# 双向签名兼容探针通过。**
 
 ## 1. 改动位置逐项核对
 
@@ -8,8 +8,8 @@
 |---|---|---|---|
 | `tools/release/finalize-package.mjs` | build-info/SBOM/依赖清单/release-manifest/RSA 签名/ZIP 回放 | 带私钥时生成统一 `runtime-package-trust.json` + `.sig`（签发者、版本、最低运行时、依赖摘要、有效期、keyId、逐文件哈希），纳入清单与校验和；回放支持 `--trust-policy` | `finalize-package.mjs:41-53,72-93,118-126,132-140` |
 | `tools/release/verify-release-package.mjs` | R01～R08 完整性/签名/校验和校验 | 新增 R09 统一信任声明校验（有效期、最低运行时、禁止降级、公钥吊销、依赖摘要）与统一审计输出 | `verify-release-package.mjs:16-17,203-243` |
-| `src/Scada.Collector/Drivers/` | 已有 SHA-256 允许列表 + RSA 分离签名 + 版本/运行时/能力校验 | **本批未改 C# 运行时**；统一声明由安装事务工具在部署前强制验证 | `DriverPluginPolicy.cs:90-175`、`docs/protocols/driver-plugin-sdk.md:8-19` |
-| `src/Scada.Server/Projects/IndustryPack*.cs` | 已有降级禁止与兼容性阻断 | **本批未改 C# 运行时**；统一声明由安装事务工具在部署前强制验证 | `IndustryPackCompatibility.cs:103-108` |
+| `src/Scada.Collector/Drivers/` | 已有 SHA-256 允许列表 + RSA 分离签名 + 版本/运行时/能力校验 | 新增 `DriverPluginPolicy.VerifyRuntimeTrust`，把受信任公钥映射到统一策略并校验声明/有效期/吊销/降级 | `DriverPluginPolicy.cs:177-209`、`docs/protocols/driver-plugin-sdk.md:8-19` |
+| `src/Scada.Server/Projects/IndustryPack*.cs` | 已有降级禁止与兼容性阻断 | `IndustryPackManifest` 增加 `RuntimeTrust` / `RuntimeTrustPublicKey`，`InstallAsync` 安装前执行统一声明校验 | `IndustryPack.cs:31-37,180-209`、`IndustryPackCompatibility.cs:103-108` |
 | `docs/protocols/driver-plugin-sdk.md` | 插件 SDK v1 与签名配置说明 | 新增第 7 节统一运行时包信任链、公钥轮换/吊销、断电恢复与统一审计格式 | `driver-plugin-sdk.md:183-231` |
 
 同步新增：`tools/release/runtime-trust.mjs`、`sign-runtime-package.mjs`、`verify-runtime-package.mjs`、`install-runtime-package.mjs`、`runtime-trust-policy.template.json`。
@@ -45,8 +45,14 @@
 | `node tools/release/test-release-metadata.mjs` | 通过（向后兼容，未带私钥时行为不变） |
 | `node tools/ci/check-workflows.py` | 通过（4 个工作流文件） |
 
+### 2.4 运行时内建统一声明校验（2026-12-26 收口）
+
+- `src/Scada.Core/Security/RuntimePackageTrust.cs`（266 行）：与 `runtime-trust.mjs` 的 canonical JSON、SPKI 指纹、RSA-SHA256 PKCS#1 v1.5 签名及策略语义完全兼容；校验签发者、版本、最低运行时、依赖摘要、有效期、吊销 keyId/指纹、禁止降级与逐文件 SHA-256。
+- 三处运行时接入：`DriverPluginPolicy.VerifyRuntimeTrust`（`DriverPluginPolicy.cs:182-209`）、`IndustryPackService.InstallAsync`（`IndustryPack.cs:182-209`，`RuntimeTrust`/`RuntimeTrustPublicKey`）、`ScriptPublicationSignature.VerifyWithTrustDeclaration`（`ScriptPublicationSignature.cs:107-115`）。
+- `tests/Scada.Core.Tests/RuntimePackageTrustTests.cs`（11 用例）：签名/完整性/错误公钥/过期/降级/吊销/公钥轮换/三类包统一格式全通过；其中 `CrossLanguageProbeAcceptsNodeSignedDeclarations` 读取 `TestResults/p0-3-runtime-probe/cross-language.json`（由 Node 对 driver/industry-pack/script-pack 签名），验证 Node ↔ C# 双向兼容。
+- `dotnet test tests/Scada.Core.Tests --filter RuntimePackageTrustTests`：**11/11 通过**；`dotnet build src/Scada.Server -c Release`：**0 错误**。
+
 ## 3. 剩余缺口与下一批条件
 
-1. **运行时内建校验**：`DriverPluginPolicy`、`IndustryPackCompatibility`、`ScriptPublicationSignature` 目前各自校验哈希/签名/版本，但尚未在运行中直接解码并强制校验 `runtime-package-trust.json` 的统一声明与信任策略（吊销列表、有效期、依赖摘要）。下一批需把 `runtime-trust.mjs` 的策略语义映射到 C# 运行时配置，并补对应单元测试。
-2. **策略密钥落盘**：`runtime-trust-policy.template.json` 为安全默认空 `activeKeys`；正式环境须由发布管理员登记真实公钥指纹并托管吊销列表，禁止空占位公钥。
-3. **脚本包打包形态**：脚本包当前以数据库发布审批签名（`ScriptPublicationSignature.cs`）为主，需确定独立脚本包 ZIP 的打包规范后再统一走 `sign-runtime-package.mjs` / `install-runtime-package.mjs`。
+1. **策略密钥落盘**：`runtime-trust-policy.template.json` 为安全默认空 `activeKeys`；正式环境须由发布管理员登记真实公钥指纹并托管吊销列表，禁止空占位公钥。
+2. **脚本包打包形态**：脚本包当前以数据库发布审批签名（`ScriptPublicationSignature.cs`）为主，需确定独立脚本包 ZIP 的打包规范后再统一走 `sign-runtime-package.mjs` / `install-runtime-package.mjs`。
